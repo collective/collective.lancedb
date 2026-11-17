@@ -51,6 +51,8 @@ test = [
     "pytest",
     "pytest-cov",
     "pytest-plone",
+    # Two Zope processes sharing one database, for the writer lease tests.
+    "ZEO",
     # Not in the Plone constraints: pinned so that a new release cannot turn CI red.
     "ruff==0.17.4",
     "mypy==2.4.1",
@@ -594,6 +596,7 @@ markers = [
     "plone: tests that set up a Plone site (plone.app.testing layers)",
     "lancedb: tests that use a real LanceDB table in a temporary directory",
     "slow: tests that take minutes; make test-fast leaves them out",
+    "zeo: tests with a ZEO server and several processes",
 ]
 
 [tool.towncrier]

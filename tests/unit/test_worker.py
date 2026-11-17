@@ -74,8 +74,12 @@ class Session:
     calls: list[str] = field(default_factory=list)
     uid_index: bool = True
 
+    begin: Callable[[Any, int], None] | None = None
+
     def begin_tick(self, now_us: int) -> None:
         self.calls.append("begin_tick")
+        if self.begin is not None:
+            self.begin(self, now_us)
 
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         from collective.lancedb.indexing.worker import BuildUnavailable
@@ -103,6 +107,7 @@ class Sites:
         self.fail: set[str] = set()
         self.calls: list[str] = []
         self.uid_index = True
+        self.begin: Callable[[Any, int], None] | None = None
 
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
@@ -121,6 +126,7 @@ class Sites:
             self.hook,
             self.calls,
             self.uid_index,
+            self.begin,
         )
 
 
@@ -550,3 +556,33 @@ def test_begin_tick_is_called_once_per_site_tick_only(world: World) -> None:
     worker.tick()  # a tick without work
     # One call per site per tick; the sweep's and other sessions never call.
     assert world.sites.calls.count("begin_tick") == 4
+
+
+def test_begin_tick_runs_before_claim_in_the_tick_transaction(world: World) -> None:
+    world.save("/a", "u1")
+    order: list[str] = []
+    world.sites.begin = lambda session, now_us: (
+        order.append("begin_tick"),
+        session.state.note_takeover(1.0),  # a write in the tick's transaction
+    )
+    world.sites.hook = lambda work: order.append("build_op")
+    world.worker().tick()
+    assert order[:2] == ["begin_tick", "build_op"]
+    assert world.read("/a")["state"].takeover_at() == 1.0  # committed with it
+
+
+def test_build_started_in_begin_tick_advances_on_the_next_tick(world: World) -> None:
+    put_docs(world, "/a", 3)
+
+    def start(session: Any, now_us: int) -> None:
+        session.outbox.request_build(now=now_us)
+        world.sites.begin = None  # only once
+
+    world.sites.begin = start
+    worker = world.worker()
+    worker.tick()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert progress is not None and progress.done == 0  # not in the same tick
+    worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert set(world.rows("/a", "d000", "d001", "d002")) == {"d000", "d001", "d002"}
