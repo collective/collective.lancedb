@@ -519,7 +519,7 @@ def test_on_table_created_writes_nothing_when_the_mark_is_already_set(
         assert portal._p_jar._registered_objects == []
 
 
-def test_recreated_mark_is_set_again_on_the_next_tick(
+def test_recreated_mark_is_set_again_on_the_next_writing_tick(
     portal: Any, worker: IndexWorker
 ) -> None:
     from collective.lancedb.catalog import build_state
