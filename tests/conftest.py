@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from pytest_plone import fixtures_factory
 
+from collective.lancedb.testing import CONFLICT_FUNCTIONAL_TESTING
 from collective.lancedb.testing import FUNCTIONAL_TESTING
 from collective.lancedb.testing import INTEGRATION_TESTING
 
@@ -21,6 +22,7 @@ globals().update(
     fixtures_factory(
         (
             (FUNCTIONAL_TESTING, "functional"),
+            (CONFLICT_FUNCTIONAL_TESTING, "conflict"),
             (INTEGRATION_TESTING, "integration"),
         )
     )

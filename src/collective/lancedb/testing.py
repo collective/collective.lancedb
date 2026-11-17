@@ -2,7 +2,9 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from tempfile import gettempdir
+from typing import Any
 
 from plone.app.testing import PLONE_FIXTURE
 from plone.app.testing import FunctionalTesting
@@ -49,4 +51,43 @@ INTEGRATION_TESTING = IntegrationTesting(
 )
 FUNCTIONAL_TESTING = FunctionalTesting(
     bases=(FIXTURE,), name="CollectiveLancedbLayer:FunctionalTesting"
+)
+
+
+class ConflictTesting(FunctionalTesting):
+    """Functional tests whose changes go to a FileStorage.
+
+    The usual test storage keeps changes in a MappingStorage, which resolves
+    no conflicts; on FileStorage, BTrees resolve concurrent changes as in
+    production, so concurrency between edits and the worker can be tested.
+    """
+
+    def testSetUp(self) -> None:
+        from plone.testing import zodb
+
+        original = zodb.stackDemoStorage
+        self._directory = TemporaryDirectory()
+        directory = self._directory.name
+
+        def stack(db: Any = None, name: Any = None) -> Any:
+            from ZODB.DB import DB
+            from ZODB.DemoStorage import DemoStorage
+            from ZODB.FileStorage import FileStorage
+
+            changes = FileStorage(f"{directory}/changes.fs")
+            return DB(DemoStorage(name=name, base=db.storage, changes=changes))
+
+        zodb.stackDemoStorage = stack
+        try:
+            super().testSetUp()
+        finally:
+            zodb.stackDemoStorage = original
+
+    def testTearDown(self) -> None:
+        super().testTearDown()
+        self._directory.cleanup()
+
+
+CONFLICT_FUNCTIONAL_TESTING = ConflictTesting(
+    bases=(FIXTURE,), name="CollectiveLancedbLayer:ConflictTesting"
 )
