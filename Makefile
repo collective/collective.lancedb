@@ -73,18 +73,24 @@ else
 # --upgrade, so an earlier run in the same directory does not carry over.
 sync: tools
 	@mkdir -p $(SERIES_DIR)
+	@# Hashes of the repository's own project files, compared at the end.
+	@sha256sum pyproject.toml uv.lock > $(SERIES_DIR)/root-files.sha256
+	@# exclude-newer and required-version are copied from the repository's pyproject.toml.
 	@exclude_newer="$$(sed -n 's/^exclude-newer = "\(.*\)"$$/\1/p' pyproject.toml)"; \
-	test -n "$$exclude_newer"; \
-	sed -e "s/@EXCLUDE_NEWER@/$$exclude_newer/" series/pyproject.toml.in > $(SERIES_DIR)/pyproject.toml
+	required_version="$$(sed -n 's/^required-version = "\(.*\)"$$/\1/p' pyproject.toml)"; \
+	test -n "$$exclude_newer" && test -n "$$required_version"; \
+	sed -e "s/@EXCLUDE_NEWER@/$$exclude_newer/" -e "s/@REQUIRED_VERSION@/$$required_version/" \
+		series/pyproject.toml.in > $(SERIES_DIR)/pyproject.toml
 	@cp series/mx.ini.in $(SERIES_DIR)/mx.ini
 	@echo "-c https://dist.plone.org/release/$(PLONE_VERSION)/constraints.txt" > $(SERIES_DIR)/requirements.txt
 	@if [ -f series/pins-$(PLONE_SERIES).txt ]; then echo "-c ../../series/pins-$(PLONE_SERIES).txt" >> $(SERIES_DIR)/requirements.txt; fi
 	@cd $(SERIES_DIR) && ../../$(UV) tool run --from "mxdev[uv]==$(MXDEV_VERSION)" mxdev -c mx.ini > /dev/null
-	@cd $(SERIES_DIR) && UV_PROJECT_ENVIRONMENT=.venv ../../$(UV) lock --upgrade --python $(PYTHON_VERSION)
-	@cd $(SERIES_DIR) && UV_PROJECT_ENVIRONMENT=.venv ../../$(UV) sync --locked --python $(PYTHON_VERSION)
+	@# The environment is the project's default .venv, i.e. $(SERIES_DIR)/.venv.
+	@cd $(SERIES_DIR) && ../../$(UV) lock --upgrade --python $(PYTHON_VERSION)
+	@cd $(SERIES_DIR) && ../../$(UV) sync --locked --python $(PYTHON_VERSION)
 	@cp $(SERIES_DIR)/uv.lock $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock
-	@# The series must not touch the repository's own project files.
-	@git diff --exit-code --quiet -- pyproject.toml uv.lock || { echo "pyproject.toml or uv.lock changed" >&2; exit 1; }
+	@# The series setup must not touch the repository's own project files.
+	@sha256sum --check --quiet $(SERIES_DIR)/root-files.sha256 || { echo "the series setup changed pyproject.toml or uv.lock" >&2; exit 1; }
 endif
 
 .PHONY: install
@@ -134,7 +140,7 @@ typecheck: sync ## Run mypy
 
 .PHONY: test
 test: sync ## Run all tests
-	@$(BIN)/python -c 'import importlib.metadata as m, sys; v = m.version("Products.CMFPlone"); sys.exit(0 if v == "$(PLONE_VERSION)" else f"environment has Products.CMFPlone {v}, expected $(PLONE_VERSION)")'
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
 	@$(BIN)/pytest
 
 .PHONY: check-forbidden

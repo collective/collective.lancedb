@@ -12,6 +12,7 @@ dependencies = ["collective.lancedb[test]"]
 
 [tool.uv]
 package = false
+required-version = "@REQUIRED_VERSION@"
 managed = true
 exclude-newer = "@EXCLUDE_NEWER@"
 environments = ["sys_platform == 'linux'"]
