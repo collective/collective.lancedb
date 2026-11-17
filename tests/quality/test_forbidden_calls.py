@@ -121,6 +121,9 @@ def used_names(tree: ast.AST) -> Iterator[tuple[str, int]]:
             yield node.arg, node.value.lineno
         elif isinstance(node, ast.alias):
             yield node.name.rsplit(".", 1)[-1], getattr(node, "lineno", 0)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # A name passed as a string ({"show_inactive": True}).
+            yield node.value, node.lineno
 
 
 def modules() -> Iterator[tuple[str, Path]]:
@@ -234,3 +237,35 @@ def test_restricted_calls(module: str, path: Path) -> None:
 def test_the_call_gate_sees_a_call() -> None:
     tree = ast.parse("x = Predicate(1)\ny = m.Predicate(2)\nz: Predicate")
     assert [name for name, _ in called_names(tree)] == ["Predicate", "Predicate"]
+
+
+_RESTRICTED_MODULE = "collective.lancedb.security.restricted"
+
+
+def test_show_inactive_is_used_by_one_function() -> None:
+    path = SRC / "collective" / "lancedb" / "security" / "restricted.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    constants = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value == "show_inactive"
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    users = {
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        and any(
+            name == "show_inactive" or name in constants
+            for name, _ in used_names(function)
+        )
+    }
+    assert users == {"restricted_search"}
+
+
+def test_the_gate_sees_a_name_in_a_string() -> None:
+    tree = ast.parse('query = {"show_inactive": True}')
+    assert ("show_inactive", 1) in list(used_names(tree))
