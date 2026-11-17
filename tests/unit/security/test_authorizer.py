@@ -128,3 +128,58 @@ def test_no_uids_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert FinalAuthorizer(object()).authorize([], filters={}) == []
     assert asked == []
+
+
+class Brain:
+    def __init__(self, uid: str) -> None:
+        self.UID = uid
+
+
+def test_authorize_deduplicates_uids_keeping_first_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[list[str]] = []
+
+    def search(catalog: Any, **kw: Any) -> list[Brain]:
+        asked.append(list(kw["UID"]))
+        return [Brain(uid) for uid in reversed(kw["UID"])]
+
+    monkeypatch.setattr(authorizer, "restricted_search", search)
+    hits = FinalAuthorizer(object()).authorize(["b", "a", "b", "c", "a"], filters={})
+    assert [hit.uid for hit in hits] == ["b", "a", "c"]
+    assert asked == [["b", "a", "c"]]
+
+
+def test_authorize_validates_filters_even_without_uids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(authorizer, "restricted_search", lambda *a, **k: [])
+    with pytest.raises(InvalidFilter):
+        FinalAuthorizer(object()).authorize([], filters={"sort_on": "id"})
+    with pytest.raises(InvalidFilter):
+        FinalAuthorizer(object()).authorize([], filters={"path": {"depth": 1}})
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ({"query": "/a"}, True),
+        ({"query": "/a", "depth": 0}, True),
+        ({"query": ["/a", "/b"], "depth": -1}, True),
+        ({"depth": 1}, False),
+        ({"query": "/a", "depth": "1"}, False),
+        ({"query": "/a", "depth": True}, False),
+        ({"query": "/a", "navtree": True}, False),
+        ({"query": None}, False),
+        ({"query": []}, False),
+    ],
+    ids=repr,
+)
+def test_path_filter_dict_shapes(value: dict[str, Any], accepted: bool) -> None:
+    if accepted:
+        query = value["query"]
+        expected = {**value, "query": list(query) if isinstance(query, list) else query}
+        assert validate_filters({"path": value}) == {"path": expected}
+    else:
+        with pytest.raises(InvalidFilter):
+            validate_filters({"path": value})
