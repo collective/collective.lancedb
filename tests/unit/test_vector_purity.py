@@ -11,7 +11,9 @@ PACKAGE = Path(__file__).resolve().parents[2] / "src" / "collective" / "lancedb"
 #: embedding/provider.py is not listed: it is the one module that may import
 #: the embedding library, inside functions.
 PURE = [
+    "embedding/contract.py",
     "embedding/interfaces.py",
+    "embedding/models.py",
     "vector/chunker.py",
     "vector/hybrid.py",
     "vector/service.py",
