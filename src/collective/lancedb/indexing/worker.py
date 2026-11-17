@@ -62,6 +62,9 @@ logger = logging.getLogger(__name__)
 #: How long a writer whose write the file system refused waits before it
 #: tries to become the writer again (seconds).
 WRITE_REFUSED_PAUSE = 60.0
+#: How long a site's missing table is remembered before the idle tick asks
+#: LanceDB again (the table is needed to seed the upkeep schedule).
+TABLE_ABSENT_RECHECK = 5.0
 
 Op = DocumentRecord | Tombstone | FilterUpdate
 
@@ -296,11 +299,17 @@ class IndexWorker:
         #: site_id -> table the site must not be written to.
         self._site_blocked: dict[str, tuple[str, TableName]] = {}
         self._duplicate_scan_at: float | None = None
+        #: Sites the scan after a takeover has still to look at; None: all.
+        self._duplicate_scan_left: set[str] | None = None
         #: Sites whose administrator asked for a duplicate scan.
         self._scan_requested: set[str] = set()
         #: Set when a keepalive given to after_commit was lost or exceeded:
         #: the rest of the tick writes nothing.
         self._halted = False
+        #: Set once a table was maintained in this tick: one table per tick.
+        self._maintained = False
+        #: table -> clock time until which it is taken as missing.
+        self._table_absent_until: dict[TableName, float] = {}
         self._last_duplicate_scan: DuplicateScan | None = None
         #: Keys to sweep after the commit of the site's tick.
         self._sweep_keys: list[tuple[int, int, str]] = []
@@ -438,6 +447,7 @@ class IndexWorker:
             # and duplicated rows are looked for once that time has passed.
             self._took_over_at = now
             self._duplicate_scan_at = now + 2 * ttl
+            self._duplicate_scan_left = None
         unbound = (
             self._store is not None and self._store.check is StoreCheck.UNBOUND_EMPTY
         )
@@ -466,6 +476,7 @@ class IndexWorker:
                 return False
             worked = False
             self._halted = False
+            self._maintained = False
             manager = transaction.TransactionManager(explicit=True)
             connection = self.db.open(transaction_manager=manager)
             try:
@@ -494,13 +505,20 @@ class IndexWorker:
                     and self._duplicate_scan_at is not None
                     and self.clock() >= self._duplicate_scan_at
                 ):
-                    self._scan_duplicates(connection, manager, site_ids)
+                    left = self._duplicate_scan_left
+                    todo = [s for s in site_ids if left is None or s in left]
+                    unfinished = self._scan_duplicates(connection, manager, todo)
+                    if unfinished:
+                        # The sites not scanned yet are scanned next tick.
+                        self._duplicate_scan_left = set(unfinished)
+                    else:
+                        self._duplicate_scan_at = None
+                        self._duplicate_scan_left = None
                 if self._lease is not None and self._scan_requested:
                     requested = sorted(self._scan_requested)
                     self._scan_requested.clear()
-                    self._scan_duplicates(
-                        connection, manager, requested, requested=True
-                    )
+                    unfinished = self._scan_duplicates(connection, manager, requested)
+                    self._scan_requested.update(unfinished)
             finally:
                 if self._in_transaction(manager):
                     manager.abort()
@@ -538,16 +556,14 @@ class IndexWorker:
         connection: Any,
         manager: Any,
         site_ids: list[str],
-        *,
-        requested: bool = False,
-    ) -> None:
+    ) -> list[str]:
         """Find uids with several rows and write them again (the write
         repairs them): once after taking over an expired lease, and when an
-        administrator asks."""
-        if not requested:
-            self._duplicate_scan_at = None
+        administrator asks. Returns the sites not scanned (a conflict, or
+        the lease was lost), to scan again next tick."""
         settings = self.worker_settings
-        for site_id in site_ids:
+        unfinished: list[str] = []
+        for index, site_id in enumerate(site_ids):
             manager.begin()
             try:
                 backend = self.backend_for(connection.root())
@@ -567,7 +583,7 @@ class IndexWorker:
                     if keep.lost:
                         self._lease = None
                         manager.abort()
-                        return
+                        return unfinished + site_ids[index:]
                     session.outbox.requeue(
                         report.uids, "upsert", now=int(self.clock() * 1e6)
                     )
@@ -575,6 +591,14 @@ class IndexWorker:
             except ConflictError:
                 manager.abort()
                 self._counters.conflicts += 1
+                unfinished.append(site_id)
+                continue
+            except Exception as exc:
+                # Not retried: a scan that fails would fail every tick.
+                logger.exception("the duplicate scan of a site failed")
+                self._counters.last_error = type(exc).__name__
+                if self._in_transaction(manager):
+                    manager.abort()
                 continue
             self._last_duplicate_scan = DuplicateScan(
                 at=self.clock(),
@@ -583,6 +607,7 @@ class IndexWorker:
                 truncated=report.truncated,
                 scanned_rows=report.scanned_rows,
             )
+        return unfinished
 
     @staticmethod
     def _in_transaction(manager: Any) -> bool:
@@ -1024,12 +1049,32 @@ class IndexWorker:
         upkeep: UpkeepSettings,
     ) -> None:
         now = self.clock()
-        if not self.upkeep.seeded(table) and backend.table_exists(table):
+        if not self.upkeep.seeded(table) and self._table_exists(backend, table, now):
             self.upkeep.seed(table, backend.unindexed_rows(table), now=now)
         else:
             self.upkeep.note_written(table, rows, now=now)
-        if self._lease is not None and self.upkeep.due(table, now=now, settings=upkeep):
+        if (
+            self._lease is not None
+            and not self._maintained
+            and self.upkeep.due(table, now=now, settings=upkeep)
+        ):
+            # One table per tick: writing is not held back for long.
+            self._maintained = True
             self._maintain(connection, manager, site_id, backend, table, upkeep)
+
+    def _table_exists(
+        self, backend: LanceBackend, table: TableName, now: float
+    ) -> bool:
+        """Whether the table exists, remembering a missing one for a few
+        seconds so that idle ticks do not ask LanceDB every time. A table
+        the worker creates meanwhile is counted by note_written."""
+        if self._table_absent_until.get(table, -1.0) > now:
+            return False
+        if backend.table_exists(table):
+            self._table_absent_until.pop(table, None)
+            return True
+        self._table_absent_until[table] = now + TABLE_ABSENT_RECHECK
+        return False
 
     def _maintain(
         self,

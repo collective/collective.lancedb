@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -25,8 +27,9 @@ from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 
 TTL = 0.3
-# The keepalive looks every TTL / 3; waiting a little longer lets it act.
-KEEPALIVE_TURN = TTL / 3 + 0.1
+# How long to wait at most for the keepalive thread to act: it acts every
+# TTL / 3, but a loaded machine may run it late.
+KEEPALIVE_DEADLINE = 10.0
 SHORT = WorkerSettings(lease_ttl=TTL, write_margin=0.09, keepalive_max_seconds=5)
 
 
@@ -82,8 +85,56 @@ def take_lease(world: World, owner: str = "another-process") -> None:  # noqa: F
     connection.close()
 
 
-def wait_keepalive() -> None:
-    threading.Event().wait(KEEPALIVE_TURN)
+#: The keepalives the worker opened in the running test.
+KEEPS: list[lease.KeepAlive] = []
+
+
+@pytest.fixture(autouse=True)
+def recorded_keepalives(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    opened = lease.lease_keepalive
+
+    @contextmanager
+    def recording(*args: Any, **kwargs: Any) -> Iterator[lease.KeepAlive]:
+        with opened(*args, **kwargs) as keep:
+            KEEPS.append(keep)
+            yield keep
+
+    KEEPS.clear()
+    monkeypatch.setattr(lease, "lease_keepalive", recording)
+    yield
+    KEEPS.clear()
+
+
+def wait_for(condition: Callable[[], bool], what: str) -> None:
+    deadline = threading.Event()
+    timer = threading.Timer(KEEPALIVE_DEADLINE, deadline.set)
+    timer.start()
+    try:
+        while not condition():
+            assert not deadline.wait(0.01), f"the keepalive did not {what}"
+    finally:
+        timer.cancel()
+
+
+def wait_lost() -> None:
+    wait_for(lambda: KEEPS[-1].lost, "see the lease go")
+
+
+def wait_exceeded() -> None:
+    wait_for(lambda: KEEPS[-1].exceeded, "give up")
+
+
+def wait_extended(world: World) -> None:  # noqa: F811
+    """Until the keepalive extended the lease past the test's clock."""
+
+    def extended() -> bool:
+        connection = world.db.open()
+        try:
+            return bool(connection.root()[lease.LEASE_KEY]["until"] > world.clock())
+        finally:
+            connection.close()
+
+    wait_for(extended, "extend the lease")
 
 
 @pytest.fixture
@@ -109,7 +160,7 @@ def test_no_apply_after_lease_lost_during_ensure_table(
 
     def lose() -> None:
         take_lease(world)
-        wait_keepalive()
+        wait_lost()
 
     slow.during_ensure = lose
     worker.tick()
@@ -132,7 +183,7 @@ def test_no_apply_after_keepalive_exceeded_during_ensure_table(
 
     def stuck() -> None:
         world.clock.now += SHORT.keepalive_max_seconds + 1
-        wait_keepalive()
+        wait_exceeded()
 
     slow.during_ensure = stuck
     worker.tick()
@@ -150,7 +201,7 @@ def test_apply_runs_after_ensure_table_when_lease_was_extended(
 
     def long_but_kept() -> None:
         world.clock.now += 1  # longer than the lease, shorter than the limit
-        wait_keepalive()
+        wait_extended(world)
 
     slow.during_ensure = long_but_kept
     worker.tick()
@@ -180,7 +231,7 @@ def test_lost_lease_stops_remaining_steps(
 
     def lose() -> None:
         take_lease(world)
-        wait_keepalive()
+        wait_lost()
 
     slow.during_step = lose
     worker.tick()
@@ -203,7 +254,7 @@ def test_exceeded_stops_remaining_steps_and_publishes_done_steps(
 
     def stuck() -> None:
         world.clock.now += SHORT.keepalive_max_seconds + 1
-        wait_keepalive()
+        wait_exceeded()
 
     slow.during_step = stuck
     worker.tick()
@@ -222,7 +273,7 @@ def test_all_steps_run_while_lease_is_extended(
 
     def long_but_kept() -> None:
         world.clock.now += 1
-        wait_keepalive()
+        wait_extended(world)
 
     slow.during_step = long_but_kept
     worker.tick()
@@ -246,7 +297,7 @@ def test_duplicate_scan_runs_inside_keepalive(
 
     def lose() -> None:
         take_lease(world)
-        wait_keepalive()
+        wait_lost()
 
     slow.during_scan = lose
     for _ in range(3):
@@ -272,3 +323,169 @@ def test_stop_request_ends_maintenance_between_steps(
     # gives it back.
     assert world.read("/a")["state"].published().version == slow.version(table)
     assert worker.status().holds_lease
+
+
+def conflict_on_first_scan(slow: SlowBackend) -> None:
+    from ZODB.POSException import ConflictError
+
+    def conflict() -> None:
+        if slow.scans == 1:
+            raise ConflictError("another transaction changed the outbox")
+
+    slow.during_scan = conflict
+
+
+def scan_after_takeover(world: World, worker: IndexWorker) -> None:  # noqa: F811
+    lease.acquire(world.db, "earlier-process", now=T0 - 120, ttl=60)  # expired
+    worker.tick()  # takes the expired lease over; the scan waits 2 TTL
+    world.clock.now += 2 * TTL + 0.01
+
+
+def test_duplicate_scan_after_takeover_retries_a_conflicted_site(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+    conflict_on_first_scan(slow)
+    worker.tick()
+    assert slow.scans == 2  # /a conflicted, /b was scanned
+    assert worker.status().conflicts == 1
+    worker.tick()
+    assert slow.scans == 3  # /a again, /b not
+    worker.tick()
+    assert slow.scans == 3  # the scan after the takeover is done
+
+
+def test_duplicate_scan_after_lost_lease_resumes_with_the_remaining_sites(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+
+    def lose() -> None:
+        if slow.scans == 1:
+            take_lease(world)
+            wait_lost()
+
+    slow.during_scan = lose
+    worker.tick()
+    assert slow.scans == 1 and not worker.status().holds_lease
+    lease.release(world.db, "another-process")
+    worker.tick()
+    assert slow.scans == 3  # /a and /b, neither was scanned to the end
+    worker.tick()
+    assert slow.scans == 3
+
+
+def test_requested_duplicate_scan_retries_a_conflicted_site(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    worker = worker_of(world)
+    worker.tick()
+    with world.edit() as sites:
+        sites["/a"]["requests"] = ("scan_duplicates",)
+    conflict_on_first_scan(slow)
+    worker.tick()
+    assert slow.scans == 1 and worker.status().last_duplicate_scan is None
+    worker.tick()
+    assert slow.scans == 2 and worker.status().last_duplicate_scan is not None
+    worker.tick()
+    assert slow.scans == 2
+
+
+def test_failed_duplicate_scan_is_not_retried_and_other_sites_are_scanned(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+
+    def fail() -> None:
+        if slow.scans == 1:
+            raise RuntimeError("the scan failed")
+
+    slow.during_scan = fail
+    worker.tick()
+    assert slow.scans == 2
+    assert worker.status().last_error == "RuntimeError"
+    worker.tick()
+    assert slow.scans == 2
+
+
+# -- one table per tick (spec 03, 5.1) --------------------------------------------
+
+
+class CountingBackend(FakeBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.maintained: list[TableName] = []
+        self.exists_asked: list[TableName] = []
+
+    def maintain(self, table: TableName, policy: Any, *, should_continue: Any = None):  # type: ignore[no-untyped-def]
+        self.maintained.append(table)
+        return super().maintain(table, policy, should_continue=should_continue)
+
+    def table_exists(self, table: TableName) -> bool:
+        self.exists_asked.append(table)
+        return super().table_exists(table)
+
+
+@pytest.fixture
+def counting(world: World) -> CountingBackend:  # noqa: F811
+    backend = CountingBackend()
+    world.backend = backend
+    return backend
+
+
+def test_one_table_per_tick(
+    world: World,  # noqa: F811
+    counting: CountingBackend,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=60))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker.tick()  # creates both tables; nothing is due yet
+    assert counting.maintained == []
+    world.clock.now += 61  # both tables are due now
+    worker.tick()
+    assert counting.maintained == [documents_table_name("/a")]
+    worker.tick()
+    assert counting.maintained == [
+        documents_table_name("/a"),
+        documents_table_name("/b"),
+    ]
+    worker.tick()
+    assert len(counting.maintained) == 2
+
+
+# -- a site without a table ----------------------------------------------------------
+
+
+def test_idle_tick_remembers_a_missing_table_for_a_while(
+    world: World,  # noqa: F811
+    counting: CountingBackend,
+) -> None:
+    from collective.lancedb.indexing.worker import TABLE_ABSENT_RECHECK
+
+    table = documents_table_name("/b")  # /b has no document, so no table
+    worker = world.worker()
+    worker.tick()
+    assert counting.exists_asked.count(table) == 1
+    worker.tick()
+    world.clock.now += TABLE_ABSENT_RECHECK - 0.1
+    worker.tick()
+    assert counting.exists_asked.count(table) == 1
+    world.clock.now += 0.2
+    worker.tick()
+    assert counting.exists_asked.count(table) == 2
