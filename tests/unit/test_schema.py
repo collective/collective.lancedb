@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import pytest
 
+from collective.lancedb.backend.schema import DERIVED_COLUMNS
 from collective.lancedb.backend.schema import DOCUMENTS_SCHEMA
 from collective.lancedb.backend.schema import FILTER_COLUMN_NAMES
 from collective.lancedb.backend.schema import INDEX_PLAN
+from collective.lancedb.backend.schema import SCHEMA_VERSION
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_key
+from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.text.normalize import normalize_for_match
 
 
 def test_table_key_differs_for_paths_that_sanitize_alike() -> None:
@@ -49,4 +53,60 @@ def test_filter_column_names_are_schema_columns() -> None:
 
 
 def test_index_plan_columns_are_schema_columns() -> None:
-    assert {spec.column for spec in INDEX_PLAN} <= set(DOCUMENTS_SCHEMA.names)
+    assert {spec.column for spec in INDEX_PLAN} <= set(table_schema().names)
+
+
+def test_schema_version_counts_the_derived_columns() -> None:
+    assert SCHEMA_VERSION == "documents-2"
+
+
+def test_derived_columns_are_normalized_copies() -> None:
+    assert {name: column.source for name, column in DERIVED_COLUMNS.items()} == {
+        "title_icu": "title",
+        "description_icu": "description",
+        "body_icu": "body",
+        "title_ng": "title",
+        "description_ng": "description",
+    }
+    for column in DERIVED_COLUMNS.values():
+        assert column.compute("  Stra\u00dfe  \uff21 ") == normalize_for_match(
+            "Stra\u00dfe \uff21"
+        )
+        assert column.compute(None) is None
+    assert table_schema().names[: len(DOCUMENTS_SCHEMA)] == DOCUMENTS_SCHEMA.names
+    assert all(table_schema().field(name).nullable for name in DERIVED_COLUMNS)
+
+
+ICU = {
+    "base_tokenizer": "icu",
+    "max_token_length": 255,
+    "lower_case": True,
+    "ascii_folding": True,
+    "with_position": True,
+    "stem": False,
+    "remove_stop_words": False,
+}
+NGRAM = {
+    "base_tokenizer": "ngram",
+    "ngram_min_length": 2,
+    "ngram_max_length": 3,
+    "prefix_only": False,
+    "lower_case": True,
+    "ascii_folding": True,
+    "with_position": True,
+    "stem": False,
+    "remove_stop_words": False,
+}
+
+
+def test_index_plan_has_the_full_text_indexes() -> None:
+    fts = {spec.column: dict(spec.options) for spec in INDEX_PLAN if spec.kind == "FTS"}
+    assert fts == {
+        "title_icu": ICU,
+        "description_icu": ICU,
+        "body_icu": ICU,
+        "title_ng": NGRAM,
+        "description_ng": NGRAM,
+    }
+    # The scalar indexes come first, as before.
+    assert [spec.kind for spec in INDEX_PLAN[:2]] == ["BTREE", "LABEL_LIST"]

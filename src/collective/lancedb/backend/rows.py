@@ -36,7 +36,7 @@ def _with_derived(row: Row) -> Row:
     # Derived columns are rebuilt from their source on every write, so a row
     # rebuilt from a record never carries a stale or missing copy.
     for name, derived in DERIVED_COLUMNS.items():
-        row[name] = derived.transform(row[derived.source])
+        row[name] = derived.compute(row[derived.source])
     return row
 
 

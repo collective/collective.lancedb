@@ -18,8 +18,12 @@ from types import MappingProxyType
 import pyarrow as pa
 
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.text.normalize import normalize_for_match
 
-SCHEMA_VERSION = "documents-1"
+#: Raised when the columns change. Tables made with another version are
+#: refused (SchemaMismatch) and rebuilt; there is no migration before the
+#: first release.
+SCHEMA_VERSION = "documents-2"
 
 TIMESTAMP = pa.timestamp("us", tz="UTC")
 
@@ -53,12 +57,28 @@ class DerivedColumn:
     """A column computed from another one each time a row is written."""
 
     source: str
-    transform: Callable[[str | None], str | None]
+    #: Called with the source value; a null source stays null.
+    transform: Callable[[str], str]
+
+    def compute(self, value: str | None) -> str | None:
+        return None if value is None else self.transform(value)
+
     type: pa.DataType = field(default_factory=pa.string)
 
 
-#: Derived columns by name. Empty until the full-text search adds its own.
-DERIVED_COLUMNS: Mapping[str, DerivedColumn] = MappingProxyType({})
+#: Derived columns by name: normalized copies of the text for the full-text
+#: indexes. One column holds one full-text index, so the title and the
+#: description have a copy for the ICU index and one for the ngram index.
+#: The values go through the same normalization as the leaves of a query.
+DERIVED_COLUMNS: Mapping[str, DerivedColumn] = MappingProxyType(
+    {
+        "title_icu": DerivedColumn("title", normalize_for_match),
+        "description_icu": DerivedColumn("description", normalize_for_match),
+        "body_icu": DerivedColumn("body", normalize_for_match),
+        "title_ng": DerivedColumn("title", normalize_for_match),
+        "description_ng": DerivedColumn("description", normalize_for_match),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -66,14 +86,48 @@ class IndexSpec:
     """One index of the documents table."""
 
     column: str
-    kind: str  # "BTREE", "LABEL_LIST" (and "FTS" once full-text search adds it)
+    kind: str  # "BTREE", "LABEL_LIST" or "FTS"
     options: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
 
 
+_ICU_OPTIONS: Mapping[str, object] = MappingProxyType(
+    {
+        "base_tokenizer": "icu",
+        "max_token_length": 255,
+        "lower_case": True,
+        "ascii_folding": True,
+        # Phrase queries need the positions.
+        "with_position": True,
+        "stem": False,
+        "remove_stop_words": False,
+    }
+)
+_NGRAM_OPTIONS: Mapping[str, object] = MappingProxyType(
+    {
+        "base_tokenizer": "ngram",
+        "ngram_min_length": 2,
+        "ngram_max_length": 3,
+        "prefix_only": False,
+        "lower_case": True,
+        "ascii_folding": True,
+        "with_position": True,
+        "stem": False,
+        # Stop words would remove two-character grams.
+        "remove_stop_words": False,
+    }
+)
+
 #: The indexes, created in this order for the columns that have none yet.
+#: The options of an "FTS" index are the keyword arguments of LanceDB's
+#: full-text index configuration.
 INDEX_PLAN: tuple[IndexSpec, ...] = (
     IndexSpec("uid", "BTREE"),
     IndexSpec("allowed_roles_and_users", "LABEL_LIST"),
+    IndexSpec("title_icu", "FTS", _ICU_OPTIONS),
+    IndexSpec("description_icu", "FTS", _ICU_OPTIONS),
+    IndexSpec("body_icu", "FTS", _ICU_OPTIONS),
+    IndexSpec("title_ng", "FTS", _NGRAM_OPTIONS),
+    IndexSpec("description_ng", "FTS", _NGRAM_OPTIONS),
 )
 
 TABLE_PREFIX = "documents__"
