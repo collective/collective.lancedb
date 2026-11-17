@@ -38,3 +38,11 @@ class ReadOnlyError(BackendError):
 
 class BackendReadError(BackendError):
     """A read still failed after refreshing the table and retrying once."""
+
+
+class ForkedAfterOpen(BackendUnavailable):
+    """This process was forked from one that had opened LanceDB.
+
+    LanceDB is not used in such a child: reopening it there hung or failed
+    in tests. Processes forked before LanceDB was opened open it themselves.
+    """
