@@ -163,3 +163,82 @@ def test_duplicates_are_found_after_a_takeover_and_written_again(
     second.tick()  # the write repairs it
     assert setup["backend"].find_duplicate_uids(TABLE, limit=10).uids == ()
     assert lease.read(setup["db"]).owner == second.writer_id
+
+
+def test_no_write_to_site_until_recovery_commits(
+    setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.indexing import recovery
+
+    first = worker(setup)
+    edit(setup, "u1")
+    first.tick()  # holds the lease without giving it back
+    setup["clock"].now = T0 + 120
+    edit(setup, "u2")
+    checks = recovery.on_acquire
+    conflicts = [1]
+
+    def colliding(session: Any, *args: Any, **kwargs: Any) -> Any:
+        report = checks(session, *args, **kwargs)
+        if conflicts:
+            conflicts.pop()
+            # Another transaction changes what the checks wrote.
+            manager = transaction.TransactionManager()
+            connection = setup["db"].open(transaction_manager=manager)
+            connection.root()["sites"]["/a"]["state"].bump_epoch()
+            manager.commit()
+            connection.close()
+        return report
+
+    monkeypatch.setattr(recovery, "on_acquire", colliding)
+    second = worker(setup)
+    second.tick()
+    assert second.status().conflicts == 1
+    assert "u2" not in setup["backend"].row_states(TABLE, ["u2"])
+    assert site(setup)["outbox"].count_states()["pending"] == 1
+    second.tick()  # the checks commit, then the site is written
+    assert "u2" in setup["backend"].row_states(TABLE, ["u2"])
+    assert site(setup)["state"].takeover_at() == T0 + 120
+
+
+def test_published_version_of_another_table_is_not_compared(
+    setup: dict[str, Any],
+) -> None:
+    written(setup)
+    manager = transaction.TransactionManager()
+    connection = setup["db"].open(transaction_manager=manager)
+    # Published for another table, far ahead of this table's version.
+    other = documents_table_name("/elsewhere")
+    connection.root()["sites"]["/a"]["state"].publish(other, 99, now=T0)
+    manager.commit()
+    connection.close()
+    second = worker(setup)
+    second.tick()
+    state = site(setup)
+    assert state["state"].epoch == 0
+    assert state["outbox"].build_progress() is None
+    assert second.status().site_blocked == {}
+
+
+def test_table_damaged_clears_when_build_on_a_new_table_finishes(
+    setup: dict[str, Any],
+) -> None:
+    written(setup)
+    setup["backend"].drop_table(TABLE)
+    second = worker(setup)
+    second.tick()
+    assert second.status().site_blocked == {"/a": "table_damaged"}
+    new = documents_table_name("/a", seq=2)
+    manager = transaction.TransactionManager()
+    connection = setup["db"].open(transaction_manager=manager)
+    site_map = connection.root()["sites"]["/a"]
+    site_map["table"] = new  # build_restart moved the site to a new table
+    site_map["outbox"].request_build(now=int(setup["clock"]() * 1e6), restart=True)
+    manager.commit()
+    connection.close()
+    for _ in range(3):
+        second.tick()
+    assert site(setup)["outbox"].build_progress() is None
+    assert second.status().site_blocked == {}
+    assert set(setup["backend"].row_states(new, ["u1", "u2"])) == {"u1", "u2"}
+    assert not setup["backend"].table_exists(TABLE)  # the damaged one left alone

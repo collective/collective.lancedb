@@ -508,3 +508,39 @@ def test_sweep_rechecks_state_and_keeps_pending(file_db: Any) -> None:
     assert outbox.sweep(limit=100, keys=keys).removed == 0
     assert outbox.count_states()["pending"] == 1
     connection.close()
+
+
+def test_conflicting_edit_leaves_no_partial_job(file_db: Any) -> None:
+    from persistent.mapping import PersistentMapping
+
+    prefilled(file_db, 30)
+    setup = open_conn(file_db)
+    setup.root()["doc"] = PersistentMapping({"title": "T"})
+    setup.manager.commit()
+    first, second = open_conn(file_db), open_conn(file_db)
+    # Two edits of one document, each queueing its work.
+    first.root()["doc"]["title"] = "First"
+    box(first).add("u1", "upsert", now=NOW)
+    second.root()["doc"]["title"] = "Second"
+    box(second).add("u1", "upsert", now=NOW + 1)
+    first.manager.commit()
+    with pytest.raises(ConflictError):
+        second.manager.commit()
+    second.manager.abort()
+    check = open_conn(file_db)
+    outbox = box(check)
+    # Only the committed edit's job: no record, key or count of the other.
+    assert [
+        job["created_at"] for job in outbox.jobs.values() if job["uid"] == "u1"
+    ] == [NOW]
+    assert sum(1 for uid, _ in outbox.by_uid if uid == "u1") == 1
+    assert sum(1 for uid in outbox.pending.values() if uid == "u1") == 1
+    assert outbox.pending_count() == outbox.count_states()["pending"] == 31
+    # The edit tried again (as the publisher does) adds its job once.
+    second.root()["doc"]["title"] = "Second"
+    box(second).add("u1", "upsert", now=NOW + 2)
+    second.manager.commit()
+    check.manager.abort()  # see the new state
+    assert outbox.pending_count() == outbox.count_states()["pending"] == 32
+    for connection in (setup, first, second, check):
+        connection.close()
