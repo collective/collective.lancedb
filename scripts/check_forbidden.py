@@ -192,8 +192,7 @@ def scan_worktree(root: Path, rules: list[Rule]) -> list[Hit]:
     hits: list[Hit] = []
     for rel in tracked_files(root):
         hits.extend(
-            Hit(rel, 0, h.rule, f"(path) {h.text}")
-            for h in scan_text(rel, rel, rules)
+            Hit(rel, 0, h.rule, f"(path) {h.text}") for h in scan_text(rel, rel, rules)
         )
         text = read_text(root / rel)
         if text is not None:
@@ -211,9 +210,7 @@ def scan_history(root: Path, rules: list[Rule]) -> list[Hit]:
         "--format=commit %H%nauthor %an <%ae>%ncommitter %cn <%ce>%n%n%B",
     )
     refs = git(root, "for-each-ref", "--format=%(refname)")
-    return scan_text(HISTORY_PATH, log, rules) + scan_text(
-        HISTORY_PATH, refs, rules
-    )
+    return scan_text(HISTORY_PATH, log, rules) + scan_text(HISTORY_PATH, refs, rules)
 
 
 def run(

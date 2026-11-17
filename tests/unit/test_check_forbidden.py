@@ -65,8 +65,9 @@ class RepoTestCase(unittest.TestCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "test", env=env)
 
-    def hits(self, words: str | None = None, allow: str | None = None,
-             history: bool = False) -> list:
+    def hits(
+        self, words: str | None = None, allow: str | None = None, history: bool = False
+    ) -> list:
         return cf.run(self.root, words, allow, history)
 
 
@@ -74,8 +75,9 @@ class WordListTests(RepoTestCase):
     def test_word_in_content_is_found(self) -> None:
         self.write("a.txt", f"before {SAMPLE} after\n")
         hits = self.hits(words=SAMPLE)
-        self.assertEqual([(h.location, h.line, h.rule) for h in hits],
-                         [("a.txt", 1, SAMPLE)])
+        self.assertEqual(
+            [(h.location, h.line, h.rule) for h in hits], [("a.txt", 1, SAMPLE)]
+        )
 
     def test_default_is_case_insensitive(self) -> None:
         self.write("a.txt", SAMPLE.lower() + "\n")
@@ -114,8 +116,7 @@ class PathAndHistoryTests(RepoTestCase):
         self.write(".gitignore", "ignored.txt\n")
         self.write("ignored.txt", SAMPLE + "\n")
         self.write("new.txt", SAMPLE + "\n")
-        self.assertEqual([h.location for h in self.hits(words=SAMPLE)],
-                         ["new.txt"])
+        self.assertEqual([h.location for h in self.hits(words=SAMPLE)], ["new.txt"])
 
     def test_removed_content_is_found_in_history(self) -> None:
         self.write("a.txt", SAMPLE + "\n")
@@ -156,8 +157,9 @@ class BuiltinTests(RepoTestCase):
         # The script and these tests must not trip the built-in checks.
         for path in (SCRIPT, Path(__file__)):
             text = path.read_text(encoding="utf-8")
-            self.assertEqual(cf.scan_text(path.name, text, cf.builtin_rules()),
-                             [], path.name)
+            self.assertEqual(
+                cf.scan_text(path.name, text, cf.builtin_rules()), [], path.name
+            )
 
 
 class AllowListTests(RepoTestCase):
