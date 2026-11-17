@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from collective.lancedb.backend.records import RowState
     from collective.lancedb.backend.records import UidPage
     from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.text.ast import TextQuery
+    from collective.lancedb.text.fulltext import FullTextResult
 
 #: The name of a table. Only ``backend.schema`` builds one.
 TableName = NewType("TableName", str)
@@ -87,6 +89,24 @@ class LanceBackend(Protocol):
         self, table: TableName, predicate: Predicate, *, limit: int
     ) -> UidPage:
         """uids of the rows that match ``predicate``, in uid order."""
+        ...
+
+    def match_uids(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        node: TextQuery,
+        *,
+        deadline: float | None = None,
+    ) -> FullTextResult:
+        """Every row that matches ``node`` and ``predicate``, with its rank.
+
+        The result is complete, or says why not (``incomplete``,
+        ``lance_timeout``); a partial set is never returned. ``deadline`` is
+        a ``time.monotonic()`` value. Raises ``TableMissing`` and the other
+        backend errors when the table cannot be read, and ``ValueError``
+        when ``node`` is not a text query.
+        """
         ...
 
     # -- reads: maintenance (no text) -----------------------------------------

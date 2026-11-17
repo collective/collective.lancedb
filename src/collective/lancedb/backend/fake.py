@@ -7,6 +7,11 @@ backend and the real one, so the two cannot drift apart unnoticed.
 
 Tests must not look inside it: they check results through the contract's
 methods (``row_states``, ``list_uids``, ``fetch_texts``).
+
+It has no full-text index: which word matches which row is checked with the
+real backend only. ``match_uids`` returns the uids a test scripted with
+``script_matches`` that also match the predicate, so the layers above can be
+tested with the fake for everything but the words.
 """
 
 from __future__ import annotations
@@ -42,6 +47,13 @@ from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.text.ast import All
+from collective.lancedb.text.ast import AnyOf
+from collective.lancedb.text.ast import Not
+from collective.lancedb.text.ast import Phrase
+from collective.lancedb.text.ast import Term
+from collective.lancedb.text.ast import TextQuery
+from collective.lancedb.text.fulltext import FullTextResult
 
 
 @dataclass
@@ -60,6 +72,13 @@ class _Table:
         return found
 
 
+@dataclass(frozen=True)
+class _Script:
+    uids: tuple[str, ...]
+    reason: str | None = None
+    error: Exception | None = None
+
+
 class FakeBackend:
     """``LanceBackend`` in memory.
 
@@ -76,6 +95,12 @@ class FakeBackend:
         self._tables: dict[TableName, _Table] = (
             source._tables if source is not None else {}
         )
+        self._scripts: dict[TableName, _Script] = (
+            source._scripts if source is not None else {}
+        )
+        #: The (table, predicate, node) of every match_uids call, for tests
+        #: that check what a caller asked for.
+        self.match_calls: list[tuple[TableName, Predicate, TextQuery]] = []
         self._lock = threading.RLock()
         #: Test hook: names of points where the next write stops once.
         self._fail_once: set[str] = set()
@@ -176,6 +201,36 @@ class FakeBackend:
         )
         return UidPage(uids=tuple(uids[:limit]), exhausted=len(uids) <= limit)
 
+    def match_uids(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        node: TextQuery,
+        *,
+        deadline: float | None = None,
+    ) -> FullTextResult:
+        """The scripted uids, in their order, that match ``predicate``.
+
+        The words of ``node`` are not looked at.
+        """
+        if not isinstance(node, Term | Phrase | Not | All | AnyOf):
+            raise ValueError("node must be a text query")
+        self.match_calls.append((table, predicate, node))
+        state = self._table(table)
+        script = self._scripts.get(table, _Script(()))
+        if script.error is not None:
+            raise script.error
+        if script.reason is not None:
+            return FullTextResult(complete=False, reason=script.reason)
+        matching = {
+            row["uid"] for row in state.rows if predicate_matches(predicate, row)
+        }
+        ordered = [uid for uid in dict.fromkeys(script.uids) if uid in matching]
+        return FullTextResult(
+            complete=True,
+            ranks={uid: rank for rank, uid in enumerate(ordered, start=1)},
+        )
+
     def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
         found = self._table(table).by_uid(uids)
         return {uid: row_state(rows) for uid, rows in found.items()}
@@ -263,6 +318,18 @@ class FakeBackend:
         return None
 
     # -- test setup -----------------------------------------------------------
+
+    def script_matches(
+        self,
+        table: TableName,
+        uids: Sequence[str],
+        *,
+        reason: str | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        """Set what ``match_uids`` finds in ``table``: these uids in this
+        order, or an incomplete result with ``reason``, or ``error``."""
+        self._scripts[table] = _Script(tuple(uids), reason, error)
 
     def _fail_point(self, name: str) -> None:
         if name in self._fail_once:

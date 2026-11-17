@@ -51,6 +51,14 @@ from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.text.ast import All
+from collective.lancedb.text.ast import AnyOf
+from collective.lancedb.text.ast import Not
+from collective.lancedb.text.ast import Phrase
+from collective.lancedb.text.ast import Term
+from collective.lancedb.text.ast import TextQuery
+from collective.lancedb.text.fulltext import FullTextResult
+from collective.lancedb.text.fulltext import enumerate_full_text
 
 _T = TypeVar("_T")
 
@@ -417,6 +425,27 @@ class EmbeddedBackend:
         rows = self._read(table, lambda handle: self._rows(handle, where, ["uid"]))
         uids = sorted({row["uid"] for row in rows})
         return UidPage(uids=tuple(uids[:limit]), exhausted=len(uids) <= limit)
+
+    def match_uids(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        node: TextQuery,
+        *,
+        deadline: float | None = None,
+    ) -> FullTextResult:
+        if not isinstance(node, Term | Phrase | Not | All | AnyOf):
+            raise ValueError("node must be a text query")
+        from collective.lancedb.backend.fts import LanceFullTextSource
+
+        # One handle for the whole enumeration: every call reads one version.
+        # A retry after vanished files starts over and drops what was found.
+        return self._read(
+            table,
+            lambda handle: enumerate_full_text(
+                node, source=LanceFullTextSource(handle, predicate), deadline=deadline
+            ),
+        )
 
     def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
         if not uids:

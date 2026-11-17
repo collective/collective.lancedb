@@ -70,6 +70,7 @@ IMPORTS: dict[str, set[str]] = {
         "collective.lancedb.backend.embedded",
         "collective.lancedb.backend.readonly",
         "collective.lancedb.backend.maintenance",
+        "collective.lancedb.backend.fts",
     },
     "lance": _MAINTENANCE,
 }

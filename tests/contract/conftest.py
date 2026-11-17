@@ -46,6 +46,7 @@ class Harness:
     _raw: Any = field(default=None, repr=False)
     _foreign: Any = field(default=None, repr=False)
     _reader: Any = field(default=None, repr=False)
+    _script: Any = field(default=None, repr=False)
 
     def reader(self) -> LanceBackend:
         """A read-only backend on the same tables (another process)."""
@@ -133,6 +134,15 @@ class Harness:
         self._raw(self.table, document_row(record, NOW))
         self.backend.refresh(self.table)
 
+    def script_matches(self, *uids: str) -> None:
+        """Make the word of ``WORD`` match these uids, in this order.
+
+        The real backend matches it through its full-text index, so the
+        rows must carry it in their body (``record(body=WORD)``); the fake
+        backend matches the uids it is given.
+        """
+        self._script(self.table, uids)
+
     def create_foreign_table(self, table: TableName) -> None:
         """Create ``table`` with columns other than the documents schema."""
         self._foreign(table)
@@ -148,6 +158,7 @@ def _fake(tmp_path: Any) -> Iterator[Harness]:
         _raw=backend._add_raw_row,
         _foreign=backend._create_foreign_table,
         _reader=lambda: FakeBackend(read_only=True, source=backend),
+        _script=backend.script_matches,
     )
 
 
@@ -180,6 +191,7 @@ def _embedded(tmp_path: Any) -> Iterator[Harness]:
         _raw=add_raw,
         _foreign=foreign,
         _reader=lambda: ReadOnlyBackend(uri),
+        _script=lambda table, uids: None,
     )
     backend.close()
 
