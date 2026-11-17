@@ -32,6 +32,10 @@ text, uids and result counts are never logged with a reason.
 | `incomplete` | LanceDB could not return every match, so no partial answer is given. | Use a more specific query. |
 | `index_not_replaced` | `SearchableText` is not this add-on's index (only `@lancedb-search` reports it). | See [install.md](install.md). |
 | `manifest_mismatch` | The table was made by a version of the add-on with other columns. | Build the index again (see [operations.md](operations.md)). |
+| `chunks_not_built` | Vector and hybrid search only: the chunks of the documents are not embedded yet, or are being embedded again. | Wait. Keyword search works meanwhile. |
+| `model_mismatch` | Vector and hybrid search only: the stored vectors were made with another embedding model than the one configured. | Rebuild the vectors, or configure the model they were made with. |
+| `embedding_unavailable` | Vector and hybrid search only: this process cannot compute embeddings (the number of threads is not set, or the model cannot be loaded). | Check `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` and the model files; see [configuration.md](configuration.md). |
+| `query_too_long` | Vector and hybrid search only: the search text has more tokens than the embedding model takes. | Use a shorter search text. |
 
 ### Caller: the request lacked something the search needs
 

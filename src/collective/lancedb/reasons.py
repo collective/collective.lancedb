@@ -36,6 +36,14 @@ STALE_INDEX = "stale_index"
 MANIFEST_MISMATCH = "manifest_mismatch"
 VECTOR_NOT_INSTALLED = "vector_not_installed"
 VECTOR_DISABLED = "vector_disabled"
+#: Vector and hybrid search only: the chunks are not embedded yet.
+CHUNKS_NOT_BUILT = "chunks_not_built"
+#: The stored vectors were made with another model or chunker.
+MODEL_MISMATCH = "model_mismatch"
+#: The process cannot embed: no thread count, or the model cannot be loaded.
+EMBEDDING_UNAVAILABLE = "embedding_unavailable"
+#: The search text has more tokens than the embedding model takes.
+QUERY_TOO_LONG = "query_too_long"
 
 AVAILABILITY: frozenset[str] = frozenset(
     {
@@ -50,6 +58,10 @@ AVAILABILITY: frozenset[str] = frozenset(
         INCOMPLETE,
         LANCE_TIMEOUT,
         MANIFEST_MISMATCH,
+        CHUNKS_NOT_BUILT,
+        MODEL_MISMATCH,
+        EMBEDDING_UNAVAILABLE,
+        QUERY_TOO_LONG,
     }
 )
 CALLER: frozenset[str] = frozenset({ACL_UNREADABLE})

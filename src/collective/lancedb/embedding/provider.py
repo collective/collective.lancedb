@@ -28,6 +28,7 @@ from dataclasses import field
 from pathlib import Path
 from typing import Any
 
+from collective.lancedb import reasons
 from collective.lancedb.config import ConfigurationError
 from collective.lancedb.embedding.interfaces import Vector
 from collective.lancedb.embedding.models import MODELS
@@ -185,8 +186,8 @@ PRELOAD_RETRY_SECONDS = 60.0
 LOCAL_LOAD_RETRY_SECONDS = 10.0
 
 #: Reasons carried by ``EmbeddingUnavailable``.
-VECTOR_NOT_INSTALLED = "vector_not_installed"
-EMBEDDING_UNAVAILABLE = "embedding_unavailable"
+VECTOR_NOT_INSTALLED = reasons.VECTOR_NOT_INSTALLED
+EMBEDDING_UNAVAILABLE = reasons.EMBEDDING_UNAVAILABLE
 
 _CPU_PROVIDERS = ["CPUExecutionProvider"]
 _POOLING = {"mean": "MEAN"}

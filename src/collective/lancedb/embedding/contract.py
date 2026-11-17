@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from collective.lancedb import reasons
 from collective.lancedb.embedding.models import ModelSpec
 from collective.lancedb.embedding.provider import NORMALIZATION
 from collective.lancedb.vector.chunker import CHUNKER_VERSION
@@ -21,9 +22,9 @@ from collective.lancedb.vector.chunker import CHUNKER_VERSION
 #: The layout of the chunks table.
 CHUNKS_SCHEMA = "chunks-1"
 
-#: Results of ``check``; the same strings as the reasons given to callers.
-CHUNKS_NOT_BUILT = "chunks_not_built"
-MODEL_MISMATCH = "model_mismatch"
+#: Results of ``check``: the reasons given to callers.
+CHUNKS_NOT_BUILT = reasons.CHUNKS_NOT_BUILT
+MODEL_MISMATCH = reasons.MODEL_MISMATCH
 
 
 @dataclass(frozen=True)

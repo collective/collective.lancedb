@@ -34,6 +34,10 @@ KINDS = [
     ("stale_index", "notice"),
     ("vector_not_installed", "not_offered"),
     ("vector_disabled", "not_offered"),
+    ("chunks_not_built", "availability"),
+    ("model_mismatch", "availability"),
+    ("embedding_unavailable", "availability"),
+    ("query_too_long", "availability"),
 ]
 
 

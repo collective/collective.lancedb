@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from collective.lancedb import reasons
+from collective.lancedb.embedding import contract as contract_module
 from collective.lancedb.embedding.contract import CHUNKS_SCHEMA
 from collective.lancedb.embedding.contract import EmbeddingContract
 from collective.lancedb.embedding.contract import check
@@ -123,3 +125,17 @@ def test_broken_record_reads_as_chunks_not_built(record: object) -> None:
     # A record that cannot be read is no proof of what the vectors are.
     assert from_record(record) is None  # type: ignore[arg-type]
     assert check(from_record(record), CURRENT) == "chunks_not_built"  # type: ignore[arg-type]
+
+
+def test_contract_reasons_match_reasons_module() -> None:
+    assert contract_module.CHUNKS_NOT_BUILT is reasons.CHUNKS_NOT_BUILT
+    assert contract_module.MODEL_MISMATCH is reasons.MODEL_MISMATCH
+    assert check(None, CURRENT) in reasons.AVAILABILITY
+    other = dataclasses.replace(CURRENT, dimension=768)
+    assert check(other, CURRENT) in reasons.AVAILABILITY
+    assert {reasons.EMBEDDING_UNAVAILABLE, reasons.QUERY_TOO_LONG} <= (
+        reasons.AVAILABILITY
+    )
+    # The two reasons of a site that does not offer the mode are another kind.
+    assert reasons.kind(reasons.CHUNKS_NOT_BUILT) == "availability"
+    assert reasons.kind(reasons.VECTOR_NOT_INSTALLED) == "not_offered"
