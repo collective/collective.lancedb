@@ -255,7 +255,7 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 	@docker run --rm \
 		-v "$(CURDIR):/src:ro" \
 		-v "$(CURDIR)/docs/compat/raw:/out" \
-		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" -e S7_SERIES="$(S7_SERIES)" \
+		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" -e S7_SERIES="$(S7_SERIES)" -e ITEM="$(ITEM)" \
 		$(CI_IMAGE) \
 		bash -euo pipefail -c '\
 			git config --global --add safe.directory /src; \

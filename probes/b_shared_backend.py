@@ -1176,7 +1176,7 @@ def summarize(work: Path) -> None:
             run.pop("swap_seconds", None)
             run.pop("trace", None)
     write_result(
-        "shared-backend",
+        os.environ.get("SUMMARY_NAME", "shared-backend"),
         {
             "build": build_info,
             "verdicts": verdicts,

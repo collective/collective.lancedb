@@ -60,6 +60,16 @@ case "$probe" in
     done
     "${run[@]}" probes/b_shared_backend.py summarize "$work"
     ;;
+  b_shared_backend_one)
+    # One item of the shared-backend spike on a fresh data set (ITEM=...),
+    # recorded under its own name.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    echo "== $ITEM $(date -u +%H:%M:%S)"
+    timeout 960 "${run[@]}" probes/b_shared_backend.py item "$ITEM" "$work" \
+      || echo "item $ITEM exited with $?"
+    SUMMARY_NAME="shared-backend-$ITEM" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;
