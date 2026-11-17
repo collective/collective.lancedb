@@ -161,6 +161,8 @@ FIXED = [
     Doc("inner", body="xabcx inside a longer token"),
     Doc("cat", title="category"),
     Doc("other", title="unrelated", body="nothing here"),
+    # A two-character leaf with one bigram, found through the title only.
+    Doc("xaby", title="xaby"),
 ]
 
 
@@ -169,7 +171,8 @@ def test_reference_equals_product_on_fixed_examples(lance: Lance) -> None:
     # Marked by hand: the substring of the title or the description, the
     # token of the body, not a token inside a longer one.
     assert lance.match("abc") == {"ends", "starts", "desc", "body"}
-    for text in ["abc", "xbc", '"ab x"', "cat", "ego", '"the abc"']:
+    assert "xaby" in lance.match("ab")
+    for text in ["abc", "ab", "xbc", '"ab x"', "cat", "ego", '"the abc"']:
         assert lance.match(text) == lance.reference(leaf(text)), text
     for text in ["abc OR cat", "abc -xbc", "abc AND NOT body", "(abc -ab) OR cat"]:
         node = parse_catalog_text(text).node
