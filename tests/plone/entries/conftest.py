@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Any
@@ -126,6 +127,12 @@ class Site:
             browser.open(url)
         return browser
 
+    def uids_of_collection(self) -> str:
+        return str(self.portal["collection"].UID())
+
+    def names_of(self, uid: str) -> list[str]:
+        return [name for name, known in self.uids.items() if known == uid]
+
     def ids(self, items: list[dict[str, Any]]) -> list[str]:
         return sorted(item["@id"].rsplit("/", 1)[-1] for item in items)
 
@@ -137,7 +144,7 @@ def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     login(app, SITE_OWNER_NAME)
     setRoles(portal, TEST_USER_ID, ["Manager"])
     api.portal.get_tool("portal_workflow").setChainForPortalTypes(
-        ("Document",), ("simple_publication_workflow",)
+        ("Document", "Collection", "Event"), ("simple_publication_workflow",)
     )
     # plone.restapi's profile grants this; the layer does not apply it.
     portal.manage_permission(
@@ -149,6 +156,23 @@ def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
         if name != PRIVATE:
             api.content.transition(doc, "publish")
         uids[name] = doc.UID()
+    # The event listing finds events only.
+    import pytz
+
+    # plone.app.event's accessors expect a pytz time zone.
+    start = datetime.now(pytz.utc) + timedelta(days=1)
+    event = api.content.create(
+        portal,
+        "Event",
+        id="event",
+        title="event kumquat",
+        start=start,
+        end=start + timedelta(hours=1),
+    )
+    api.content.transition(event, "publish")
+    uids["event"] = event.UID()
+    collection = api.content.create(portal, "Collection", id="collection", title="c")
+    api.content.transition(collection, "publish")
     transaction.commit()
     found = Site(app, portal, FakeBackend(), uids)
     found.backend.ensure_table(found.table)

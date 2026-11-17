@@ -23,7 +23,13 @@ from collective.lancedb.text.fulltext import INCOMPLETE
 
 from .conftest import Site
 
-pytestmark = pytest.mark.plone
+pytestmark = [
+    pytest.mark.plone,
+    # Plone's own templates call a deprecated helper.
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
 
 STATUS_TABLE: list[tuple[tuple[str, ...], bool, tuple[int, str] | None]] = [
     ((), False, None),
