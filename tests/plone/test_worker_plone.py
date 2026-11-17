@@ -303,3 +303,26 @@ def test_filter_extraction_does_not_run_the_text_indexer(
     monkeypatch.setattr(module, "_value", recording)
     module.extract_filter_columns(document, portal.portal_catalog)
     assert read and "SearchableText" not in read
+
+
+def test_requests_reach_the_worker_through_the_site(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.maintenance import requests
+
+    api.content.create(container=portal, type="Document", id="doc", title="T")
+    requests.request(portal, "scan_duplicates", now=1.0)
+    transaction.commit()
+    assert manifest.writes_held(portal) is None
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    assert requests.pending(portal) == {}
+    result = requests.last_result(portal)
+    assert result is not None
+    assert (result["action"], result["ok"], result["detail"]) == (
+        "scan_duplicates",
+        True,
+        "scheduled",
+    )
+    assert worker.status().last_duplicate_scan is not None

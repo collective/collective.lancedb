@@ -211,6 +211,39 @@ class PloneSession:
 
         mark_failed(self.site, reason=reason, now=int(self.clock()))
 
+    def writes_held(self) -> str | None:
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.writes_held(self.site)
+
+    def table_needs_reset(self) -> bool:
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.fresh_pending(self.site)
+
+    def on_table_reset(self) -> None:
+        from collective.lancedb.maintenance import manifest
+
+        manifest.clear_fresh_pending(self.site)
+
+    def previous_table(self) -> TableName | None:
+        # Only to check that the reset does not drop it; never searched.
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.previous_table(self.site)
+
+    def take_requests(self) -> list[str]:
+        from collective.lancedb.maintenance import requests
+
+        return requests.take(self.site)
+
+    def record_result(self, action: str, *, ok: bool, detail: str) -> None:
+        from collective.lancedb.maintenance import requests
+
+        requests.record_result(
+            self.site, action, ok=ok, detail=detail, now=self.clock()
+        )
+
 
 class PloneSiteSource:
     """The Plone sites directly in the application root that have an outbox."""
