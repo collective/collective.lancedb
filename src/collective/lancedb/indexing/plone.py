@@ -8,6 +8,8 @@ on who triggered the work.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -150,6 +152,12 @@ class PloneSession:
     table: TableName
     outbox: Outbox
     state: WriterState
+    #: Epoch seconds; the worker's clock, so tests control time.
+    clock: Callable[[], float] = time.time
+
+    def begin_tick(self, now_us: int) -> None:
+        """The start of this site's tick (in its transaction)."""
+        return None
 
     def build_op(self, work: Work) -> DocumentRecord | Tombstone | FilterUpdate:
         obj = resolve_object(self.site, work.uid)
@@ -198,6 +206,9 @@ class PloneSession:
 class PloneSiteSource:
     """The Plone sites directly in the application root that have an outbox."""
 
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+
     def site_ids(self, connection: Any) -> list[str]:
         from Products.CMFCore.interfaces import ISiteRoot
 
@@ -237,6 +248,7 @@ class PloneSiteSource:
                 table=active_table(site),
                 outbox=outbox,
                 state=ensure_writer_state(site),
+                clock=self.clock,
             )
         finally:
             setSecurityManager(previous_security)

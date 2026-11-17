@@ -108,6 +108,13 @@ class SiteSession(Protocol):
     outbox: Outbox
     state: WriterState
 
+    def begin_tick(self, now_us: int) -> None:
+        """Called once at the start of the site's tick, in the tick's
+        transaction, before work is claimed (the place to start a build).
+        Sessions opened for other transactions (the sweep, maintenance,
+        the checks after taking the lease) never call it."""
+        ...
+
     def build_op(self, work: Work) -> Op: ...
 
     def build_uids(self, after: str | None, limit: int) -> list[str]:
@@ -518,6 +525,7 @@ class IndexWorker:
         after_takeover = took_over_at is not None and (
             now - took_over_at < 2 * settings.lease_ttl
         )
+        session.begin_tick(now_us)
         works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
         self._sweep_keys = list(outbox.last_scan)
         build = self._take_build_page(session, len(works), limit)

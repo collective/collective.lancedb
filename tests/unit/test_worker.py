@@ -74,6 +74,9 @@ class Session:
     calls: list[str] = field(default_factory=list)
     uid_index: bool = True
 
+    def begin_tick(self, now_us: int) -> None:
+        self.calls.append("begin_tick")
+
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         from collective.lancedb.indexing.worker import BuildUnavailable
 
@@ -418,6 +421,10 @@ def test_stop_releases_lease(world: World) -> None:
 # -- the build of the whole index ---------------------------------------------
 
 
+def build_calls(world: World) -> list[str]:
+    return [call for call in world.sites.calls if call != "begin_tick"]
+
+
 def put_docs(world: World, site: str, count: int, **extra: Any) -> list[str]:
     uids = []
     with world.edit() as sites:
@@ -449,7 +456,7 @@ def test_build_writes_every_document_with_the_build_generation(world: World) -> 
     assert set(rows) == set(uids)
     assert {row.generation for row in rows.values()} == {generation}
     assert world.read("/a")["outbox"].build_progress() is None
-    assert world.sites.calls == ["finished"]  # notified once
+    assert build_calls(world) == ["finished"]  # notified once
 
 
 def test_cursor_waits_for_the_committed_generation(world: World) -> None:
@@ -520,7 +527,7 @@ def test_unreadable_build_uid_becomes_a_job_and_build_waits_for_it(
     assert outbox.build_progress().failed == 1
     worker.tick()
     assert world.read("/a")["outbox"].build_progress() is None
-    assert world.sites.calls == ["finished"]
+    assert build_calls(world) == ["finished"]
 
 
 def test_build_unavailable_fails_the_build_and_calls_the_hook(world: World) -> None:
@@ -530,7 +537,16 @@ def test_build_unavailable_fails_the_build_and_calls_the_hook(world: World) -> N
     world.worker().tick()
     progress = world.read("/a")["outbox"].build_progress()
     assert progress.error == "uid_index_missing"
-    assert world.sites.calls == ["failed:uid_index_missing"]
+    assert build_calls(world) == ["failed:uid_index_missing"]
     # A failed build starts again with request_build.
     assert request_build(world, "/a")
     assert world.read("/a")["outbox"].build_progress().error is None
+
+
+def test_begin_tick_is_called_once_per_site_tick_only(world: World) -> None:
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()  # a tick with work (then a sweep and a post-commit step)
+    worker.tick()  # a tick without work
+    # One call per site per tick; the sweep's and other sessions never call.
+    assert world.sites.calls.count("begin_tick") == 4
