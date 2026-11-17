@@ -152,9 +152,9 @@ def _fake(tmp_path: Any) -> Iterator[Harness]:
 
 
 def _embedded(tmp_path: Any) -> Iterator[Harness]:
+    import lancedb
     import pyarrow as pa
 
-    import lancedb
     from collective.lancedb.backend.embedded import EmbeddedBackend
     from collective.lancedb.backend.readonly import ReadOnlyBackend
     from collective.lancedb.backend.schema import table_schema

@@ -239,12 +239,11 @@ def query_filter(q: int) -> str:
 
 
 def build(work: Path) -> dict[str, Any]:
+    import lancedb
     import pyarrow as pa
     from lancedb.index import FTS
     from lancedb.index import BTree
     from lancedb.index import LabelList
-
-    import lancedb
 
     started = time.monotonic()
     rng = random.Random(SEED)
@@ -939,9 +938,8 @@ def _files(table_path: Path) -> set[str]:
 
 def _b6_mutate(path: str, uids: list[str], pinned: int) -> dict[str, Any]:
     import lance
-    import pyarrow as pa
-
     import lancedb
+    import pyarrow as pa
 
     table = lancedb.connect(path).open_table(NAME)
     table_path = Path(path) / f"{NAME}.lance"

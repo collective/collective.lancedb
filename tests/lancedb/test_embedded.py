@@ -7,10 +7,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import lancedb
 import pyarrow as pa
 import pytest
 
-import lancedb
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.embedded import is_file_vanished
 from collective.lancedb.backend.errors import BackendError
