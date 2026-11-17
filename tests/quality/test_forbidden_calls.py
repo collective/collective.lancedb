@@ -171,8 +171,24 @@ def modules() -> Iterator[tuple[str, Path]]:
         yield dotted.removesuffix(".__init__"), path
 
 
+_MAINTENANCE_PACKAGE = {
+    name for name, _ in modules() if name.startswith("collective.lancedb.maintenance")
+}
+# The rollback and rebuild tables are named in the maintenance package only,
+# and never handed to a search.
+RESTRICTED["build_table"] = _MAINTENANCE_PACKAGE
+RESTRICTED["previous_table"] = _MAINTENANCE_PACKAGE | {
+    # PloneSession.previous_table() returns manifest.previous_table(site);
+    # the worker calls it once, to check that a reset never drops the
+    # previous table (spec 02 15). Neither reads, writes or drops it.
+    "collective.lancedb.indexing.plone",
+    "collective.lancedb.indexing.worker",
+}
+
+
 def test_there_are_modules_to_check() -> None:
     assert any(name == "collective.lancedb" for name, _ in modules())
+    assert "collective.lancedb.maintenance.manifest" in _MAINTENANCE_PACKAGE
 
 
 @pytest.mark.parametrize(

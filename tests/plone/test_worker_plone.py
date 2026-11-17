@@ -438,6 +438,40 @@ def test_drop_unused_stops_when_the_keepalive_says_so(
     assert backend.table_exists(unused)
 
 
+def test_drop_unused_from_request_to_dropped_tables(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.maintenance import requests
+
+    api.content.create(container=portal, type="Document", id="doc", title="T")
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    manifest.record_first_build(portal)
+    manifest.record_switch(portal, manifest.allocate_seq(portal), now=1.0)
+    active, previous = manifest.active_table(portal), manifest.previous_table(portal)
+    assert previous is not None and previous != active
+    unused = documents_table_name(site_id_of(portal), seq=9)
+    for table in (active, previous, unused):
+        backend.ensure_table(table)
+    requests.request(portal, "drop_unused", now=2.0)
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    assert not backend.table_exists(unused)
+    assert backend.table_exists(active) and backend.table_exists(previous)
+    result = requests.last_result(portal)
+    assert result is not None
+    assert (result["action"], result["ok"], result["detail"]) == (
+        "drop_unused",
+        True,
+        "done",
+    )
+    assert requests.pending(portal) == {}
+
+
 def test_saved_settings_reach_the_worker(functional: Any, portal: Any) -> None:
     api.portal.set_registry_record("collective.lancedb.optimize_rows", 250)
     api.portal.set_registry_record("collective.lancedb.retention_seconds", 1200)
