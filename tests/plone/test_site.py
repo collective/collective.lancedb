@@ -1,0 +1,89 @@
+"""site.py: site ids, tables and the way searches reach LanceDB."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from collective.lancedb.backend import shared
+from collective.lancedb.backend.errors import BackendDisabled
+from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.fake import FakeBackend
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.site import active_table
+from collective.lancedb.site import open_for_search
+from collective.lancedb.site import site_id_of
+
+pytestmark = pytest.mark.plone
+
+
+def test_site_id_is_physical_path(integration: Any) -> None:
+    portal = integration["portal"]
+    assert site_id_of(portal) == "/" + portal.getId()
+
+
+def test_active_table_of_site(integration: Any) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+
+    portal = integration["portal"]
+    assert active_table(portal) == documents_table_name(site_id_of(portal))
+
+
+def test_open_for_search_returns_backend_table_and_freshness(
+    integration: Any,
+) -> None:
+    from datetime import UTC
+    from datetime import datetime
+
+    from collective.lancedb.indexing.state import ensure_writer_state
+
+    portal = integration["portal"]
+    backend = FakeBackend()
+    table = active_table(portal)
+    backend.ensure_table(table)
+    result = backend.apply(
+        table,
+        WriteBatch(
+            upserts=(
+                DocumentRecord(
+                    site_id_of(portal),
+                    "u1",
+                    "0" * 15 + "1",
+                    "T",
+                    None,
+                    "B",
+                    FilterColumns(("a",), None, None),
+                ),
+            ),
+            indexed_at=datetime.now(UTC),
+        ),
+    )
+    ensure_writer_state(portal).publish(table, result.version, now=1.0)
+    shared.reset_backend()
+    with shared.use_backend(backend):
+        handle = open_for_search(portal, now=2.0)
+    assert handle.backend is backend
+    assert handle.table == table
+    assert handle.site_id == site_id_of(portal)
+    assert handle.freshness.state == "current"
+    assert handle.freshness.opened == result.version
+
+
+def test_open_for_search_raises_backend_disabled_for_role_none(
+    integration: Any,
+) -> None:
+    shared.reset_backend()
+    with pytest.raises(BackendDisabled):  # the test layers have the role none
+        open_for_search(integration["portal"])
+
+
+def test_open_for_search_does_not_create_the_table(integration: Any) -> None:
+    portal = integration["portal"]
+    backend = FakeBackend()
+    shared.reset_backend()
+    with shared.use_backend(backend), pytest.raises(TableMissing):
+        open_for_search(portal)
+    assert not backend.table_exists(active_table(portal))

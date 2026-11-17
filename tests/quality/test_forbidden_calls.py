@@ -43,6 +43,8 @@ RESTRICTED: dict[str, set[str]] = {
     "compact_files": _MAINTENANCE,
     "cleanup_old_versions": _MAINTENANCE,
     "to_lance": _MAINTENANCE,
+    # Searches reach LanceDB through the gate that checks the index's state.
+    "open_for_search": {"collective.lancedb.site", "collective.lancedb.catalog.gate"},
     # Objects are found by uid in one place, which checks the uid it got.
     "uuidToPhysicalPath": {"collective.lancedb.indexing.plone"},
     # Text leaves the backend only for results that passed authorization.

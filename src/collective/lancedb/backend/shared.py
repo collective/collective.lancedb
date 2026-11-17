@@ -28,6 +28,7 @@ from typing import Any
 
 from collective.lancedb.backend.errors import BackendDisabled
 from collective.lancedb.backend.errors import ForkedAfterOpen
+from collective.lancedb.backend.freshness import FreshnessTracker
 from collective.lancedb.backend.interfaces import LanceBackend
 
 _lock = threading.Lock()
@@ -41,6 +42,13 @@ _opened_uri: Path | None = None
 _opened_pid: int | None = None
 #: A backend set by use_backend (tests).
 _override: LanceBackend | None = None
+#: When readers take in new versions; lives as long as the backend.
+_tracker = FreshnessTracker()
+
+
+def freshness_tracker() -> FreshnessTracker:
+    """The process's tracker of read versions."""
+    return _tracker
 
 
 def forked_after_open() -> bool:
@@ -113,12 +121,13 @@ def peek_backend() -> LanceBackend | None:
 def reset_backend() -> None:
     """Close and forget the backend (tests). In a forked child, nothing is
     closed and nothing changes."""
-    global _backend, _opened_with, _opened_uri, _opened_pid
+    global _backend, _opened_with, _opened_uri, _opened_pid, _tracker
     if forked_after_open():
         return
     with _lock:
         if _backend is not None:
             _backend.close()
+        _tracker = FreshnessTracker()
         _backend = None
         _opened_with = None
         _opened_uri = None
