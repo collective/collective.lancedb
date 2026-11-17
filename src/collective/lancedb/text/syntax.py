@@ -173,6 +173,11 @@ class _Parser:
             if _is_operator(self.peek(), "NOT"):
                 raise _Refused(UNSUPPORTED_SYNTAX)
             return _Negated(self.parse_not())
+        if token is not None and token.startswith("--"):
+            # A double negation, also when the lexer splits it from a quoted
+            # phrase ('--"b"' is read as "--" and '"b"').
+            self.take()
+            return _Unsupported()
         if token is not None and token.startswith('-"'):
             return _Negated(_quoted_atom(self.take()[1:]))
         if token is not None and token.startswith("-") and len(token) > 1:

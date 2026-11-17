@@ -75,13 +75,18 @@ def test_leaf_text_must_be_a_string() -> None:
 
 
 def test_positive_leaves_skip_negated_leaves() -> None:
+    node = All((Term("a"), Not(Term("b")), Phrase("c d"), Not(Phrase("f g"))))
+    assert positive_leaves(node) == [Term("a"), Phrase("c d")]
+    assert positive_leaves(Term("x")) == [Term("x")]
+
+
+def test_positive_leaves_are_distinct_in_first_seen_order() -> None:
     node = AnyOf(
         (
-            All((Term("a"), Not(Term("b")), Phrase("c d"))),
+            All((Term("c"), Not(Term("b")), Term("a"))),
             Term("e"),
             All((Term("a"), Not(Phrase("f g")))),
+            Term("c"),
         )
     )
-    # Each leaf once, in the order of first appearance.
-    assert positive_leaves(node) == [Term("a"), Phrase("c d"), Term("e")]
-    assert positive_leaves(Term("x")) == [Term("x")]
+    assert positive_leaves(node) == [Term("c"), Term("a"), Term("e")]

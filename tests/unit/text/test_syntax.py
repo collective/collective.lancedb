@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import unicodedata
 
 import pytest
 
@@ -39,12 +40,18 @@ ACCEPTED: list[tuple[str, TextQuery]] = [
     ("\uff08\u6771\u4eac\uff09", Phrase("(\u6771\u4eac)")),
     ("a \uff21\uff2e\uff24 b", All((a, Term("and"), b))),
     ("a \uff0db", All((a, Phrase("-b")))),
+    ('"what?"', Phrase("what?")),
+    ('"a*b"', Phrase("a*b")),
+    ("a -&", a),
+    ('a -"("', a),
+    ("a\u00a8b", Phrase("a \u0308b")),
 ]
 
 REFUSED: list[tuple[str, str]] = [
     ("a AND (b OR NOT c)", UNSUPPORTED_SYNTAX),
     ("a OR NOT b", UNSUPPORTED_SYNTAX),
     ("a AND (NOT b AND NOT c)", UNSUPPORTED_SYNTAX),
+    ("a AND (NOT b)", UNSUPPORTED_SYNTAX),
     ("a AND NOT (b OR c)", UNSUPPORTED_SYNTAX),
     ("NOT NOT a", UNSUPPORTED_SYNTAX),
     ("a AND NOT NOT b", UNSUPPORTED_SYNTAX),
@@ -52,6 +59,14 @@ REFUSED: list[tuple[str, str]] = [
     ("NOT a", PARSE_ERROR),
     ("-a", PARSE_ERROR),
     ("-a -b", PARSE_ERROR),
+    ("(NOT a)", PARSE_ERROR),
+    ("((-a))", PARSE_ERROR),
+    ("--a", UNSUPPORTED_SYNTAX),
+    ("a --b", UNSUPPORTED_SYNTAX),
+    ("foo**", UNSUPPORTED_SYNTAX),
+    ("**foo", UNSUPPORTED_SYNTAX),
+    ("**", UNSUPPORTED_SYNTAX),
+    ("(" * 101 + "a" + ")" * 101, PARSE_ERROR),
     ("a AND", PARSE_ERROR),
     ("(a", PARSE_ERROR),
     ("a)", PARSE_ERROR),
@@ -70,7 +85,7 @@ def test_accepted_expressions(text: str, node: TextQuery) -> None:
     assert parse_catalog_text(text) == ParsedText(node=node)
 
 
-@pytest.mark.parametrize(("text", "reason"), REFUSED, ids=[t for t, _ in REFUSED])
+@pytest.mark.parametrize(("text", "reason"), REFUSED, ids=[t[:20] for t, _ in REFUSED])
 def test_refused_expressions(text: str, reason: str) -> None:
     assert parse_catalog_text(text) == ParsedText(reason=reason)
 
@@ -233,3 +248,79 @@ def test_result_has_exactly_one_of_node_reason_empty() -> None:
         result = parse_catalog_text(text)
         flags = [result.node is not None, result.reason is not None, result.empty]
         assert flags.count(True) == 1, text
+
+
+# Characters whose NFKC form holds a space.
+SPACE_EXPANDING = [
+    char
+    for char in map(chr, range(0x80, 0x3400))
+    if " " in unicodedata.normalize("NFKC", char)
+    and any(
+        unicodedata.category(c)[0] in "LNM" for c in unicodedata.normalize("NFKC", char)
+    )
+]
+
+
+def test_term_never_contains_whitespace() -> None:
+    assert SPACE_EXPANDING, "the list of space-expanding characters is empty"
+    for char in ["\u00a8", "\u00b4", "\u02d8", *SPACE_EXPANDING]:
+        node = parse_catalog_text(f"a{char}b").node
+        leaves = node.nodes if isinstance(node, All) else (node,)
+        for leaf in leaves:
+            assert not (isinstance(leaf, Term) and " " in leaf.text), hex(ord(char))
+    assert parse_catalog_text("a\u00a8b").node == Phrase("a \u0308b")
+
+
+def test_star_and_question_inside_quotes_are_characters() -> None:
+    assert parse_catalog_text('"what?"').node == Phrase("what?")
+    assert parse_catalog_text('"a*b"').node == Phrase("a*b")
+    assert parse_catalog_text('"a*b"*').node == Phrase("a*b")
+    assert parse_catalog_text('"*"').empty
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("foo*", Term("foo")),
+        ("*foo*", Term("foo")),
+        ("foo**", None),
+        ("**foo", None),
+        ("**", None),
+        ("*", None),
+    ],
+)
+def test_only_one_star_is_stripped_per_edge(text: str, expected: Term | None) -> None:
+    result = parse_catalog_text(text)
+    if expected is None:
+        assert result.reason == UNSUPPORTED_SYNTAX
+    else:
+        assert result.node == expected
+
+
+def test_double_dash_is_double_negation() -> None:
+    assert parse_catalog_text("--a").reason == UNSUPPORTED_SYNTAX
+    assert parse_catalog_text("a --b").reason == UNSUPPORTED_SYNTAX
+    # The lexer reads '--"b"' as "--" and '"b"': the negation is not dropped.
+    assert parse_catalog_text('a --"b"').reason == UNSUPPORTED_SYNTAX
+    assert parse_catalog_text("a --").reason == UNSUPPORTED_SYNTAX
+    # A dash inside a word is a symbol of the word.
+    assert parse_catalog_text("a-b").node == Phrase("a-b")
+
+
+def test_negation_of_tokenless_atom_is_dropped() -> None:
+    assert parse_catalog_text("a -&").node == a
+    assert parse_catalog_text('a -"("').node == a
+    assert parse_catalog_text("a AND NOT &").node == a
+    assert parse_catalog_text("-&").empty
+
+
+def test_nesting_limit() -> None:
+    assert parse_catalog_text("(" * 100 + "a" + ")" * 100).node == a
+    assert parse_catalog_text("(" * 101 + "a" + ")" * 101).reason == PARSE_ERROR
+
+
+def test_negation_only_whole_vs_nested() -> None:
+    for whole in ["NOT a", "-a", "-a -b", "(NOT a)", "((-a))", "(-a -b)"]:
+        assert parse_catalog_text(whole).reason == PARSE_ERROR, whole
+    for nested in ["a AND (NOT b)", "a AND (NOT b AND NOT c)", "a (-b)", "a OR (-b)"]:
+        assert parse_catalog_text(nested).reason == UNSUPPORTED_SYNTAX, nested
