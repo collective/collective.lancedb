@@ -1,0 +1,6 @@
+<div class="portalMessage warning statusmessage statusmessage-warning"
+     role="status"
+     i18n:domain="collective.lancedb"
+     tal:content="view/message">
+  Full-text search is temporarily unavailable.
+</div>

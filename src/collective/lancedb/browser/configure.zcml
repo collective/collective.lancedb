@@ -1,0 +1,15 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:browser="http://namespaces.zope.org/browser"
+    >
+
+  <!-- Below the content: results are rendered inside it. -->
+  <browser:viewlet
+      name="collective.lancedb.search_unavailable"
+      manager="plone.app.layout.viewlets.interfaces.IBelowContent"
+      class=".viewlets.SearchUnavailableViewlet"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="zope2.View"
+      />
+
+</configure>
