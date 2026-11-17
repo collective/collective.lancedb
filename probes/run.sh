@@ -17,6 +17,16 @@ case "$probe" in
       "${run[@]}" probes/s4_internals.py --write "$work/db"
     "${run[@]}" probes/s4_internals.py --trace "$work/trace.txt"
     ;;
+  s5_fsync)
+    apt-get update -qq > /dev/null && apt-get install -y -qq strace > /dev/null
+    work="$(mktemp -d)"
+    "${run[@]}" -c "import lancedb" > /dev/null  # create the environment first
+    for option in unset false true lance-true control; do
+      strace -f -e trace=fsync,fdatasync -o "$work/trace-$option.txt" \
+        "${run[@]}" probes/s5_fsync.py --write "$work/db-$option" --option "$option"
+    done
+    "${run[@]}" probes/s5_fsync.py --summarize "$work"
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;
