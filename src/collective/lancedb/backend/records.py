@@ -2,7 +2,8 @@
 
 Writes: a ``WriteBatch`` of upserts, deletes and filter updates, applied in
 one commit, and its ``BatchResult``. Reads: ``UidPage``, ``RowState``,
-``DuplicateReport`` and ``DocumentText``. Maintenance: ``MaintenancePolicy``
+``DuplicateReport`` and ``DocumentText``. Chunks: ``ChunkSet`` going in,
+``VectorPage`` coming out. Maintenance: ``MaintenancePolicy``
 and ``MaintenanceReport``.
 
 All datetimes are timezone-aware; a naive datetime is a ``ValueError`` (a
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -203,6 +205,90 @@ class DocumentText:
     title: str
     description: str | None
     body: str
+
+
+# -- chunks -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChunkRow:
+    """One chunk of a document's body, with its vector."""
+
+    uid: str
+    generation: str
+    chunk_index: int
+    #: Character positions in the body.
+    source_start: int
+    source_end: int
+    vector: Sequence[float]
+    #: The filter columns of the document row that was embedded.
+    filters: FilterColumns
+
+    def __post_init__(self) -> None:
+        if not self.uid:
+            raise ValueError("uid must not be empty")
+        validate_generation(self.generation)
+        if self.chunk_index < 0:
+            raise ValueError("chunk_index must not be negative")
+        if not 0 <= self.source_start <= self.source_end:
+            raise ValueError("the source span must be within the body")
+        if len(self.vector) == 0:
+            raise ValueError("vector must not be empty")
+
+
+@dataclass(frozen=True)
+class ChunkSet:
+    """Every chunk of one document; no rows means the document has none."""
+
+    uid: str
+    #: The generation of the document row whose body was embedded.
+    generation: str
+    rows: Sequence[ChunkRow]
+
+    def __post_init__(self) -> None:
+        if not self.uid:
+            raise ValueError("uid must not be empty")
+        validate_generation(self.generation)
+        indexes = set()
+        for row in self.rows:
+            if row.uid != self.uid or row.generation != self.generation:
+                raise ValueError("a chunk belongs to another document or generation")
+            if row.chunk_index in indexes:
+                raise ValueError("a chunk index appears more than once")
+            indexes.add(row.chunk_index)
+
+
+@dataclass(frozen=True)
+class ChunkSetsResult:
+    """The result of ``replace_chunk_sets``."""
+
+    rows_written: int
+    #: The table version after the call (unchanged if nothing was written).
+    version: int
+    #: uids whose document row is newer than the set: nothing was written.
+    skipped_stale: tuple[str, ...]
+    #: uids without a document row, or with a tombstone: their chunks were
+    #: removed.
+    skipped_missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class VectorHit:
+    uid: str
+    generation: str
+    chunk_index: int
+    #: Cosine distance to the query: 0 for the same direction.
+    distance: float
+    source_start: int
+    source_end: int
+
+
+@dataclass(frozen=True)
+class VectorPage:
+    #: Ordered by (distance, uid, chunk_index).
+    hits: tuple[VectorHit, ...]
+    #: True when every matching row at or after the offset is in ``hits``.
+    exhausted: bool
 
 
 # -- maintenance ------------------------------------------------------------

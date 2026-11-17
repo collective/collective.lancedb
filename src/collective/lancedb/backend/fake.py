@@ -24,21 +24,34 @@ from dataclasses import field
 
 import pyarrow as pa
 
+from collective.lancedb.backend.chunks import cosine_distance
+from collective.lancedb.backend.chunks import generations_by_uid
+from collective.lancedb.backend.chunks import plan_chunk_sets
+from collective.lancedb.backend.chunks import plan_filter_updates
+from collective.lancedb.backend.chunks import require_dimension
+from collective.lancedb.backend.chunks import require_distinct_uids
+from collective.lancedb.backend.chunks import require_search_arguments
+from collective.lancedb.backend.chunks import vector_page
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.predicate import chunk_predicate_matches
 from collective.lancedb.backend.predicate import predicate_matches
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
+from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import StepResult
 from collective.lancedb.backend.records import UidPage
+from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import Row
@@ -51,6 +64,7 @@ from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
@@ -291,6 +305,116 @@ class FakeBackend:
             uid: document_text(newest(rows), body_limit)
             for uid, rows in matching.items()
         }
+
+    # -- chunks ---------------------------------------------------------------
+
+    def _chunks(self, table: TableName) -> tuple[_Table, int]:
+        state = self._table(table)
+        if "vector" not in state.schema.names:
+            raise SchemaMismatch(f"table {table} is not a chunks table")
+        return state, int(state.schema.field("vector").type.list_size)
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        self._writable()
+        schema = chunks_schema(require_dimension(dimension))
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                self._tables[table] = _Table(schema=schema)
+                return True
+            if not existing.schema.equals(schema):
+                raise SchemaMismatch(f"table {table} has other columns")
+            return False
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        self._writable()
+        schema = chunks_schema(require_dimension(dimension))
+        with self._lock:
+            existing = self._tables.get(table)
+            version = existing.version + 1 if existing is not None else 1
+            self._tables[table] = _Table(schema=schema, version=version)
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        self._writable()
+        uids = require_distinct_uids(item.uid for item in items)
+        with self._lock:
+            state, dimension = self._chunks(table)
+            plan = plan_chunk_sets(
+                items, self._table(documents).by_uid(uids), dimension
+            )
+            if plan.replaced:
+                replaced = set(plan.replaced)
+                state.rows = [row for row in state.rows if row["uid"] not in replaced]
+                state.rows.extend(plan.rows)
+                state.version += 1
+                state.unindexed += len(plan.rows)
+            return ChunkSetsResult(
+                rows_written=len(plan.rows),
+                version=state.version,
+                skipped_stale=plan.skipped_stale,
+                skipped_missing=plan.skipped_missing,
+            )
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        self._writable()
+        with self._lock:
+            self._chunks(table)
+            return self.delete_rows(table, uids)
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        self._writable()
+        uids = set(require_distinct_uids(update.uid for update in updates))
+        with self._lock:
+            state, _ = self._chunks(table)
+            changes = {
+                (row["uid"], row["chunk_index"]): row
+                for row in plan_filter_updates(
+                    updates, [row for row in state.rows if row["uid"] in uids]
+                )
+            }
+            if changes:
+                state.rows = [
+                    {**row, **changes.get((row["uid"], row["chunk_index"]), {})}
+                    for row in state.rows
+                ]
+                state.version += 1
+            return len(changes)
+
+    def chunk_generations(
+        self, table: TableName, uids: Sequence[str]
+    ) -> dict[str, str]:
+        state, _ = self._chunks(table)
+        wanted = set(uids)
+        return generations_by_uid(row for row in state.rows if row["uid"] in wanted)
+
+    def count_chunks(self, table: TableName) -> int:
+        state, _ = self._chunks(table)
+        return len(state.rows)
+
+    def search_vector(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        query: Sequence[float],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> VectorPage:
+        state, dimension = self._chunks(table)
+        require_search_arguments(query, dimension, limit, offset)
+        return vector_page(
+            (
+                (cosine_distance(query, row["vector"]), row)
+                for row in state.rows
+                if chunk_predicate_matches(predicate, row)
+            ),
+            limit=limit,
+            offset=offset,
+        )
 
     # -- versions -------------------------------------------------------------
 

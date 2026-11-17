@@ -21,6 +21,9 @@ from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import ChunkSetsResult
+from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import WriteBatch
@@ -103,3 +106,22 @@ class ReadOnlyBackend(EmbeddedBackend):
         should_continue: Callable[[], bool] | None = None,
     ) -> MaintenanceReport:
         raise ReadOnlyError("a reader does not maintain tables")
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        raise ReadOnlyError("a reader does not create tables")
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        raise ReadOnlyError("a reader does not reset tables")
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        raise ReadOnlyError("a reader does not write")
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        raise ReadOnlyError("a reader does not delete")
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        raise ReadOnlyError("a reader does not write")

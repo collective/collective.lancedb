@@ -111,11 +111,24 @@ def timestamp_literal(value: datetime) -> str:
 
 
 def compile_predicate(predicate: Predicate) -> str:
-    """The LanceDB filter for ``predicate``."""
-    clauses = [
-        f"site_id = {quote_literal(predicate.site_id)}",
-        "is_deleted = false",
-    ]
+    """The LanceDB filter for ``predicate`` on a documents table."""
+    return " AND ".join(_clauses(predicate, tombstones=True))
+
+
+def compile_chunk_predicate(predicate: Predicate) -> str:
+    """The LanceDB filter for ``predicate`` on a chunks table.
+
+    The same clauses as for documents, without the one on ``is_deleted``:
+    a chunks table has no tombstones (the chunks of a deleted document are
+    removed).
+    """
+    return " AND ".join(_clauses(predicate, tombstones=False))
+
+
+def _clauses(predicate: Predicate, *, tombstones: bool) -> list[str]:
+    clauses = [f"site_id = {quote_literal(predicate.site_id)}"]
+    if tombstones:
+        clauses.append("is_deleted = false")
     if isinstance(predicate.acl, Tokens):
         tokens = ", ".join(quote_literal(token) for token in predicate.acl.values)
         clauses.append(f"array_has_any(allowed_roles_and_users, [{tokens}])")
@@ -130,13 +143,19 @@ def compile_predicate(predicate: Predicate) -> str:
         else:
             # Leaving the clause out would match every uid.
             clauses.append("false")
-    return " AND ".join(clauses)
+    return clauses
 
 
 def predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> bool:
-    """Whether ``row`` matches ``predicate``, with the same meaning as
-    ``compile_predicate``."""
-    if row["site_id"] != predicate.site_id or row["is_deleted"]:
+    """Whether a documents row matches ``predicate``, with the same meaning
+    as ``compile_predicate``."""
+    return not row["is_deleted"] and chunk_predicate_matches(predicate, row)
+
+
+def chunk_predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> bool:
+    """Whether a chunks row matches ``predicate``, with the same meaning as
+    ``compile_chunk_predicate``."""
+    if row["site_id"] != predicate.site_id:
         return False
     if isinstance(predicate.acl, Tokens):
         tokens = row["allowed_roles_and_users"]

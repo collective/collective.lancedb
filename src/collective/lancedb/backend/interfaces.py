@@ -27,13 +27,17 @@ from typing import runtime_checkable
 if TYPE_CHECKING:
     from collective.lancedb.backend.predicate import Predicate
     from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import ChunkSet
+    from collective.lancedb.backend.records import ChunkSetsResult
     from collective.lancedb.backend.records import DocumentRecord
     from collective.lancedb.backend.records import DocumentText
     from collective.lancedb.backend.records import DuplicateReport
+    from collective.lancedb.backend.records import FilterUpdate
     from collective.lancedb.backend.records import MaintenancePolicy
     from collective.lancedb.backend.records import MaintenanceReport
     from collective.lancedb.backend.records import RowState
     from collective.lancedb.backend.records import UidPage
+    from collective.lancedb.backend.records import VectorPage
     from collective.lancedb.backend.records import WriteBatch
     from collective.lancedb.text.ast import TextQuery
     from collective.lancedb.text.fulltext import FullTextResult
@@ -166,6 +170,79 @@ class LanceBackend(Protocol):
         read for named documents only. Rows that do not match (tombstones,
         other sites, other ACL) are left out. ``body_limit`` cuts ``body`` to
         that many characters.
+        """
+        ...
+
+    # -- chunks (vector search) ------------------------------------------------
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        """Create the chunks table and its indexes if it does not exist.
+
+        True when it was created. Raises ``SchemaMismatch`` if the table
+        exists with another dimension or other columns.
+        """
+        ...
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        """Replace the table by an empty one, possibly of another dimension.
+
+        The table is overwritten, not dropped and created: a reader that has
+        it open moves to the new one with its next refresh.
+        """
+        ...
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        """Replace the chunks of several documents in one commit.
+
+        The rows of each set are written and the document's other chunks
+        removed. A set is compared with the document's row in ``documents``
+        first: an older set is not written (``skipped_stale``), and the
+        chunks of a document without a row or with a tombstone are removed
+        (``skipped_missing``). The same uid twice is a ``ValueError``.
+        """
+        ...
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        """Remove every chunk of these uids; returns the number of rows."""
+        ...
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        """Write the filter columns and the generation of the uids' chunks.
+
+        Vectors are neither read nor written. Rows newer than their update
+        are left alone. Returns the number of rows written.
+        """
+        ...
+
+    def chunk_generations(
+        self, table: TableName, uids: Sequence[str]
+    ) -> dict[str, str]:
+        """uid -> generation of its chunks; uids without chunks are left out."""
+        ...
+
+    def count_chunks(self, table: TableName) -> int:
+        """Number of rows of the chunks table."""
+        ...
+
+    def search_vector(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        query: Sequence[float],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> VectorPage:
+        """The chunks nearest to ``query`` among those matching ``predicate``.
+
+        Cosine distance over every matching row (the filter is applied
+        first, and there is no approximate index), ordered by (distance,
+        uid, chunk_index). Follows the rules for search methods above. A
+        query of another dimension is a ``ValueError``.
         """
         ...
 

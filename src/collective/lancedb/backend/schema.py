@@ -1,8 +1,11 @@
-"""The documents table: its schema, its indexes and its name.
+"""The documents and chunks tables: their schemas, indexes and names.
 
-One table per Plone site, all in the same LanceDB directory. A row is one
-document; deleted documents stay as tombstones (``is_deleted``) so that a
-late write of an older generation can be recognised and dropped.
+One documents table per Plone site, all in the same LanceDB directory. A
+row is one document; deleted documents stay as tombstones (``is_deleted``)
+so that a late write of an older generation can be recognised and dropped.
+
+A site with vector search also has one chunks table: a row is one chunk of
+a document's body with its vector. It holds no text and no tombstones.
 """
 
 from __future__ import annotations
@@ -191,3 +194,48 @@ def documents_table_seq(name: str, site_id: str) -> int | None:
         return None
     seq = int(found.group(1))
     return seq if seq >= 2 else None
+
+
+# -- chunks ---------------------------------------------------------------------
+
+CHUNKS_TABLE_PREFIX = "chunks__"
+
+#: The indexes of a chunks table. No full-text index (there is no text) and
+#: no vector index: every row that passes the filter is compared.
+CHUNKS_INDEX_PLAN: tuple[IndexSpec, ...] = (
+    IndexSpec("uid", "BTREE"),
+    IndexSpec("allowed_roles_and_users", "LABEL_LIST"),
+)
+
+
+def chunks_table_name(site_id: str) -> TableName:
+    """The name of the chunks table of ``site_id``.
+
+    It carries no number: rebuilding the documents table does not touch the
+    chunks, whose rows name documents by uid and generation.
+    """
+    return TableName(f"{CHUNKS_TABLE_PREFIX}{table_key(site_id)}")
+
+
+def chunks_schema(dimension: int) -> pa.Schema:
+    """The schema of a chunks table for vectors of ``dimension`` values.
+
+    The filter columns are taken from the documents schema, so a filter
+    means the same on both tables.
+    """
+    if isinstance(dimension, bool) or not isinstance(dimension, int) or dimension < 1:
+        raise ValueError("dimension must be an integer of 1 or more")
+    return pa.schema(
+        [
+            pa.field("site_id", pa.string(), nullable=False),
+            pa.field("uid", pa.string(), nullable=False),
+            #: The generation of the document row whose body was embedded.
+            pa.field("generation", pa.string(), nullable=False),
+            pa.field("chunk_index", pa.int32(), nullable=False),
+            #: Character positions in the body of the document.
+            pa.field("source_start", pa.int64(), nullable=False),
+            pa.field("source_end", pa.int64(), nullable=False),
+            pa.field("vector", pa.list_(pa.float32(), dimension), nullable=False),
+            *(DOCUMENTS_SCHEMA.field(name) for name in FILTER_COLUMN_NAMES),
+        ]
+    )

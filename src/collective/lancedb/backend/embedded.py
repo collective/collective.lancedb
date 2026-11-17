@@ -23,6 +23,18 @@ from typing import TypeVar
 
 import pyarrow as pa
 
+from collective.lancedb.backend.chunks import CHUNK_HIT_COLUMNS
+from collective.lancedb.backend.chunks import CHUNK_KEY
+from collective.lancedb.backend.chunks import CHUNK_STATE_COLUMNS
+from collective.lancedb.backend.chunks import DISTANCE
+from collective.lancedb.backend.chunks import DOCUMENT_STATE_COLUMNS
+from collective.lancedb.backend.chunks import generations_by_uid
+from collective.lancedb.backend.chunks import plan_chunk_sets
+from collective.lancedb.backend.chunks import plan_filter_updates
+from collective.lancedb.backend.chunks import require_dimension
+from collective.lancedb.backend.chunks import require_distinct_uids
+from collective.lancedb.backend.chunks import require_search_arguments
+from collective.lancedb.backend.chunks import vector_page
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
@@ -30,17 +42,22 @@ from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.predicate import compile_chunk_predicate
 from collective.lancedb.backend.predicate import compile_predicate
 from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
+from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import UidPage
+from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import SOURCE_COLUMNS
@@ -54,8 +71,10 @@ from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
+from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
@@ -556,6 +575,211 @@ class EmbeddedBackend:
             uid: document_text(newest(group), body_limit)
             for uid, group in matching.items()
         }
+
+    # -- chunks ---------------------------------------------------------------
+
+    @staticmethod
+    def _dimension(handle: Any, table: TableName) -> int:
+        schema = handle.schema
+        if "vector" not in schema.names:
+            raise SchemaMismatch(f"table {table} is not a chunks table")
+        return int(schema.field("vector").type.list_size)
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        schema = chunks_schema(require_dimension(dimension))
+        with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise BackendUnavailable(
+                    f"cannot create the LanceDB directory ({type(exc).__name__})"
+                ) from exc
+            connection = self._connect()
+            try:
+                self._open(table)
+                created = False
+            except TableMissing:
+                created = True
+            try:
+                _with_commit_retry(
+                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
+                )
+            except ValueError as exc:
+                raise SchemaMismatch(f"table {table} has other columns") from exc
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot create table {table} ({type(exc).__name__})"
+                ) from exc
+            handle = self._writer(table)
+            if _shape(handle.schema) != _shape(schema):
+                raise SchemaMismatch(f"table {table} has other columns")
+            for spec in CHUNKS_INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+        return created
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        schema = chunks_schema(require_dimension(dimension))
+        with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+                connection = self._connect()
+                # Overwritten in place: a new version of the same table, which
+                # handles that are open reach with a refresh. Dropping it
+                # first would leave them reading the dropped table.
+                _with_commit_retry(
+                    lambda: connection.create_table(
+                        table, schema=schema, mode="overwrite"
+                    )
+                )
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot reset table {table} ({type(exc).__name__})"
+                ) from exc
+            # The write handle was opened on the table before the overwrite.
+            self._writers.pop(table, None)
+            handle = self._writer(table)
+            for spec in CHUNKS_INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        uids = require_distinct_uids(item.uid for item in items)
+        with self._write_lock:
+            handle = self._writer(table)
+            dimension = self._dimension(handle, table)
+            current: dict[str, list[Row]] = {}
+            if uids:
+                rows = self._rows(
+                    self._writer(documents), _uid_clause(uids), DOCUMENT_STATE_COLUMNS
+                )
+                for row in rows:
+                    current.setdefault(row["uid"], []).append(row)
+            plan = plan_chunk_sets(items, current, dimension)
+            try:
+                if plan.replaced:
+                    # One merge: rows with the same key are replaced, new ones
+                    # added, and the other rows of the same documents removed.
+                    # A delete followed by an add would leave a document
+                    # without chunks if the add never happened.
+                    data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
+                    (
+                        handle.merge_insert(CHUNK_KEY)
+                        .when_matched_update_all()
+                        .when_not_matched_insert_all()
+                        .when_not_matched_by_source_delete(_uid_clause(plan.replaced))
+                        .execute(data)
+                    )
+                    self._swap(table)
+                version = int(handle.version)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return ChunkSetsResult(
+            rows_written=len(plan.rows),
+            version=version,
+            skipped_stale=plan.skipped_stale,
+            skipped_missing=plan.skipped_missing,
+        )
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        with self._write_lock:
+            self._dimension(self._writer(table), table)
+            return self.delete_rows(table, uids)
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        uids = require_distinct_uids(update.uid for update in updates)
+        with self._write_lock:
+            handle = self._writer(table)
+            self._dimension(handle, table)
+            if not uids:
+                return 0
+            try:
+                rows = plan_filter_updates(
+                    updates,
+                    self._rows(handle, _uid_clause(uids), CHUNK_STATE_COLUMNS),
+                )
+                if rows:
+                    # Only the key, the generation and the filter columns go
+                    # in: the vectors are not part of the write.
+                    names = list(rows[0])
+                    partial = pa.schema([handle.schema.field(name) for name in names])
+                    data = pa.Table.from_pylist(rows, schema=partial)
+                    handle.merge_insert(CHUNK_KEY).when_matched_update_all().execute(
+                        data
+                    )
+                    self._swap(table)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return len(rows)
+
+    def chunk_generations(
+        self, table: TableName, uids: Sequence[str]
+    ) -> dict[str, str]:
+        if not uids:
+            self._dimension(self._handle(table), table)
+            return {}
+        where = _uid_clause(uids)
+        return generations_by_uid(
+            self._read(
+                table, lambda handle: self._rows(handle, where, ["uid", "generation"])
+            )
+        )
+
+    def count_chunks(self, table: TableName) -> int:
+        self._dimension(self._handle(table), table)
+        return self.count_rows(table)
+
+    def search_vector(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        query: Sequence[float],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> VectorPage:
+        dimension = self._dimension(self._handle(table), table)
+        require_search_arguments(query, dimension, limit, offset)
+        where = compile_chunk_predicate(predicate)
+        vector = [float(value) for value in query]
+        # One more than the page, to say whether there is more. The rows are
+        # ordered here: lance orders by distance alone, and rows at the same
+        # distance must come in the same order every time.
+        wanted = offset + limit + 1
+
+        def read(handle: Any) -> list[tuple[float, Row]]:
+            rows: list[Row] = (
+                handle.search(vector)
+                .distance_type(DISTANCE)
+                .where(where, prefilter=True)
+                .select([*CHUNK_HIT_COLUMNS, "_distance"])
+                .limit(wanted)
+                .to_list()
+            )
+            scored = []
+            for row in rows:
+                distance = row.get("_distance")
+                if distance is None:
+                    # Never answered as distance 0, the best there is.
+                    raise BackendError(f"search of {table} returned no distance")
+                scored.append((float(distance), row))
+            return scored
+
+        return vector_page(self._read(table, read), limit=limit, offset=offset)
 
     # -- versions -------------------------------------------------------------
 
