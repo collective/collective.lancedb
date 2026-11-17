@@ -31,8 +31,9 @@ dependencies = [
     # Python 3.14 is supported by Plone 6.2 only.
     'Products.CMFPlone>=6.0.15,<6.3; python_version < "3.14"',
     'Products.CMFPlone>=6.2,<6.3; python_version >= "3.14"',
-    # Not pulled in by Products.CMFPlone; versions come from the Plone constraints.
+    # Imported directly by this package; versions come from the Plone constraints.
     "plone.api",
+    "plone.base",
     "plone.restapi",
 ]
 
@@ -582,7 +583,7 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers -p no:cacheprovider"
+addopts = "--strict-markers --import-mode=importlib -p no:cacheprovider"
 markers = [
     "plone: tests that set up a Plone site (plone.app.testing layers)",
     "lancedb: tests that use a real LanceDB table in a temporary directory",
