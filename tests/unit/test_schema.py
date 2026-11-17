@@ -110,3 +110,29 @@ def test_index_plan_has_the_full_text_indexes() -> None:
     }
     # The scalar indexes come first, as before.
     assert [spec.kind for spec in INDEX_PLAN[:2]] == ["BTREE", "LABEL_LIST"]
+
+
+def test_table_names_by_number() -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.backend.schema import documents_table_seq
+
+    first = documents_table_name("/plone")
+    assert documents_table_name("/plone", 1) == first
+    assert documents_table_name("/plone", 2) == f"{first}__t2"
+    assert documents_table_name("/plone", 12) == f"{first}__t12"
+    for bad in (0, -1, True, 1.0):
+        with pytest.raises(ValueError):
+            documents_table_name("/plone", bad)  # type: ignore[arg-type]
+    assert documents_table_seq(first, "/plone") == 1
+    assert documents_table_seq(f"{first}__t12", "/plone") == 12
+    for other in (
+        f"{first}__t1",
+        f"{first}__t0",
+        f"{first}__t02",
+        f"{first}__t2x",
+        f"{first}x",
+        f"{first}__t",
+        documents_table_name("/plone2"),
+        documents_table_name("/plone2", 3),
+    ):
+        assert documents_table_seq(other, "/plone") is None, other

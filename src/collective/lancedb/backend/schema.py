@@ -158,6 +158,36 @@ def table_key(site_id: str) -> str:
     return f"{readable}_{digest}" if readable else digest
 
 
-def documents_table_name(site_id: str) -> TableName:
-    """The name of the documents table of ``site_id``."""
-    return TableName(f"{TABLE_PREFIX}{table_key(site_id)}")
+#: Tables after the first carry their number: ``documents__<key>__t<seq>``.
+_SEQ_SUFFIX = re.compile(r"__t([1-9][0-9]*)")
+
+
+def documents_table_name(site_id: str, seq: int = 1) -> TableName:
+    """The name of documents table number ``seq`` of ``site_id``.
+
+    Table 1 keeps the plain name, so a site that never rebuilt needs no
+    move. The name holds no state: which number is in use is recorded
+    elsewhere.
+    """
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+        raise ValueError("seq must be an integer of 1 or more")
+    name = f"{TABLE_PREFIX}{table_key(site_id)}"
+    return TableName(name if seq == 1 else f"{name}__t{seq}")
+
+
+def documents_table_seq(name: str, site_id: str) -> int | None:
+    """The number of ``name`` if it is a documents table of ``site_id``.
+
+    The whole name must have the form; a prefix is not enough, since the
+    key of another site may start with this site's key.
+    """
+    base = f"{TABLE_PREFIX}{table_key(site_id)}"
+    if name == base:
+        return 1
+    if not name.startswith(base):
+        return None
+    found = _SEQ_SUFFIX.fullmatch(name, len(base))
+    if found is None:
+        return None
+    seq = int(found.group(1))
+    return seq if seq >= 2 else None

@@ -26,6 +26,7 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.catalog.pagecache import note_marker_state
 from collective.lancedb.config import Role
 from collective.lancedb.config import current_settings
+from collective.lancedb.maintenance import manifest
 from collective.lancedb.site import SearchHandle
 from collective.lancedb.site import open_for_search
 from collective.lancedb.site import site_id_of
@@ -68,9 +69,15 @@ def search_gate(site: Any | None) -> Gate:
         return Gate(None, reasons.NOT_BUILT)
     if marker.state == FAILED:
         return Gate(None, reasons.BUILD_FAILED)
-    # Ready, but the table is being rebuilt from empty: do not read it.
-    if fresh_pending(site):
-        return Gate(None, reasons.NOT_BUILT)
+    try:
+        # Ready, but the table is being rebuilt from empty: do not read it,
+        # even if the marker was set ready by hand.
+        if fresh_pending(site):
+            return Gate(None, reasons.NOT_BUILT)
+    except ConflictError:
+        raise
+    except Exception as exc:
+        return Gate(None, reasons.reason_for_error(exc))
     try:
         handle = _open_for_search(site)
         exists = handle.backend.table_exists(handle.table)
@@ -104,8 +111,8 @@ def table_present(site: Any) -> bool:
 
 def fresh_pending(site: Any) -> bool:
     """Whether the site's manifest says the table is being rebuilt from
-    empty. A site without a manifest is not."""
-    return False
+    empty. A site without a manifest is not; a broken one raises."""
+    return manifest.fresh_pending(site)
 
 
 def _open_for_search(site: Any) -> SearchHandle:

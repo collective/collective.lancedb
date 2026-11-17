@@ -13,6 +13,7 @@ from collective.lancedb.backend.errors import ForkedAfterOpen
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.maintenance.manifest import ManifestBroken
 from collective.lancedb.store import StoreMisconfigured
 
 KINDS = [
@@ -29,6 +30,7 @@ KINDS = [
     ("acl_unreadable", "caller"),
     ("parse_error", "syntax"),
     ("unsupported_syntax", "syntax"),
+    ("manifest_mismatch", "availability"),
     ("stale_index", "notice"),
     ("vector_not_installed", "not_offered"),
     ("vector_disabled", "not_offered"),
@@ -73,6 +75,7 @@ ERRORS: list[tuple[BaseException, str]] = [
     (BackendDisabled("x"), "role_none"),
     (StoreMisconfigured("x"), "store_misconfigured"),
     (ForkedAfterOpen("x"), "forked_after_open"),
+    (ManifestBroken("x"), "lance_unavailable"),
     (BackendUnavailable("x"), "lance_unavailable"),
     (TableMissing("x"), "lance_unavailable"),
     (SchemaMismatch("x"), "lance_unavailable"),

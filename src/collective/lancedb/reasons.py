@@ -15,6 +15,7 @@ from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import ForkedAfterOpen
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.maintenance.manifest import ManifestBroken
 from collective.lancedb.store import StoreMisconfigured
 
 ROLE_NONE = "role_none"
@@ -31,6 +32,8 @@ ACL_UNREADABLE = "acl_unreadable"
 PARSE_ERROR = "parse_error"
 UNSUPPORTED_SYNTAX = "unsupported_syntax"
 STALE_INDEX = "stale_index"
+#: The table's columns differ from the code's (a rebuild or a restart is due).
+MANIFEST_MISMATCH = "manifest_mismatch"
 VECTOR_NOT_INSTALLED = "vector_not_installed"
 VECTOR_DISABLED = "vector_disabled"
 
@@ -46,6 +49,7 @@ AVAILABILITY: frozenset[str] = frozenset(
         LANCE_ERROR,
         INCOMPLETE,
         LANCE_TIMEOUT,
+        MANIFEST_MISMATCH,
     }
 )
 CALLER: frozenset[str] = frozenset({ACL_UNREADABLE})
@@ -84,7 +88,10 @@ def reason_for_error(exc: BaseException) -> str:
         return STORE_MISCONFIGURED
     if isinstance(exc, ForkedAfterOpen):
         return FORKED_AFTER_OPEN
-    if isinstance(exc, BackendUnavailable | TableMissing | SchemaMismatch):
+    # A manifest that cannot be read never falls back to the first table.
+    if isinstance(
+        exc, BackendUnavailable | TableMissing | SchemaMismatch | ManifestBroken
+    ):
         return LANCE_UNAVAILABLE
     # BackendReadError, any other BackendError and anything else.
     return LANCE_ERROR

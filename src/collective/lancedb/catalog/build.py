@@ -21,6 +21,7 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.indexing.events import IBuildFinished
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import get_outbox
+from collective.lancedb.maintenance import manifest
 from collective.lancedb.site import site_id_of
 
 logger = logging.getLogger(__name__)
@@ -71,9 +72,22 @@ def sync_build_state(site: Any, outbox: Outbox, *, now_us: int) -> Marker | None
     elif marker.state == BUILDING and outbox.build_progress() is None:
         # The build's record is gone: it finished. A failed build keeps its
         # record, so a failure never turns into ready here.
+        _record_build_in_manifest(site)
         marker = build_state.ready(marker, now=now_us // _US)
         _save_ready(site, marker)
     return marker
+
+
+def _record_build_in_manifest(site: Any) -> None:
+    """Record the finished build in the manifest, in the tick's transaction.
+
+    A manifest that cannot be read is reported and left for the status
+    page; the marker still becomes ready.
+    """
+    try:
+        manifest.on_build_finished(site)
+    except manifest.ManifestBroken:
+        logger.warning("the manifest of %s cannot be read", site_id_of(site))
 
 
 def on_build_finished(event: IBuildFinished) -> None:
@@ -85,6 +99,9 @@ def on_build_finished(event: IBuildFinished) -> None:
     if site is None or site_id_of(site) != event.site_id:
         logger.warning("a build finished for a site that is not the current one")
         return
+    # Whatever the marker says: a full reindex of a ready site is recorded
+    # too (its extraction version).
+    _record_build_in_manifest(site)
     marker = build_store.load(site)
     if not isinstance(marker, Marker) or marker.state != BUILDING:
         return
