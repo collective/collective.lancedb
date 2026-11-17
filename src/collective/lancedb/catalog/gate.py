@@ -25,6 +25,8 @@ from collective.lancedb.catalog.build_state import NOT_BUILT
 from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import current_settings
+from collective.lancedb.site import SearchHandle
+from collective.lancedb.site import open_for_search
 
 STALE = "stale"
 
@@ -35,7 +37,7 @@ class Gate:
     is set when ``reason`` is ``None`` and the table exists. ``empty`` is a
     site created without content: nothing to search, nothing to report."""
 
-    handle: Any | None
+    handle: SearchHandle | None
     reason: str | None
     #: The answer is given, and this is reported with it (stale_index).
     notice: str | None = None
@@ -73,7 +75,7 @@ def search_gate(site: Any | None) -> Gate:
         handle, exists = None, False
     except Exception as exc:
         return Gate(None, reasons.reason_for_error(exc))
-    if not exists:
+    if handle is None or not exists:
         if not marker.table_created and build_store.catalog_empty(site):
             return Gate(None, None, empty=True)
         # A Data.fs restored without its table, a reader's wrong mount, a
@@ -89,10 +91,7 @@ def fresh_pending(site: Any) -> bool:
     return False
 
 
-def _open_for_search(site: Any) -> Any:
-    """The search path's entrance to the backend (``site.open_for_search``),
-    which also takes in newer versions for readers."""
-    from collective.lancedb import site as site_module
-
-    open_for_search = getattr(site_module, "open_for_search")  # noqa: B009
+def _open_for_search(site: Any) -> SearchHandle:
+    """The search path's entrance to the backend; it also takes in newer
+    versions for readers."""
     return open_for_search(site)
