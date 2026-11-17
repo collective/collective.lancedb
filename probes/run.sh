@@ -46,6 +46,20 @@ case "$probe" in
       python probes/s1_behaviours.py --name s6-s1-s2-python-3.14 || status=$?
     exit "$status"
     ;;
+  b_shared_backend)
+    # The shared-backend spike (C1): one data set, then each item in its own
+    # process; B3 runs each form three times. A process that outlives the
+    # item budget is stopped and recorded as cut off.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B1 B2a B2b B3-i B3-i B3-i B3-ii B3-ii B3-ii B3-iii B3-iii B3-iii \
+        B4 B4-prime B5a B5b B6 B7; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;
