@@ -2,6 +2,7 @@
 
 For now only the parts that need no model:
 
+- the description of a model, registered here or listed by the library;
 - the number of threads for embedding, read from the environment;
 - the checks and the normalization applied to every vector a model returns.
 
@@ -21,6 +22,10 @@ from collections.abc import Mapping
 
 from collective.lancedb.config import ConfigurationError
 from collective.lancedb.embedding.interfaces import Vector
+from collective.lancedb.embedding.models import MODELS
+from collective.lancedb.embedding.models import ModelSpec
+from collective.lancedb.embedding.models import UnknownModel
+from collective.lancedb.embedding.models import spec_of
 
 #: Threads used for embedding on this host. There is no default: the right
 #: number depends on the host, and without it nothing is embedded.
@@ -28,6 +33,13 @@ THREADS_ENV = "COLLECTIVE_LANCEDB_EMBEDDING_THREADS"
 
 #: The normalization named in the embedding contract.
 NORMALIZATION = "l2"
+
+#: The catalog of the library does not state the token limit of a model.
+#: This value stands in until the model is loaded; whoever loads a listed
+#: model must take the limit from its tokenizer.
+CATALOG_MAX_TOKENS = 512
+#: The library pools a listed model as its catalog says.
+CATALOG_POOLING = "catalog"
 
 _THREADS_RE = re.compile(r"[0-9]+")
 
@@ -45,6 +57,67 @@ class EmbeddingInputTooLong(RuntimeError):
 
 class EmbeddingNotNormalizable(RuntimeError):
     """A vector has no direction: zero length, or a value that is not finite."""
+
+
+def resolve_spec(model_id: str) -> ModelSpec:
+    """The description of a registered model or of one the library lists.
+
+    Ids are compared exactly. The library itself compares them without
+    case, but the same model under two spellings would be two models in
+    the embedding contract; an id that differs only in case is refused,
+    and the message names the listed spelling.
+
+    Without the embedding library only registered models are known.
+    """
+    try:
+        return spec_of(model_id)
+    except UnknownModel:
+        pass
+    catalog = _catalog_dimensions()
+    dimension = catalog.get(model_id)
+    if dimension is not None:
+        return ModelSpec(
+            model_id=model_id,
+            dimension=dimension,
+            max_tokens=CATALOG_MAX_TOKENS,
+            query_prefix="",
+            passage_prefix="",
+            pooling=CATALOG_POOLING,
+            hf_repo=None,
+            model_file=None,
+        )
+    lowered = model_id.lower()
+    for known in (*MODELS, *catalog):
+        if known.lower() == lowered:
+            raise UnknownModel(
+                f"unknown embedding model {model_id!r}: the id is spelt {known!r}"
+            )
+    raise UnknownModel(f"unknown embedding model {model_id!r}")
+
+
+def _catalog_dimensions() -> dict[str, int]:
+    """Model id -> dimension of the models the embedding library lists.
+
+    Empty when the library is not installed. Entries that do not have the
+    expected shape are left out.
+    """
+    try:
+        from fastembed import TextEmbedding
+    except ImportError:
+        return {}
+    dimensions: dict[str, int] = {}
+    for entry in TextEmbedding.list_supported_models():
+        if not isinstance(entry, Mapping):
+            continue
+        model_id, dimension = entry.get("model"), entry.get("dim")
+        if (
+            isinstance(model_id, str)
+            and isinstance(dimension, int)
+            and not isinstance(dimension, bool)
+            and dimension > 0
+        ):
+            dimensions[model_id] = dimension
+    return dimensions
 
 
 def embedding_threads(environ: Mapping[str, str]) -> int | None:
