@@ -20,7 +20,11 @@ The pair that passes both S1 and S2 is the **adopted pair**. Later checks
 
 - Image: `buildpack-deps:trixie` pinned by digest (see `CI_IMAGE` in the
   `Makefile`), x86_64.
-- Python 3.13.5 (the image's Python, selected by uv for `--python 3.13`).
+- Python 3.13.5: the image already has Python 3.13, and uv uses it for
+  `--python 3.13` instead of downloading one. Its version is fixed by the
+  image digest.
+- S4 and S5 install `strace` with apt inside the container; it is the only
+  tool added to the image, and its version is not pinned.
 - Dependencies resolved by `probes/uv.lock` with the 10-day rule:
   lance-namespace 0.13.0, pyarrow 26.0.1, numpy 2.5.4 (first pair).
 
@@ -31,20 +35,21 @@ The pair that passes both S1 and S2 is the **adopted pair**. Later checks
 | S4 crates inside the wheels (record) | first | record | lancedb 0.41.0 is built on the lance 14.0.2 crates, the same version as pylance 14.0.2; object_store 0.13.2 and 0.14.2 are both linked | 2026-11-17 |
 | S4 crates inside the wheels (record) | second | record | lancedb 0.40.0 is built on lance 13.0.0, as pylance 13.0.0; object_store 0.13.2 and 0.14.1 are both linked | 2026-11-17 |
 | S4 local commit (record) | both | record | the manifest in `_versions/` is published with a hard link (`linkat`), not a rename | 2026-11-17 |
-| S1a `array_has_any` filter | first | exact row set | pass (250 of 250, no extra) | 2026-11-17 |
+| S1a `array_has_any` filter | first | exact row set | pass (250 of 250, no extra). The token is `group:staff`, planted in 250 rows, instead of `Anonymous` (about half of the rows): a stricter check | 2026-11-17 |
 | S1b `timestamp '...'` literal filter | first | exact row set | pass (2,779 of 2,779) | 2026-11-17 |
 | S1c ICU full-text index, one Japanese word | first | exact row set | pass (37 of 37); part of the word matches no row | 2026-11-17 |
-| S1d n-gram index (3-grams), one substring | first | exact row set | pass (12 of 12) | 2026-11-17 |
+| S1d n-gram index (3-grams), one substring | first | exact row set | pass (12 of 12). Latin text and 3-grams only | 2026-11-17 |
 | S1e label-list index used by `array_has_any` | first | `LabelList` and `ScalarIndexQuery` in the plan | pass | 2026-11-17 |
-| S1f incremental index update through pylance | first | no unindexed rows after `optimize_indices(num_indices_to_merge=0)` | pass (1,000 unindexed rows per index before, 0 after) | 2026-11-17 |
+| S1f maintenance steps through pylance: incremental index, merge of index segments, compaction | first | the steps can be called; no unindexed rows; the expected rows afterwards | pass. Two writes (1,000 and 500 rows) each followed by `optimize_indices(num_indices_to_merge=0)`: 3 segments per index, 0 unindexed rows. `optimize_indices(num_indices_to_merge=2, index_names=[...])` per index: 3 to 2 segments. `compact_files(defer_index_remap=False)`: 3 to 2 fragments, still 0 unindexed rows. ICU, n-gram and ACL searches return exactly the expected rows, copies included | 2026-11-17 |
 | S1g cleanup with a retention period | first | only the older versions are removed | pass (9 older removed, 2 recent kept, latest kept) | 2026-11-17 |
-| S2 lancedb and pylance on the same table | first | same version; lancedb sees the pylance step | pass | 2026-11-17 |
+| S2 lancedb and pylance on the same table | first | same version; lancedb sees the pylance steps | pass (41 of 41). The lancedb handle is moved to the latest version with `checkout_latest()`; the table is not reopened through a new connection | 2026-11-17 |
 | S3 concurrent upserts, new uid (record) | first | record | 50 of 50 runs leave two rows, with or without `checkout_latest()` before the write; no exception | 2026-11-17 |
-| S3 concurrent upserts, existing uid (record, added) | first | record | 0 of 50 runs leave a duplicate; both commits succeed | 2026-11-17 |
+| S3 concurrent upserts, existing uid (record, added) | first | record | 0 of 50 runs leave a duplicate; both commits succeed. Which of the two writes remains was not recorded | 2026-11-17 |
 | S5 local fsync through a storage option | first | record | `local_fsync` is accepted but has no effect: no fsync or fdatasync call, through lancedb or pylance (the counting is checked with a control) | 2026-11-17 |
 | S6 Python 3.14 with Plone 6.2 | adopted | pass | not run yet | |
 | S7 Plone 6.0, 6.1, 6.2 with the adopted pair installed | adopted | pass | not run yet | |
-| S8 `collective` namespace with a pkg_resources-style add-on | - | wheels: pass | not run yet | |
+| S8 (1) `collective` namespace next to a pkg_resources-style add-on | - | wheel + wheel imports both; editable forms recorded | pass in all four environments: Plone 6.0.15 (setuptools 75.8.2), 6.1.5 (81.0.0), 6.2.2 (81.0.0), 6.2.2 with setuptools 84.2.1 (no pkg_resources). This package editable + the add-on as a wheel: both import. The add-on editable: this package cannot be imported, in every environment | 2026-11-17 |
+| S8 (2) the same with the Plone 6.2.3 constraints as they are | - | as S8 (1) | not run yet (after 2026-11-20) | |
 
 S1 and S2 passed with the first pair, so the first pair (lancedb 0.41.0 +
 pylance 14.0.2) is the adopted pair, pending the maintainers' record.
@@ -53,8 +58,13 @@ pylance 14.0.2) is the adopted pair, pending the maintainers' record.
 
 - Two writers that insert the same new document at the same time leave two
   rows; refreshing the table right before the write does not prevent it.
-  Updates of an existing row do not duplicate. One writer at a time remains
-  the rule, and duplicates need a way to be found and repaired.
+  Under the conditions of this probe (two writers, 50 runs, a small table
+  without indexes, an unconditional upsert), concurrent updates of an
+  existing row did not duplicate it. One writer at a time remains the rule,
+  and duplicates need a way to be found and repaired.
+- A pkg_resources-style `collective.*` add-on installed in editable mode
+  hides this package. Developing such an add-on next to this package needs
+  separate environments, or that add-on moving to a PEP 420 namespace.
 - A write that returned is not forced to disk on the local file system; it
   can be lost on a host failure. Lost writes need to be re-indexed.
 - The second pair was not run for S1 and S2, because the first pair passed.
@@ -63,4 +73,15 @@ pylance 14.0.2) is the adopted pair, pending the maintainers' record.
 
 - The second pair's S1, S2, S3 and S5.
 - Network or shared file systems (planned as a separate probe).
-- Other spellings of the fsync option; only `local_fsync` was tried.
+- Other spellings of the fsync option; only `local_fsync` was tried. Only
+  the `fsync` and `fdatasync` calls were counted (not files opened with
+  `O_SYNC` or other ways of syncing). The option is described in the Lance
+  documentation, which may describe a newer version (not checked); S5 is to
+  be run again when the pair is upgraded.
+- Concurrent updates: which write remains, and updates conditioned on the
+  generation; indexed or large tables, updates during compaction, more
+  than two writers.
+- n-grams of Japanese text and 2-grams (the design uses n-grams for titles
+  and descriptions, where two-character Japanese words matter).
+- Reopening the table through a new lancedb connection after the pylance
+  steps (S2 refreshes the same handle).

@@ -6,7 +6,7 @@
       "missing": 0,
       "pass": true,
       "returned": 250,
-      "seconds": 0.006
+      "seconds": 0.031
     },
     "S1b": {
       "expected": 2779,
@@ -14,7 +14,7 @@
       "missing": 0,
       "pass": true,
       "returned": 2779,
-      "seconds": 0.005
+      "seconds": 0.006
     },
     "S1c": {
       "expected": 37,
@@ -23,7 +23,7 @@
       "part_of_a_word_matches": 0,
       "pass": true,
       "returned": 37,
-      "seconds": 0.038
+      "seconds": 0.457
     },
     "S1d": {
       "expected": 12,
@@ -31,44 +31,143 @@
       "missing": 0,
       "pass": true,
       "returned": 12,
-      "seconds": 0.025
+      "seconds": 0.419
     },
     "S1e": {
       "pass": true,
       "plan_mentions_label_list": true,
       "plan_mentions_scalar_index_query": true,
-      "seconds": 0.005
+      "seconds": 0.647
     },
     "S1f": {
-      "pass": true,
-      "seconds": 0.029,
-      "unindexed_after": {
-        "allowed_roles_and_users_idx": 0,
-        "body_idx": 0,
-        "title_idx": 0
+      "checks": {
+        "compaction_rewrote_fragments": true,
+        "incremental_leaves_no_unindexed_rows": true,
+        "merge_reduced_segments": true,
+        "no_unindexed_rows_at_the_end": true,
+        "rows_were_unindexed_after_a_write": true,
+        "searches_return_the_expected_rows": true
       },
-      "unindexed_before": {
-        "allowed_roles_and_users_idx": 1000,
-        "body_idx": 1000,
-        "title_idx": 1000
-      }
+      "compaction": {
+        "fragments_added": 1,
+        "fragments_removed": 2
+      },
+      "fragments_after_compaction": 2,
+      "fragments_before_compaction": 3,
+      "index_shapes": {
+        "after_compaction": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 0
+          }
+        },
+        "after_incremental": {
+          "allowed_roles_and_users_idx": {
+            "segments": 3,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 3,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 3,
+            "unindexed": 0
+          }
+        },
+        "after_merge": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 0
+          }
+        },
+        "after_write_new": {
+          "allowed_roles_and_users_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          },
+          "body_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          },
+          "title_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          }
+        },
+        "after_write_new2": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 500
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 500
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 500
+          }
+        }
+      },
+      "pass": true,
+      "searches": {
+        "acl": {
+          "expected": 283,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 283
+        },
+        "icu": {
+          "expected": 41,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 41
+        },
+        "ngram": {
+          "expected": 14,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 14
+        }
+      },
+      "seconds": 8.951
     },
     "S1g": {
-      "old": 9,
+      "old": 16,
       "pass": true,
       "recent": 2,
       "remaining": 2,
-      "seconds": 10.017,
-      "versions_before": 11
+      "seconds": 11.983,
+      "versions_before": 18
     },
     "S2": {
-      "expected": 40,
+      "expected": 41,
       "extra": 0,
-      "lance_version": 6,
-      "lancedb_version": 6,
+      "lance_version": 13,
+      "lancedb_version": 13,
       "missing": 0,
       "pass": true,
-      "returned": 40,
+      "returned": 41,
       "seconds": 0.005
     }
   },
@@ -90,7 +189,7 @@
     "S1_pass": true,
     "S2_pass": true,
     "budget_seconds": 600,
-    "elapsed_seconds": 10.5,
+    "elapsed_seconds": 24.3,
     "outcome": "completed"
   }
 }
