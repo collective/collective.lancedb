@@ -19,6 +19,7 @@ S2   the same table opened from lancedb and pylance: same version, a pylance
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import sys
@@ -401,6 +402,9 @@ def run(directory: Path) -> dict[str, Any]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--name", default="s1-s2", help="name of the result file")
+    args = parser.parse_args()
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         results = run(Path(tmp))
@@ -414,7 +418,7 @@ def main() -> int:
         "outcome": "completed" if elapsed <= 600 else "over budget",
     }
     write_result(
-        "s1-s2", {"seed": SEED, "rows": ROWS, "checks": results, "summary": summary}
+        args.name, {"seed": SEED, "rows": ROWS, "checks": results, "summary": summary}
     )
     return 0
 

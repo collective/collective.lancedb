@@ -1,0 +1,195 @@
+{
+  "checks": {
+    "S1a": {
+      "expected": 250,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 250,
+      "seconds": 0.006
+    },
+    "S1b": {
+      "expected": 2779,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 2779,
+      "seconds": 0.006
+    },
+    "S1c": {
+      "expected": 37,
+      "extra": 0,
+      "missing": 0,
+      "part_of_a_word_matches": 0,
+      "pass": true,
+      "returned": 37,
+      "seconds": 0.05
+    },
+    "S1d": {
+      "expected": 12,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 12,
+      "seconds": 0.14
+    },
+    "S1e": {
+      "pass": true,
+      "plan_mentions_label_list": true,
+      "plan_mentions_scalar_index_query": true,
+      "seconds": 0.494
+    },
+    "S1f": {
+      "checks": {
+        "compaction_rewrote_fragments": true,
+        "incremental_leaves_no_unindexed_rows": true,
+        "merge_reduced_segments": true,
+        "no_unindexed_rows_at_the_end": true,
+        "rows_were_unindexed_after_a_write": true,
+        "searches_return_the_expected_rows": true
+      },
+      "compaction": {
+        "fragments_added": 1,
+        "fragments_removed": 2
+      },
+      "fragments_after_compaction": 2,
+      "fragments_before_compaction": 3,
+      "index_shapes": {
+        "after_compaction": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 0
+          }
+        },
+        "after_incremental": {
+          "allowed_roles_and_users_idx": {
+            "segments": 3,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 3,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 3,
+            "unindexed": 0
+          }
+        },
+        "after_merge": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 0
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 0
+          }
+        },
+        "after_write_new": {
+          "allowed_roles_and_users_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          },
+          "body_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          },
+          "title_idx": {
+            "segments": 1,
+            "unindexed": 1000
+          }
+        },
+        "after_write_new2": {
+          "allowed_roles_and_users_idx": {
+            "segments": 2,
+            "unindexed": 500
+          },
+          "body_idx": {
+            "segments": 2,
+            "unindexed": 500
+          },
+          "title_idx": {
+            "segments": 2,
+            "unindexed": 500
+          }
+        }
+      },
+      "pass": true,
+      "searches": {
+        "acl": {
+          "expected": 283,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 283
+        },
+        "icu": {
+          "expected": 41,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 41
+        },
+        "ngram": {
+          "expected": 14,
+          "extra": 0,
+          "missing": 0,
+          "pass": true,
+          "returned": 14
+        }
+      },
+      "seconds": 2.923
+    },
+    "S1g": {
+      "old": 16,
+      "pass": true,
+      "recent": 2,
+      "remaining": 2,
+      "seconds": 10.578,
+      "versions_before": 18
+    },
+    "S2": {
+      "expected": 41,
+      "extra": 0,
+      "lance_version": 13,
+      "lancedb_version": 13,
+      "missing": 0,
+      "pass": true,
+      "returned": 41,
+      "seconds": 0.005
+    }
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.14.10"
+  },
+  "probe": "s6-s1-s2-python-3.14",
+  "rows": 10000,
+  "seed": 20261117,
+  "summary": {
+    "S1_pass": true,
+    "S2_pass": true,
+    "budget_seconds": 600,
+    "elapsed_seconds": 14.3,
+    "outcome": "completed"
+  }
+}
