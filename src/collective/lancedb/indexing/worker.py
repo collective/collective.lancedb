@@ -48,6 +48,7 @@ from collective.lancedb.config import Settings
 from collective.lancedb.indexing import lease
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
+from collective.lancedb.indexing.outbox import merge_build_page
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.store import StoreCheck
@@ -64,6 +65,18 @@ Op = DocumentRecord | Tombstone | FilterUpdate
 
 class WorkerAlreadyRunning(RuntimeError):
     """The process already runs a worker."""
+
+
+class BuildUnavailable(RuntimeError):
+    """The build cursor cannot be moved (the message is the reason)."""
+
+
+@dataclass(frozen=True)
+class _BuildPage:
+    generation: str
+    page: list[str]
+    #: The cursor reached the end with this page.
+    exhausted: bool
 
 
 @dataclass(frozen=True)
@@ -97,7 +110,16 @@ class SiteSession(Protocol):
 
     def build_op(self, work: Work) -> Op: ...
 
+    def build_uids(self, after: str | None, limit: int) -> list[str]:
+        """The next uids of the site after ``after``, for the build cursor;
+        ``BuildUnavailable`` when they cannot be listed."""
+        ...
+
     def on_table_created(self) -> None: ...
+
+    def on_build_finished(self) -> None: ...
+
+    def on_build_failed(self, reason: str) -> None: ...
 
 
 class SiteSource(Protocol):
@@ -378,14 +400,19 @@ class IndexWorker:
         self, session: SiteSession, backend: LanceBackend, limit: int
     ) -> tuple[bool, int]:
         settings = self.worker_settings
+        outbox = session.outbox
         now = self.clock()
         now_us = int(now * 1_000_000)
         after_takeover = self._took_over_at is not None and (
             now - self._took_over_at < 2 * settings.lease_ttl
         )
-        works = session.outbox.claim(limit, now=now_us, after_takeover=after_takeover)
-        self._sweep_keys = list(session.outbox.last_scan)
-        if not works:
+        works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
+        self._sweep_keys = list(outbox.last_scan)
+        build = self._take_build_page(session, len(works), limit)
+        page_only: list[str] = []
+        if build is not None:
+            works, page_only = merge_build_page(works, build.page, build.generation)
+        if not works and build is None:
             return False, 0
         ops: list[tuple[Work, Op]] = []
         for work in works:
@@ -393,14 +420,72 @@ class IndexWorker:
                 ops.append((work, session.build_op(work)))
             except Exception as exc:
                 # One document that cannot be read or extracted fails alone.
-                session.outbox.retry(
+                outbox.retry(
                     work,
                     now=now_us,
                     error=type(exc).__name__,
                     max_attempts=settings.max_attempts,
                 )
-        if not ops:
-            return True, 0
+        build_ops: list[tuple[str, Op]] = []
+        unreadable: list[str] = []
+        if build is not None:
+            for uid in page_only:
+                try:
+                    op = session.build_op(Work(uid, "upsert", build.generation, (), 0))
+                except Exception:
+                    # Not lost: the sweep makes it an ordinary job.
+                    unreadable.append(uid)
+                    continue
+                build_ops.append((uid, op))
+        rows = 0
+        if ops or build_ops:
+            result = self._apply(
+                session, backend, [op for _, op in ops] + [op for _, op in build_ops]
+            )
+            rows = result.rows_written
+            for work, _op in ops:
+                self._sweep_keys.extend(outbox.keys_of(work))
+                outbox.complete(work)
+            for uid, _op in build_ops:
+                if result.outcomes.get(uid) is not Outcome.SKIPPED_MISSING:
+                    outbox.body_written(uid)
+        if build is not None:
+            outbox.advance_build(
+                generation=build.generation,
+                cursor=build.page[-1] if build.page else None,
+                done=len(build.page),
+                failed=unreadable,
+            )
+            if build.exhausted and not outbox.build_retries_pending():
+                outbox.finish_build()
+                session.on_build_finished()
+        return True, rows
+
+    def _take_build_page(
+        self, session: SiteSession, taken: int, limit: int
+    ) -> _BuildPage | None:
+        """The next page of the build cursor, when room is left in the tick
+        and the build's generation is known."""
+        outbox = session.outbox
+        progress = outbox.build_progress()
+        if progress is None or progress.error is not None or taken >= limit:
+            return None
+        generation = outbox.build_generation()
+        if generation is None:
+            # Started in this transaction: the cursor moves from the next tick.
+            return None
+        wanted = limit - taken
+        try:
+            page = session.build_uids(outbox.build_cursor(), wanted)
+        except BuildUnavailable as exc:
+            reason = str(exc) or "build_unavailable"
+            outbox.fail_build(reason)
+            session.on_build_failed(reason)
+            return None
+        return _BuildPage(generation, list(page), exhausted=len(page) < wanted)
+
+    def _apply(self, session: SiteSession, backend: LanceBackend, ops: list[Op]) -> Any:
+        settings = self.worker_settings
         table = session.table
         if not backend.table_exists(table):
             with lease.lease_keepalive(
@@ -436,9 +521,9 @@ class IndexWorker:
             if self._remaining(now) < settings.write_margin:
                 raise _Abort
         batch = WriteBatch(
-            upserts=tuple(op for _, op in ops if isinstance(op, DocumentRecord)),
-            deletes=tuple(op for _, op in ops if isinstance(op, Tombstone)),
-            filter_updates=tuple(op for _, op in ops if isinstance(op, FilterUpdate)),
+            upserts=tuple(op for op in ops if isinstance(op, DocumentRecord)),
+            deletes=tuple(op for op in ops if isinstance(op, Tombstone)),
+            filter_updates=tuple(op for op in ops if isinstance(op, FilterUpdate)),
             indexed_at=datetime.fromtimestamp(now, tz=UTC),
         )
         started = time.monotonic()
@@ -450,9 +535,6 @@ class IndexWorker:
         if time.monotonic() - started > settings.write_margin:
             self._counters.slow_writes += 1
             logger.warning("a LanceDB write took longer than the write margin")
-        for work, _op in ops:
-            self._sweep_keys.extend(session.outbox.keys_of(work))
-            session.outbox.complete(work)
         counters = self._counters
         counters.rows_written += result.rows_written
         counters.duplicates_repaired += len(result.repaired_duplicates)
@@ -462,7 +544,7 @@ class IndexWorker:
         if result.rows_written:
             session.state.publish(table, result.version, now=now)
             counters.last_write_at = now
-        return True, result.rows_written
+        return result
 
     def _sweep(
         self,
@@ -478,6 +560,9 @@ class IndexWorker:
         try:
             with self.sites.open(connection, site_id) as session:
                 session.outbox.sweep(limit=500, keys=keys)
+                # Build uids that could not be read become ordinary jobs, in
+                # this same short transaction.
+                session.outbox.flush_build_retries(now=int(self.clock() * 1e6))
             manager.commit()
         except ConflictError:
             # The sweep gives way to edits; the keys stay until a later one.

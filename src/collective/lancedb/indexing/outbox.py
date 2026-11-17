@@ -133,6 +133,52 @@ class Work:
 
 
 @dataclass(frozen=True)
+class BuildProgress:
+    started_at: int
+    #: uids the cursor passed.
+    done: int
+    #: Of those, uids that could not be read and became ordinary jobs.
+    failed: int
+    #: Why the build cannot go on (it is stopped); None while it runs.
+    error: str | None
+    #: Started as a restart: the rows' text is not trusted until it ends.
+    restart: bool
+
+
+#: The most build retries moved into ordinary jobs in one transaction.
+FLUSH_MAX = 200
+
+
+def merge_build_page(
+    works: Sequence[Work], page: Sequence[str], build_generation: str
+) -> tuple[list[Work], list[str]]:
+    """Join a page of the build cursor with the regular work of a tick.
+
+    A uid in both is written once: its work becomes an upsert (a filter
+    update would not write the text, and a missing row would drop the
+    document from the build) with the larger generation. Returns the works
+    and the page's uids that have no work.
+    """
+    in_page = set(page)
+    merged = []
+    for work in works:
+        if work.uid in in_page:
+            merged.append(
+                Work(
+                    uid=work.uid,
+                    kind="upsert",
+                    generation=max(work.generation, build_generation),
+                    job_ids=work.job_ids,
+                    attempts=work.attempts,
+                )
+            )
+        else:
+            merged.append(work)
+    taken = {work.uid for work in works}
+    return merged, [uid for uid in page if uid not in taken]
+
+
+@dataclass(frozen=True)
 class SweepResult:
     #: Jobs whose keys (and, when done, record) were removed.
     removed: int
@@ -344,12 +390,16 @@ class Outbox(Persistent):
         for job_id in work.job_ids:
             self._finish(job_id)
         if work.kind in BODY_KINDS:
-            dead_id = self.dead_by_uid.pop(work.uid, None)
-            if dead_id is not None:
-                self.dead.pop(dead_id, None)
-                record = self.jobs.get(dead_id)
-                if record is not None:
-                    record["state"] = DONE
+            self.body_written(work.uid)
+
+    def body_written(self, uid: str) -> None:
+        """The uid's text was written: its dead body work is settled."""
+        dead_id = self.dead_by_uid.pop(uid, None)
+        if dead_id is not None:
+            self.dead.pop(dead_id, None)
+            record = self.jobs.get(dead_id)
+            if record is not None:
+                record["state"] = DONE
 
     def retry(self, work: Work, *, now: int, error: str, max_attempts: int) -> bool:
         """The work failed: keep one job to try again later.
@@ -472,6 +522,113 @@ class Outbox(Persistent):
                 break
             counts[record["state"]] += 1
         return counts
+
+    # -- the build of the whole index ------------------------------------------------
+
+    def request_build(self, *, now: int, restart: bool = False) -> bool:
+        """Start building the whole index; False when one already runs.
+
+        A build stopped by an error starts again from the beginning.
+        ``restart`` starts over even a running build and marks its rows as
+        not trusted until it ends. The record is always made anew, so the
+        build's generation is the transaction that starts it.
+        """
+        current = self.build
+        running = current is not None and current.get("error") is None
+        if running and not restart:
+            return False
+        keep_restart = bool(current is not None and current.get("restart"))
+        self.build = PersistentMapping(
+            {
+                "generation": None,
+                "cursor": None,
+                "started_at": now,
+                "done": 0,
+                "failed": 0,
+                "error": None,
+                "restart": restart or (current is not None and keep_restart),
+                "retry_uids": (),
+            }
+        )
+        return True
+
+    def build_progress(self) -> BuildProgress | None:
+        build = self.build
+        if build is None:
+            return None
+        return BuildProgress(
+            started_at=build["started_at"],
+            done=build["done"],
+            failed=build["failed"],
+            error=build["error"],
+            restart=bool(build["restart"]),
+        )
+
+    def build_generation(self) -> str | None:
+        """The generation the build writes with, once its record committed.
+
+        None while the record was made or rewritten in this transaction: the
+        cursor does not move until a later tick reads the committed one.
+        """
+        build = self.build
+        if build is None:
+            return None
+        pinned = build["generation"]  # reading also loads a ghost record
+        if pinned is not None:
+            return str(pinned)
+        serial = build._p_serial
+        if serial is None or serial == z64 or build._p_changed:
+            return None
+        return tid_to_generation(serial)
+
+    def build_cursor(self) -> str | None:
+        return None if self.build is None else self.build["cursor"]
+
+    def advance_build(
+        self,
+        *,
+        generation: str,
+        cursor: str | None,
+        done: int,
+        failed: Sequence[str] = (),
+    ) -> None:
+        """Move the cursor (in the tick). ``failed`` uids could not be read;
+        they wait in the record until the sweep makes them jobs."""
+        build = self.build
+        if build is None:
+            raise ValueError("no build runs")
+        build["generation"] = generation
+        if cursor is not None:
+            build["cursor"] = cursor
+        build["done"] += done
+        if failed:
+            build["failed"] += len(failed)
+            build["retry_uids"] = (*build["retry_uids"], *failed)
+
+    def build_retries_pending(self) -> bool:
+        return self.build is not None and bool(self.build["retry_uids"])
+
+    def flush_build_retries(self, *, now: int) -> int:
+        """Make up to ``FLUSH_MAX`` failed build uids ordinary upserts, in the
+        sweep's transaction (adding jobs and removing them from the record
+        happen together)."""
+        build = self.build
+        if build is None or not build["retry_uids"]:
+            return 0
+        uids = tuple(build["retry_uids"])
+        moved, left = uids[:FLUSH_MAX], uids[FLUSH_MAX:]
+        for uid in moved:
+            self.add(uid, "upsert", now=now)
+        build["retry_uids"] = left
+        return len(moved)
+
+    def finish_build(self) -> None:
+        self.build = None
+
+    def fail_build(self, reason: str) -> None:
+        """Stop the build; it starts again with ``request_build``."""
+        if self.build is not None:
+            self.build["error"] = reason
 
     # -- reading (any process; writes nothing) -------------------------------
 

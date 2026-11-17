@@ -168,7 +168,30 @@ class PloneSession:
             obj, catalog, site_id=self.site_id, generation=work.generation, uid=work.uid
         )
 
+    def build_uids(self, after: str | None, limit: int) -> list[str]:
+        """The next uids of the catalog's UID index after ``after``."""
+        from collective.lancedb.indexing.worker import BuildUnavailable
+
+        try:
+            index = self.site.portal_catalog._catalog.indexes["UID"]._index
+        except (AttributeError, KeyError) as exc:
+            raise BuildUnavailable("uid_index_missing") from exc
+        keys = index.keys(min=after, excludemin=True) if after else index.keys()
+        return [str(uid) for _, uid in zip(range(limit), keys, strict=False)]
+
     def on_table_created(self) -> None:
+        # The index state of the catalog (spec 06a) is marked here.
+        return None
+
+    def on_build_finished(self) -> None:
+        from zope.event import notify
+
+        from collective.lancedb.indexing.events import BuildFinished
+
+        notify(BuildFinished(self.site_id))
+
+    def on_build_failed(self, reason: str) -> None:
+        # The index state of the catalog (spec 06a) is marked here.
         return None
 
 

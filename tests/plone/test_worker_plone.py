@@ -211,3 +211,40 @@ def test_session_sets_the_site_hook(functional: Any, portal: Any) -> None:
         assert getSite() is not session.site
     finally:
         connection.close()
+
+
+def test_build_cursor_reads_uid_index(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    from zope.component import getGlobalSiteManager
+
+    from collective.lancedb.indexing.events import IBuildFinished
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    created = [
+        api.content.create(container=portal, type="Document", id=f"doc{n}")
+        for n in range(4)
+    ]
+    transaction.commit()
+    worker.tick()  # the edits themselves
+    transaction.begin()
+    get_outbox(portal).request_build(now=time.time_ns() // 1000)
+    transaction.commit()
+    finished: list[str] = []
+    registry = getGlobalSiteManager()
+
+    def collect(event: Any) -> None:
+        finished.append(event.site_id)
+
+    registry.registerHandler(collect, (IBuildFinished,))
+    try:
+        for _ in range(3):
+            worker.tick()
+    finally:
+        registry.unregisterHandler(collect, (IBuildFinished,))
+    transaction.begin()
+    assert get_outbox(portal).build_progress() is None
+    assert finished == [site_id_of(portal)]
+    uids = {document.UID() for document in created} | {portal.UID()}
+    rows = backend.row_states(active_table(portal), sorted(uids))
+    assert {document.UID() for document in created} <= set(rows)

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 from typing import Any
 
@@ -70,14 +71,35 @@ class Session:
             self.site_id, work.uid, work.generation, doc["title"], None, "B", filters
         )
 
+    calls: list[str] = field(default_factory=list)
+    uid_index: bool = True
+
+    def build_uids(self, after: str | None, limit: int) -> list[str]:
+        from collective.lancedb.indexing.worker import BuildUnavailable
+
+        if not self.uid_index:
+            raise BuildUnavailable("uid_index_missing")
+        uids = sorted(self.docs)
+        if after is not None:
+            uids = [uid for uid in uids if uid > after]
+        return uids[:limit]
+
     def on_table_created(self) -> None:
         return None
+
+    def on_build_finished(self) -> None:
+        self.calls.append("finished")
+
+    def on_build_failed(self, reason: str) -> None:
+        self.calls.append(f"failed:{reason}")
 
 
 class Sites:
     def __init__(self) -> None:
         self.hook: Callable[[Work], None] | None = None
         self.fail: set[str] = set()
+        self.calls: list[str] = []
+        self.uid_index = True
 
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
@@ -94,6 +116,8 @@ class Sites:
             site["state"],
             site["docs"],
             self.hook,
+            self.calls,
+            self.uid_index,
         )
 
 
@@ -389,3 +413,124 @@ def test_stop_releases_lease(world: World) -> None:
         worker.stop(timeout=10)
     assert world.rows("/a", "u1")
     assert lease.read(world.db) is None
+
+
+# -- the build of the whole index ---------------------------------------------
+
+
+def put_docs(world: World, site: str, count: int, **extra: Any) -> list[str]:
+    uids = []
+    with world.edit() as sites:
+        for number in range(count):
+            uid = f"d{number:03d}"
+            sites[site]["docs"][uid] = PersistentMapping(
+                {"title": f"Doc {number}", "acl": ["a"], **extra}
+            )
+            uids.append(uid)
+    return uids
+
+
+def request_build(world: World, site: str, *, restart: bool = False) -> bool:
+    with world.edit() as sites:
+        started: bool = sites[site]["outbox"].request_build(
+            now=int(world.clock() * 1e6), restart=restart
+        )
+    return started
+
+
+def test_build_writes_every_document_with_the_build_generation(world: World) -> None:
+    uids = put_docs(world, "/a", 7)
+    request_build(world, "/a")
+    generation = world.read("/a")["outbox"].build_generation()
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=3))
+    for _ in range(4):
+        worker.tick()
+    rows = world.rows("/a", *uids)
+    assert set(rows) == set(uids)
+    assert {row.generation for row in rows.values()} == {generation}
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert world.sites.calls == ["finished"]  # notified once
+
+
+def test_cursor_waits_for_the_committed_generation(world: World) -> None:
+    put_docs(world, "/a", 2)
+    with world.edit() as sites:
+        outbox = sites["/a"]["outbox"]
+        outbox.request_build(now=0)
+        # Made in this transaction: no generation yet.
+        assert outbox.build_generation() is None
+    assert world.read("/a")["outbox"].build_generation() is not None
+
+
+def test_regular_jobs_go_before_the_build_cursor(world: World) -> None:
+    put_docs(world, "/a", 5)
+    request_build(world, "/a")
+    world.save("/a", "zz-edit", "Edited")
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    worker.tick()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert set(world.rows("/a", "zz-edit")) == {"zz-edit"}
+    assert progress.done == 1  # one slot left for the cursor
+
+
+def test_edit_after_build_start_wins(world: World) -> None:
+    put_docs(world, "/a", 1)
+    request_build(world, "/a")
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d000"]["title"] = "Edited later"
+        sites["/a"]["outbox"].add("d000", "upsert", now=int(world.clock() * 1e6))
+    edit_generation = world.read("/a")["outbox"].claim(10, now=10**18)[0].generation
+    world.worker().tick()
+    assert world.rows("/a", "d000")["d000"].generation == edit_generation
+
+
+def test_same_uid_in_jobs_and_cursor_is_written_once_as_upsert(world: World) -> None:
+    put_docs(world, "/a", 3)
+    request_build(world, "/a")
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add("d001", "security_update", now=0)
+    worker = world.worker()
+    worker.tick()  # the backend would refuse the same uid twice
+    rows = world.rows("/a", "d000", "d001", "d002")
+    assert set(rows) == {"d000", "d001", "d002"}
+    assert world.read("/a")["outbox"].count_states()["pending"] == 0
+
+
+def test_request_build_while_running_is_noop(world: World) -> None:
+    assert request_build(world, "/a")
+    assert not request_build(world, "/a")
+    assert request_build(world, "/a", restart=True)
+    assert world.read("/a")["outbox"].rows_untrusted()
+
+
+def test_unreadable_build_uid_becomes_a_job_and_build_waits_for_it(
+    world: World,
+) -> None:
+    put_docs(world, "/a", 2)
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = True
+    request_build(world, "/a")
+    worker = world.worker()
+    worker.tick()  # cursor reaches the end; d001 waits as a retry uid
+    outbox = world.read("/a")["outbox"]
+    # The sweep's transaction moved it into an ordinary job.
+    assert outbox.count_states()["pending"] == 1
+    assert not outbox.build_retries_pending()
+    assert outbox.build_progress() is not None  # not finished yet
+    assert outbox.build_progress().failed == 1
+    worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert world.sites.calls == ["finished"]
+
+
+def test_build_unavailable_fails_the_build_and_calls_the_hook(world: World) -> None:
+    put_docs(world, "/a", 2)
+    request_build(world, "/a")
+    world.sites.uid_index = False
+    world.worker().tick()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert progress.error == "uid_index_missing"
+    assert world.sites.calls == ["failed:uid_index_missing"]
+    # A failed build starts again with request_build.
+    assert request_build(world, "/a")
+    assert world.read("/a")["outbox"].build_progress().error is None

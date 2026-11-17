@@ -304,7 +304,9 @@ def _restart(db: Any) -> None:
     connection.close()
 
 
-@pytest.mark.parametrize("operation", ["body_success", "requeue", "replaced"])
+@pytest.mark.parametrize(
+    "operation", ["body_success", "requeue", "replaced", "cursor_write"]
+)
 def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) -> None:
     """02-F3: a dead job whose keys were swept first, then made done by
     another operation, is still removed by a round after a restart."""
@@ -317,6 +319,10 @@ def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) ->
     assert outbox.jobs[old]["state"] == "dead"
     if operation == "requeue":
         outbox.requeue_dead(now=NOW, limit=10)
+        connection.manager.commit()
+    elif operation == "cursor_write":
+        # The build cursor wrote the uid's text.
+        outbox.body_written("u1")
         connection.manager.commit()
     else:
         outbox.add("u1", "upsert", now=NOW + 1)
