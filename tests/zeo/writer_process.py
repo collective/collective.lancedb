@@ -75,6 +75,26 @@ class Session:
     def on_build_failed(self, reason: str) -> None:
         return None
 
+    # No table switches or requests in these tests.
+
+    def writes_held(self) -> str | None:
+        return None
+
+    def table_needs_reset(self) -> bool:
+        return False
+
+    def on_table_reset(self) -> None:
+        return None
+
+    def previous_table(self) -> Any:
+        return None
+
+    def take_requests(self) -> list[str]:
+        return []
+
+    def record_result(self, action: str, *, ok: bool, detail: str) -> None:
+        return None
+
 
 class Sites:
     def site_ids(self, connection: Any) -> list[str]:

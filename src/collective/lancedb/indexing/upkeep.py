@@ -36,6 +36,7 @@ class UpkeepSchedule:
     def __init__(self, settings: UpkeepSettings | None = None) -> None:
         self.settings = settings or UpkeepSettings()
         self._counts: dict[TableName, _Count] = {}
+        self._requested: set[TableName] = set()
 
     def seeded(self, table: TableName) -> bool:
         return table in self._counts
@@ -55,7 +56,13 @@ class UpkeepSchedule:
         if count.since is None:
             count.since = now
 
+    def request(self, table: TableName) -> None:
+        """An administrator asked for maintenance: due until it ran."""
+        self._requested.add(table)
+
     def due(self, table: TableName, *, now: float) -> bool:
+        if table in self._requested:
+            return True
         count = self._counts.get(table)
         if count is None or count.rows <= 0:
             return False
@@ -70,3 +77,4 @@ class UpkeepSchedule:
         unindexed."""
         left = report.unindexed_after
         self._counts[table] = _Count(left, now if left else None)
+        self._requested.discard(table)

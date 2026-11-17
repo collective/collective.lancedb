@@ -128,6 +128,31 @@ class SiteSession(Protocol):
 
     def on_build_failed(self, reason: str) -> None: ...
 
+    def writes_held(self) -> str | None:
+        """Why writes to the site wait (a table switch), or None. A held
+        site claims no work and starts no build."""
+        ...
+
+    def table_needs_reset(self) -> bool:
+        """True until the worker made the active table again from empty."""
+        ...
+
+    def on_table_reset(self) -> None:
+        """The active table was made again from empty (in the reset tick)."""
+        ...
+
+    def previous_table(self) -> TableName | None:
+        """The table a rollback would return to, or None. The worker never
+        reads, writes or drops it; the reset only checks it is not the
+        active table."""
+        ...
+
+    def take_requests(self) -> list[str]:
+        """Take (and remove) the administrator's requests for the site."""
+        ...
+
+    def record_result(self, action: str, *, ok: bool, detail: str) -> None: ...
+
 
 class SiteSource(Protocol):
     def site_ids(self, connection: Any) -> list[str]: ...
@@ -188,6 +213,10 @@ class _Counters:
     site_batch: dict[str, int] = field(default_factory=dict)
 
 
+#: The ``site_blocked`` reason when the table to reset is the previous one.
+RESET_TARGET_IS_PREVIOUS = "reset_target_is_previous"
+
+
 class _Abort(Exception):
     """Leave the site's transaction without committing (nothing went wrong
     with the work itself)."""
@@ -225,6 +254,8 @@ class IndexWorker:
         #: site_id -> table the site must not be written to.
         self._site_blocked: dict[str, tuple[str, TableName]] = {}
         self._duplicate_scan_at: float | None = None
+        #: Sites whose administrator asked for a duplicate scan.
+        self._scan_requested: set[str] = set()
         self._last_duplicate_scan: DuplicateScan | None = None
         #: Keys to sweep after the commit of the site's tick.
         self._sweep_keys: list[tuple[int, int, str]] = []
@@ -418,6 +449,12 @@ class IndexWorker:
                     and self.clock() >= self._duplicate_scan_at
                 ):
                     self._scan_duplicates(connection, manager, site_ids)
+                if self._lease is not None and self._scan_requested:
+                    requested = sorted(self._scan_requested)
+                    self._scan_requested.clear()
+                    self._scan_duplicates(
+                        connection, manager, requested, requested=True
+                    )
             finally:
                 if self._in_transaction(manager):
                     manager.abort()
@@ -451,11 +488,18 @@ class IndexWorker:
         return True
 
     def _scan_duplicates(
-        self, connection: Any, manager: Any, site_ids: list[str]
+        self,
+        connection: Any,
+        manager: Any,
+        site_ids: list[str],
+        *,
+        requested: bool = False,
     ) -> None:
-        """Once after taking over an expired lease: find uids with several
-        rows and write them again (the write repairs them)."""
-        self._duplicate_scan_at = None
+        """Find uids with several rows and write them again (the write
+        repairs them): once after taking over an expired lease, and when an
+        administrator asks."""
+        if not requested:
+            self._duplicate_scan_at = None
         settings = self.worker_settings
         for site_id in site_ids:
             manager.begin()
@@ -511,12 +555,31 @@ class IndexWorker:
             backend = self.backend_for(connection.root())
             with self.sites.open(connection, site_id) as session:
                 self._sweep_keys = []
-                blocked = self._site_blocked.get(site_id)
-                if blocked is not None and blocked[1] == session.table:
-                    # Nothing is written to a table found damaged.
-                    raise _Abort
                 table = session.table
-                worked, rows = self._write_site(session, backend, limit)
+                # Read again in every tick: nothing of an earlier tick is
+                # carried over (spec 02 15).
+                held = session.writes_held()
+                reset = session.table_needs_reset()
+                if reset:
+                    # The table is made again in a tick of its own, also
+                    # while writes are held; its commit comes first.
+                    self._reset_table(session, backend)
+                    worked, rows = True, 0
+                else:
+                    blocked = self._site_blocked.get(site_id)
+                    if blocked is not None and (
+                        blocked[0] == RESET_TARGET_IS_PREVIOUS or blocked[1] == table
+                    ):
+                        # Nothing is written to a table found damaged, nor
+                        # to a site whose table record is wrong.
+                        raise _Abort
+                    if held is not None:
+                        # No work and no build start while a switch waits.
+                        raise _Abort
+                    now_us = int(self.clock() * 1_000_000)
+                    session.begin_tick(now_us)
+                    self._take_requests(session, site_id, table)
+                    worked, rows = self._write_site(session, backend, limit)
             manager.commit()
         except _Abort:
             manager.abort()
@@ -535,6 +598,13 @@ class IndexWorker:
             raise
         counters.site_conflicts.pop(site_id, None)
         counters.site_batch.pop(site_id, None)
+        if reset:
+            # Only now, with the reset committed, may the site be written.
+            blocked = self._site_blocked.get(site_id)
+            if blocked is not None and blocked[0] == RESET_TARGET_IS_PREVIOUS:
+                del self._site_blocked[site_id]
+            # No sweep and no upkeep: the reset tick does nothing else.
+            return worked
         # The sweep runs in its own short transaction: the tick itself never
         # removes keys of the queue's trees.
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
@@ -557,7 +627,6 @@ class IndexWorker:
         after_takeover = took_over_at is not None and (
             now - took_over_at < 2 * settings.lease_ttl
         )
-        session.begin_tick(now_us)
         works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
         self._sweep_keys = list(outbox.last_scan)
         build = self._take_build_page(session, len(works), limit)
@@ -617,6 +686,77 @@ class IndexWorker:
                     self._site_blocked.pop(session.site_id, None)
         return True, rows
 
+    def _take_requests(
+        self, session: SiteSession, site_id: str, table: TableName
+    ) -> None:
+        """The administrator's requests, at the start of a tick that takes
+        work (never in a reset tick: taking them removes them)."""
+        for action in session.take_requests():
+            if action == "optimize":
+                self.upkeep.request(table)
+            elif action == "scan_duplicates":
+                self._scan_requested.add(site_id)
+            else:
+                session.record_result(action, ok=False, detail="not_in_this_version")
+                continue
+            session.record_result(action, ok=True, detail="scheduled")
+
+    def _reset_table(self, session: SiteSession, backend: LanceBackend) -> None:
+        """Make the active table again from empty: drop it, create it, and
+        clear the mark. The caller commits; nothing else happens in the
+        tick. No row was written to this table yet, so a reset whose commit
+        fails can run again."""
+        table = session.table
+        self._check_write_time(self.clock())
+        previous = session.previous_table()
+        if previous is not None and previous == table:
+            # The table record is wrong: never drop the table a rollback
+            # needs. An administrator restarts the build to repair it.
+            logger.warning("a site's new table is its previous table: not reset")
+            self._site_blocked[session.site_id] = (RESET_TARGET_IS_PREVIOUS, table)
+            raise _Abort
+        backend.drop_table(table)
+        self._ensure_table(backend, table)
+        session.on_table_reset()
+        session.on_table_created()
+
+    def _ensure_table(self, backend: LanceBackend, table: TableName) -> None:
+        """Create the table inside the lease keepalive; _Abort when the
+        lease was lost or the keepalive gave up meanwhile."""
+        settings = self.worker_settings
+        with lease.lease_keepalive(
+            self.db,
+            self.writer_id,
+            ttl=settings.lease_ttl,
+            max_seconds=settings.keepalive_max_seconds,
+            clock=self.clock,
+        ) as keep:
+            backend.ensure_table(table)
+        if not keep.may_continue():
+            if keep.exceeded:
+                self._counters.keepalive_exceeded += 1
+            if keep.lost:
+                self._lease = None
+            raise _Abort
+        # The lease was extended while the table was created; it is ours
+        # only if the record still names this worker.
+        current = lease.read(self.db)
+        if current is None or current.owner != self.writer_id:
+            self._lease = None
+            raise _Abort
+        self._lease = current
+
+    def _check_write_time(self, now: float) -> None:
+        """Enough of the lease is left for one write, or _Abort."""
+        settings = self.worker_settings
+        if self._remaining(now) < settings.write_margin:
+            got = lease.acquire(
+                self.db, self.writer_id, now=now, ttl=settings.lease_ttl
+            )
+            self._lease = None if got is None else got.lease
+            if self._remaining(now) < settings.write_margin:
+                raise _Abort
+
     def _take_build_page(
         self, session: SiteSession, taken: int, limit: int
     ) -> _BuildPage | None:
@@ -644,38 +784,12 @@ class IndexWorker:
         settings = self.worker_settings
         table = session.table
         if not backend.table_exists(table):
-            with lease.lease_keepalive(
-                self.db,
-                self.writer_id,
-                ttl=settings.lease_ttl,
-                max_seconds=settings.keepalive_max_seconds,
-                clock=self.clock,
-            ) as keep:
-                backend.ensure_table(table)
-            if not keep.may_continue():
-                if keep.exceeded:
-                    self._counters.keepalive_exceeded += 1
-                if keep.lost:
-                    self._lease = None
-                raise _Abort
-            # The lease was extended while the table was created; it is ours
-            # only if the record still names this worker.
-            current = lease.read(self.db)
-            if current is None or current.owner != self.writer_id:
-                self._lease = None
-                raise _Abort
-            self._lease = current
+            self._ensure_table(backend, table)
         session.on_table_created()
         # Checked right before the write: a check made before a long step
         # does not cover the write after it.
         now = self.clock()
-        if self._remaining(now) < settings.write_margin:
-            got = lease.acquire(
-                self.db, self.writer_id, now=now, ttl=settings.lease_ttl
-            )
-            self._lease = None if got is None else got.lease
-            if self._remaining(now) < settings.write_margin:
-                raise _Abort
+        self._check_write_time(now)
         batch = WriteBatch(
             upserts=tuple(op for op in ops if isinstance(op, DocumentRecord)),
             deletes=tuple(op for op in ops if isinstance(op, Tombstone)),

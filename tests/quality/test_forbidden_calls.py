@@ -135,7 +135,10 @@ FILTER_BUILDERS = {
 # name -> modules that may hold the name as a string only (never call it):
 # the status page's action "optimize" is a request the worker reads.
 STRINGS_ALLOWED: dict[str, set[str]] = {
-    "optimize": {"collective.lancedb.maintenance.actions"},
+    "optimize": {
+        "collective.lancedb.maintenance.actions",
+        "collective.lancedb.indexing.worker",
+    },
 }
 
 

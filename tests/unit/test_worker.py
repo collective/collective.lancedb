@@ -75,6 +75,38 @@ class Session:
     uid_index: bool = True
 
     begin: Callable[[Any, int], None] | None = None
+    #: The site's mapping in the ZODB: the Phase 3 marks live there, so
+    #: they follow the tick's transaction like the manifest does.
+    site: Any = None
+    on_previous: Callable[[], None] | None = None
+
+    def writes_held(self) -> str | None:
+        held: str | None = self.site.get("held")
+        return held
+
+    def table_needs_reset(self) -> bool:
+        return bool(self.site.get("fresh_pending", False))
+
+    def on_table_reset(self) -> None:
+        self.calls.append("on_table_reset")
+        self.site["fresh_pending"] = False
+
+    def previous_table(self) -> TableName | None:
+        self.calls.append("previous_table")
+        if self.on_previous is not None:
+            self.on_previous()
+        previous: TableName | None = self.site.get("previous")
+        return previous
+
+    def take_requests(self) -> list[str]:
+        self.calls.append("take_requests")
+        taken = list(self.site.get("requests", ()))
+        if taken:
+            self.site["requests"] = ()
+        return taken
+
+    def record_result(self, action: str, *, ok: bool, detail: str) -> None:
+        self.site["results"] = (*self.site.get("results", ()), (action, ok, detail))
 
     def begin_tick(self, now_us: int) -> None:
         self.calls.append("begin_tick")
@@ -108,6 +140,7 @@ class Sites:
         self.calls: list[str] = []
         self.uid_index = True
         self.begin: Callable[[Any, int], None] | None = None
+        self.on_previous: Callable[[], None] | None = None
 
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
@@ -119,7 +152,7 @@ class Sites:
         site = connection.root()["sites"][site_id]
         yield Session(
             site_id,
-            documents_table_name(site_id),
+            site.get("table") or documents_table_name(site_id),
             site["outbox"],
             site["state"],
             site["docs"],
@@ -127,6 +160,8 @@ class Sites:
             self.calls,
             self.uid_index,
             self.begin,
+            site,
+            self.on_previous,
         )
 
 
@@ -428,7 +463,11 @@ def test_stop_releases_lease(world: World) -> None:
 
 
 def build_calls(world: World) -> list[str]:
-    return [call for call in world.sites.calls if call != "begin_tick"]
+    return [
+        call
+        for call in world.sites.calls
+        if call == "finished" or call.startswith("failed:")
+    ]
 
 
 def put_docs(world: World, site: str, count: int, **extra: Any) -> list[str]:
