@@ -114,3 +114,75 @@ def test_behind_since_resets_on_epoch_change() -> None:
         backend, TABLE, published(4, T0 + 90, epoch=2), now=T0 + 130
     )
     assert (result.state, result.behind_since) == ("catching_up", T0 + 90)
+
+
+def test_behind_since_resets_on_table_change() -> None:
+    tracker = FreshnessTracker(FreshnessSettings(stale_grace=120))
+    tracker.ensure_fresh(Stub(3, 3), TABLE, published(5, T0), now=T0)  # behind
+    # The site switched to another table: how long the old one was behind
+    # says nothing about the new one.
+    other = TableName("documents__t_2")
+    result = tracker.ensure_fresh(
+        Stub(1, 1), other, PublishedVersion(other, 2, T0 + 100, 1), now=T0 + 130
+    )
+    assert (result.state, result.behind_since) == ("catching_up", T0 + 100)
+    assert tracker.report(TABLE) is not None  # the old table keeps its own
+
+
+def test_lag_seconds_is_measured_from_behind_since() -> None:
+    backend, tracker = Stub(3, 3), FreshnessTracker()
+    tracker.ensure_fresh(backend, TABLE, published(3, T0), now=T0)
+    tracker.ensure_fresh(backend, TABLE, published(4, T0 + 10), now=T0 + 11)
+    # A later publish: the lag still counts from the first version not seen.
+    result = tracker.ensure_fresh(backend, TABLE, published(5, T0 + 40), now=T0 + 50)
+    assert result.behind_since == T0 + 10
+    assert result.lag_seconds == 40
+
+
+def test_step2_refresh_without_published() -> None:
+    backend = Stub(1, 1)
+    tracker = FreshnessTracker(FreshnessSettings(refresh_min_interval=1.0))
+    tracker.ensure_fresh(backend, TABLE, None, now=T0)
+    tracker.ensure_fresh(backend, TABLE, None, now=T0 + 0.5)
+    assert backend.refreshes == 1  # nothing published: once a second at most
+    result = tracker.ensure_fresh(backend, TABLE, None, now=T0 + 1.5)
+    assert backend.refreshes == 2
+    assert result.state == "current"
+
+
+def test_concurrent_callers_share_one_refresh() -> None:
+    import threading
+
+    class Slow(Stub):
+        def __init__(self) -> None:
+            super().__init__(3, 4)
+            self.inside = threading.Event()
+            self.release = threading.Event()
+
+        def refresh(self, table: TableName) -> int:
+            self.inside.set()
+            assert self.release.wait(10)
+            return super().refresh(table)
+
+    backend, tracker = Slow(), FreshnessTracker()
+    backend.release.set()
+    tracker.ensure_fresh(backend, TABLE, published(3, T0), now=T0 - 10)
+    backend.opened = 3  # version 4 is not seen yet
+    backend.refreshes, backend.inside = 0, threading.Event()
+    backend.release = threading.Event()
+    results: list[int] = []
+
+    def search() -> None:
+        found = tracker.ensure_fresh(backend, TABLE, published(4, T0), now=T0)
+        results.append(found.opened)
+
+    threads = [threading.Thread(target=search) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    assert backend.inside.wait(10)
+    backend.release.set()
+    for thread in threads:
+        thread.join(10)
+    # One refresh; the callers that waited use the version it reached.
+    assert backend.refreshes == 1
+    assert results == [4] * 8
