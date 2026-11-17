@@ -664,3 +664,92 @@ def test_security_update_during_restart_build_writes_full_row(world: World) -> N
     # only the restarted build (W2) can make it a full row.
     worker.tick()
     assert kinds == {"d002": "upsert"}
+
+
+def bump_epoch_elsewhere(world: World) -> None:
+    """Another transaction changes the state the tick publishes to."""
+    with world.edit() as sites:
+        sites["/a"]["state"].bump_epoch()
+
+
+def test_aborted_build_start_is_redone_on_the_next_tick(world: World) -> None:
+    uids = put_docs(world, "/a", 3)
+    world.save("/a", "zz-edit")  # the tick writes, so it publishes
+
+    def start(session: Any, now_us: int) -> None:
+        if session.site_id != "/a" or "finished" in session.calls:
+            return
+        if session.outbox.build_progress() is None:
+            session.outbox.request_build(now=now_us)
+
+    def conflict_once(work: Work) -> None:
+        world.sites.hook = None
+        bump_epoch_elsewhere(world)
+
+    world.sites.begin = start
+    world.sites.hook = conflict_once
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().conflicts == 1
+    # The start was undone with the tick.
+    assert world.read("/a")["outbox"].build_progress() is None
+    for _ in range(3):
+        worker.tick()
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_progress() is None
+    assert build_calls(world) == ["finished"]
+    rows = world.rows("/a", *uids, "zz-edit")
+    assert set(rows) == {*uids, "zz-edit"}
+
+
+def test_merged_uid_commit_abort_redoes_the_merge(world: World) -> None:
+    put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add("d001", "security_update", now=0)
+    request_build(world, "/a")
+    generation = world.read("/a")["outbox"].build_generation()
+    kinds: list[tuple[str, str]] = []
+
+    def conflict_once(work: Work) -> None:
+        if work.uid != "d001":
+            return
+        kinds.append((work.uid, work.kind))
+        if len(kinds) == 1:
+            bump_epoch_elsewhere(world)
+
+    world.sites.hook = conflict_once
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().conflicts == 1
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_progress().done == 0  # the cursor did not move
+    assert outbox.count_states()["pending"] == 1  # the job is back
+    worker.tick()
+    assert kinds == [("d001", "upsert"), ("d001", "upsert")]  # merged again
+    rows = world.rows("/a", "d000", "d001", "d002")
+    assert {row.generation for row in rows.values()} == {generation}
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_progress() is None
+    assert outbox.count_states()["pending"] == 0
+
+
+def test_restart_of_a_running_build_writes_all_rows_with_the_new_generation(
+    world: World,
+) -> None:
+    uids = put_docs(world, "/a", 5)
+    request_build(world, "/a")
+    first = world.read("/a")["outbox"].build_generation()
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    worker.tick()
+    assert world.read("/a")["outbox"].build_progress().done == 2
+    request_build(world, "/a", restart=True)
+    outbox = world.read("/a")["outbox"]
+    second = outbox.build_generation()
+    assert second is not None and second > first
+    assert outbox.build_cursor() is None  # back at the head
+    for _ in range(4):
+        worker.tick()
+    rows = world.rows("/a", *uids)
+    assert set(rows) == set(uids)
+    assert {row.generation for row in rows.values()} == {second}
+    assert world.read("/a")["outbox"].build_progress() is None
