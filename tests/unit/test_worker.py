@@ -649,3 +649,18 @@ def test_restarted_worker_seeds_and_maintains_an_idle_site(world: World) -> None
     world.clock.now += 61
     second.tick()
     assert world.backend.unindexed_rows(table) == 0
+
+
+def test_security_update_during_restart_build_writes_full_row(world: World) -> None:
+    put_docs(world, "/a", 3)
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=1))
+    assert request_build(world, "/a", restart=True)
+    worker.tick()  # the build's generation is known from here
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add("d002", "security_update", now=0)
+    kinds: dict[str, str] = {}
+    world.sites.hook = lambda work: kinds.setdefault(work.uid, work.kind)
+    # A batch of one: the job fills the tick, so no cursor page meets it and
+    # only the restarted build (W2) can make it a full row.
+    worker.tick()
+    assert kinds == {"d002": "upsert"}
