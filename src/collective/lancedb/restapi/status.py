@@ -24,7 +24,9 @@ from collective.lancedb.declare import collected
 MESSAGES = {
     503: ("ServiceUnavailable", "Full-text search is not available."),
     400: ("BadRequest", "The full-text search expression cannot be used."),
+    501: ("NotImplemented", "This search mode is not offered by this site."),
 }
+INVALID_MESSAGE = "The search request has an argument that is not accepted."
 
 
 def status_for(found: Sequence[str], *, strict_syntax: bool) -> tuple[int, str] | None:
@@ -48,6 +50,8 @@ def error_body(status: int, reason: str) -> dict[str, Any]:
     """The error body: a type, a fixed message and the reason; never uids,
     counts or the query."""
     error_type, message = MESSAGES[status]
+    if reason == "invalid_request":
+        message = INVALID_MESSAGE
     return {"error": {"type": error_type, "message": message, "reason": reason}}
 
 

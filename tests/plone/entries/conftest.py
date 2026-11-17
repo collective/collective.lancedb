@@ -130,6 +130,20 @@ class Site:
     def uids_of_collection(self) -> str:
         return str(self.portal["collection"].UID())
 
+    def settle(self) -> None:
+        """Mark the outbox's work done, as a worker tick that wrote the rows
+        would: the text of every row is the current one."""
+        import time
+
+        from collective.lancedb.indexing.outbox import get_outbox
+
+        outbox = get_outbox(self.portal)
+        now = time.time_ns() // 1000
+        while works := outbox.claim(100, now=now):
+            for work in works:
+                outbox.complete(work)
+        transaction.commit()
+
     def names_of(self, uid: str) -> list[str]:
         return [name for name, known in self.uids.items() if known == uid]
 
@@ -178,6 +192,7 @@ def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     found.backend.ensure_table(found.table)
     for name in uids:
         found.write_row(name)
+    found.settle()
     build_store.save(portal, Marker(READY, table_created=True))
     transaction.commit()
     monkeypatch.setattr(gate, "_open_for_search", found.open_for_search)

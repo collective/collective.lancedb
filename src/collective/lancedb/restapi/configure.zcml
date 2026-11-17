@@ -48,4 +48,14 @@
       name="@querystring-search"
       />
 
+  <!-- Full-text search with snippets. -->
+  <plone:service
+      method="GET"
+      factory=".search.LanceSearchGet"
+      for="*"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@lancedb-search"
+      />
+
 </configure>
