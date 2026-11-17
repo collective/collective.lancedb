@@ -1,0 +1,163 @@
+"""A site for the entry-point tests: published documents, a fake backend
+behind the search entrance, the marker and the role set per test."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from dataclasses import field
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from tempfile import gettempdir
+from typing import Any
+
+import pytest
+import transaction
+from plone.app.testing import SITE_OWNER_NAME
+from plone.app.testing import SITE_OWNER_PASSWORD
+from plone.app.testing import TEST_USER_ID
+from plone.app.testing import login
+from plone.app.testing import setRoles
+from plone.testing.zope import Browser
+
+from collective.lancedb.backend.fake import FakeBackend
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.catalog import build_store
+from collective.lancedb.catalog import gate
+from collective.lancedb.catalog.build_state import READY
+from collective.lancedb.catalog.build_state import Marker
+from collective.lancedb.config import Role
+from collective.lancedb.config import Settings
+from collective.lancedb.config import use_settings
+from collective.lancedb.site import active_table
+from collective.lancedb.site import site_id_of
+from plone import api
+
+PUBLIC = [f"pub{n}" for n in range(5)]
+PRIVATE = "private"
+
+
+@dataclass
+class Handle:
+    backend: Any
+    table: Any
+    site_id: str
+    freshness: Any
+
+
+@dataclass
+class Freshness:
+    state: str = "fresh"
+
+
+@dataclass
+class Site:
+    app: Any
+    portal: Any
+    backend: FakeBackend
+    uids: dict[str, str]
+    freshness: Freshness = field(default_factory=Freshness)
+    error: Exception | None = None
+
+    @property
+    def table(self) -> Any:
+        return active_table(self.portal)
+
+    def open_for_search(self, site: Any) -> Handle:
+        if self.error is not None:
+            raise self.error
+        return Handle(
+            self.backend, active_table(site), site_id_of(site), self.freshness
+        )
+
+    def marker(self, state: str | None) -> None:
+        if state is None:
+            build_store.remove(self.portal)
+        else:
+            build_store.save(self.portal, Marker(state, table_created=True))
+        transaction.commit()
+
+    def match(self, *names: str, reason: str | None = None, error: Any = None) -> None:
+        self.backend.script_matches(
+            self.table, [self.uids[name] for name in names], reason=reason, error=error
+        )
+
+    def acl_of(self, name: str) -> tuple[str, ...]:
+        catalog = self.portal.portal_catalog
+        brain = catalog.unrestrictedSearchResults(UID=self.uids[name])[0]
+        rid = brain.getRID()
+        return tuple(catalog.getIndexDataForRID(rid)["allowedRolesAndUsers"])
+
+    def write_row(self, name: str, acl: tuple[str, ...] | None = None) -> None:
+        record = DocumentRecord(
+            site_id_of(self.portal),
+            self.uids[name],
+            "0" * 15 + "1",
+            name,
+            None,
+            "kumquat",
+            FilterColumns(acl or self.acl_of(name), None, None),
+        )
+        self.backend.apply(
+            self.table, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
+        )
+
+    def browser(self, *, anonymous: bool = True) -> Browser:
+        browser = Browser(self.app)
+        browser.handleErrors = False
+        browser.raiseHttpErrors = False
+        if not anonymous:
+            browser.addHeader(
+                "Authorization", f"Basic {SITE_OWNER_NAME}:{SITE_OWNER_PASSWORD}"
+            )
+        return browser
+
+    def rest(self, path: str, *, method: str = "GET", body: Any = None) -> Any:
+        browser = self.browser()
+        browser.addHeader("Accept", "application/json")
+        url = f"{self.portal.absolute_url()}/{path}"
+        if method == "POST":
+            browser.post(url, json.dumps(body), content_type="application/json")
+        else:
+            browser.open(url)
+        return browser
+
+    def ids(self, items: list[dict[str, Any]]) -> list[str]:
+        return sorted(item["@id"].rsplit("/", 1)[-1] for item in items)
+
+
+@pytest.fixture
+def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
+    app = functional["app"]
+    portal = functional["portal"]
+    login(app, SITE_OWNER_NAME)
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    api.portal.get_tool("portal_workflow").setChainForPortalTypes(
+        ("Document",), ("simple_publication_workflow",)
+    )
+    # plone.restapi's profile grants this; the layer does not apply it.
+    portal.manage_permission(
+        "plone.restapi: Use REST API", ["Anonymous", "Authenticated"], acquire=True
+    )
+    uids: dict[str, str] = {}
+    for name in [*PUBLIC, PRIVATE]:
+        doc = api.content.create(portal, "Document", id=name, title=f"{name} kumquat")
+        if name != PRIVATE:
+            api.content.transition(doc, "publish")
+        uids[name] = doc.UID()
+    transaction.commit()
+    found = Site(app, portal, FakeBackend(), uids)
+    found.backend.ensure_table(found.table)
+    for name in uids:
+        found.write_row(name)
+    build_store.save(portal, Marker(READY, table_created=True))
+    transaction.commit()
+    monkeypatch.setattr(gate, "_open_for_search", found.open_for_search)
+    with use_settings(
+        Settings(role=Role.WRITER, uri=None, client_home=Path(gettempdir()))
+    ):
+        yield found

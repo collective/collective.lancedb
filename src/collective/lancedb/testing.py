@@ -39,6 +39,10 @@ class CollectiveLancedbLayer(PloneSandboxLayer):
         self._settings.close()
 
     def setUpZope(self, app: object, configurationContext: object) -> None:
+        import plone.restapi
+
+        # The add-on replaces and adds REST services of plone.restapi.
+        self.loadZCML(package=plone.restapi)
         self.loadZCML(package=collective.lancedb)
         # Runs the package's initialize: the index type's meta type.
         z2.installProduct(app, "collective.lancedb")
