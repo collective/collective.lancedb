@@ -28,10 +28,10 @@ def test_browser_layer_is_registered(integration: Any) -> None:
     assert ICollectiveLancedbLayer in registered_layers()
 
 
-def test_searchable_text_is_still_a_zctextindex(integration: Any) -> None:
+def test_searchable_text_is_replaced(integration: Any) -> None:
     catalog = integration["portal"].portal_catalog
     index = catalog._catalog.getIndex("SearchableText")
-    assert index.meta_type == "ZCTextIndex"
+    assert index.meta_type == "LanceTextIndex"
 
 
 def test_uninstall_removes_the_browser_layer(integration: Any) -> None:

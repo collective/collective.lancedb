@@ -11,6 +11,7 @@ from plone.app.testing import FunctionalTesting
 from plone.app.testing import IntegrationTesting
 from plone.app.testing import PloneSandboxLayer
 from plone.app.testing import applyProfile
+from plone.testing import zope as z2
 
 import collective.lancedb
 from collective.lancedb.config import Role
@@ -39,9 +40,20 @@ class CollectiveLancedbLayer(PloneSandboxLayer):
 
     def setUpZope(self, app: object, configurationContext: object) -> None:
         self.loadZCML(package=collective.lancedb)
+        # Runs the package's initialize: the index type's meta type.
+        z2.installProduct(app, "collective.lancedb")
+
+    def tearDownZope(self, app: object) -> None:
+        z2.uninstallProduct(app, "collective.lancedb")
 
     def setUpPloneSite(self, portal: object) -> None:
-        applyProfile(portal, "collective.lancedb:default")
+        # Installing replaces SearchableText, which a process whose role is
+        # none refuses: the profile is applied as a writer, then the role
+        # goes back to none.
+        with use_settings(
+            Settings(role=Role.WRITER, uri=None, client_home=Path(gettempdir()))
+        ):
+            applyProfile(portal, "collective.lancedb:default")
 
 
 FIXTURE = CollectiveLancedbLayer()

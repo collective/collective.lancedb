@@ -26,22 +26,29 @@ def _site(tool: Any) -> Any:
 
 def post_install(context: Any) -> None:
     """Create the outbox and the writer's state, before any edit records
-    work."""
+    work, and replace SearchableText with the full-text index."""
+    from collective.lancedb.catalog.replace import replace_searchable_text
     from collective.lancedb.indexing.outbox import ensure_outbox
     from collective.lancedb.indexing.state import ensure_writer_state
 
     site = _site(context)
     ensure_outbox(site)
     ensure_writer_state(site)
+    replace_searchable_text(site)
 
 
 def uninstall(context: Any) -> None:
-    """Remove the outbox and the writer's state."""
+    """Put back the plain SearchableText index, and remove the outbox and
+    the writer's state. Allowed in any role: it is the way back to Plone's
+    own search."""
     from zope.annotation.interfaces import IAnnotations
 
+    from collective.lancedb.catalog.uninstall import restore_plain_index
     from collective.lancedb.indexing.outbox import OUTBOX_KEY
     from collective.lancedb.indexing.state import WRITER_STATE_KEY
 
-    annotations = IAnnotations(_site(context))
+    site = _site(context)
+    restore_plain_index(site)
+    annotations = IAnnotations(site)
     annotations.pop(OUTBOX_KEY, None)
     annotations.pop(WRITER_STATE_KEY, None)

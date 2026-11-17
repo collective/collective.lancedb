@@ -25,13 +25,24 @@ from collective.lancedb.site import site_id_of
 logger = logging.getLogger(__name__)
 
 
+_US = 1_000_000
+
+
 def _now() -> int:
+    """Epoch seconds, the unit of the marker's times."""
     return int(time.time())
 
 
-def sync_build_state(site: Any, outbox: Outbox, *, now: int) -> Marker | None:
-    """Called when the worker opens the site: start a build the marker asks
-    for, and repair a marker left building by a build that ended."""
+def _now_us() -> int:
+    """Epoch microseconds, the unit of the outbox's times."""
+    return int(time.time() * _US)
+
+
+def sync_build_state(site: Any, outbox: Outbox, *, now_us: int) -> Marker | None:
+    """Called at the start of each of the site's ticks, in its transaction:
+    start a build the marker asks for, and repair a marker left building by
+    a build that ended. ``now_us`` is in epoch microseconds, the outbox's unit;
+    the marker keeps seconds."""
     marker = build_store.load(site)
     if not isinstance(marker, Marker):
         # Not installed here, or a marker that cannot be read.
@@ -40,13 +51,13 @@ def sync_build_state(site: Any, outbox: Outbox, *, now: int) -> Marker | None:
         # In the same transaction as the marker: if the tick does not
         # commit, both are undone and the next tick asks again. A build
         # already running (asked by a reset) is left as it is.
-        outbox.request_build(now=now)
-        marker = build_state.building(marker, now=now)
+        outbox.request_build(now=now_us)
+        marker = build_state.building(marker, now=now_us // _US)
         build_store.save(site, marker)
     elif marker.state == BUILDING and outbox.build_progress() is None:
         # The build's record is gone: it finished. A failed build keeps its
         # record, so a failure never turns into ready here.
-        marker = build_state.ready(marker, now=now)
+        marker = build_state.ready(marker, now=now_us // _US)
         build_store.save(site, marker)
     return marker
 
@@ -115,7 +126,8 @@ def mark_ready(site: Any, *, now: int) -> Marker:
 
 
 def reset(site: Any, *, now: int | None = None) -> None:
-    """Start the build over: the one place that does.
+    """Start the build over: the one place that does. ``now`` is in epoch
+    microseconds (the outbox's unit), the current time when omitted.
 
     The marker goes back to not built and the outbox's build record is made
     again from the start, in the same transaction. Resetting the marker
@@ -127,4 +139,4 @@ def reset(site: Any, *, now: int | None = None) -> None:
     build_store.save(site, build_state.reset(marker))
     outbox = get_outbox(site)
     if outbox is not None:
-        outbox.request_build(now=_now() if now is None else now, restart=True)
+        outbox.request_build(now=_now_us() if now is None else now, restart=True)

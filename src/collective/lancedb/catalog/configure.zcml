@@ -1,0 +1,21 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:zcml="http://namespaces.zope.org/zcml"
+    >
+
+  <!-- GenericSetup: re-applying CMFPlone's catalog.xml keeps the type. -->
+  <adapter factory=".exportimport.LanceTextIndexNodeAdapter" />
+
+  <!-- plone.restapi's @search reads SearchableText as for ZCTextIndex. -->
+  <adapter
+      factory=".restparser.LanceTextIndexQueryParser"
+      zcml:condition="installed plone.restapi"
+      />
+
+  <!-- The marker becomes ready in the tick that finished the build. -->
+  <subscriber
+      for="collective.lancedb.indexing.events.IBuildFinished"
+      handler=".build.on_build_finished"
+      />
+
+</configure>

@@ -61,7 +61,7 @@ def test_sync_requests_build_and_marks_building_in_one_transaction(
     set_marker(portal, NOT_BUILT)
     outbox = get_outbox(portal)
     savepoint = transaction.savepoint()
-    marker = build.sync_build_state(portal, outbox, now=100)
+    marker = build.sync_build_state(portal, outbox, now_us=100)
     assert marker is not None and marker.state == BUILDING
     assert state(portal) == BUILDING
     assert requests == [{"now": 100, "restart": False}]
@@ -75,7 +75,7 @@ def test_sync_does_nothing_without_marker(
     portal: Any, requests: list[dict[str, Any]]
 ) -> None:
     build_store.remove(portal)
-    assert build.sync_build_state(portal, get_outbox(portal), now=1) is None
+    assert build.sync_build_state(portal, get_outbox(portal), now_us=1) is None
     assert build_store.load(portal) is None
     assert requests == []
 
@@ -85,9 +85,9 @@ def test_sync_is_idempotent_while_building(
 ) -> None:
     set_marker(portal, NOT_BUILT)
     outbox = get_outbox(portal)
-    build.sync_build_state(portal, outbox, now=1)
-    build.sync_build_state(portal, outbox, now=2)
-    build.sync_build_state(portal, outbox, now=3)
+    build.sync_build_state(portal, outbox, now_us=1)
+    build.sync_build_state(portal, outbox, now_us=2)
+    build.sync_build_state(portal, outbox, now_us=3)
     assert len(requests) == 1
     assert state(portal) == BUILDING
 
@@ -122,7 +122,7 @@ def test_sync_repairs_building_when_no_build_is_running(portal: Any) -> None:
     set_marker(portal, BUILDING)
     outbox = get_outbox(portal)
     assert outbox.build_progress() is None
-    build.sync_build_state(portal, outbox, now=5)
+    build.sync_build_state(portal, outbox, now_us=5)
     assert state(portal) == READY
 
 
@@ -146,7 +146,7 @@ def test_reset_then_sync_requests_a_new_build(
     assert requests == [{"now": 10, "restart": True}]
     outbox = get_outbox(portal)
     assert outbox.rows_untrusted()
-    build.sync_build_state(portal, outbox, now=11)
+    build.sync_build_state(portal, outbox, now_us=11)
     assert state(portal) == BUILDING
     assert requests[-1] == {"now": 11, "restart": False}
 
@@ -224,11 +224,11 @@ def test_mark_failed_without_marker_does_nothing(portal: Any) -> None:
 def test_failed_build_is_not_repaired_to_ready(portal: Any) -> None:
     set_marker(portal, NOT_BUILT)
     outbox = get_outbox(portal)
-    build.sync_build_state(portal, outbox, now=1)
+    build.sync_build_state(portal, outbox, now_us=1)
     outbox.fail_build("uid_index_missing")
     build.mark_failed(portal, reason="uid_index_missing", now=2)
     assert state(portal) == FAILED
-    build.sync_build_state(portal, outbox, now=3)
+    build.sync_build_state(portal, outbox, now_us=3)
     assert state(portal) == FAILED
 
 

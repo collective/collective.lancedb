@@ -160,8 +160,11 @@ class PloneSession:
     clock: Callable[[], float] = time.time
 
     def begin_tick(self, now_us: int) -> None:
-        """The start of this site's tick (in its transaction)."""
-        return None
+        """The start of this site's tick (in its transaction): start a build
+        the marker asks for, in the same transaction."""
+        from collective.lancedb.catalog.build import sync_build_state
+
+        sync_build_state(self.site, self.outbox, now_us=now_us)
 
     def build_op(self, work: Work) -> DocumentRecord | Tombstone | FilterUpdate:
         obj = resolve_object(self.site, work.uid)
@@ -192,8 +195,9 @@ class PloneSession:
         return [str(uid) for _, uid in zip(range(limit), keys, strict=False)]
 
     def on_table_created(self) -> None:
-        # The index state of the catalog (spec 06a) is marked here.
-        return None
+        from collective.lancedb.catalog.build import mark_table_created
+
+        mark_table_created(self.site)
 
     def on_build_finished(self) -> None:
         from zope.event import notify
@@ -203,8 +207,9 @@ class PloneSession:
         notify(BuildFinished(self.site_id))
 
     def on_build_failed(self, reason: str) -> None:
-        # The index state of the catalog (spec 06a) is marked here.
-        return None
+        from collective.lancedb.catalog.build import mark_failed
+
+        mark_failed(self.site, reason=reason, now=int(self.clock()))
 
 
 class PloneSiteSource:
