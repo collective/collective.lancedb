@@ -153,13 +153,24 @@ def test_adopt_keeps_the_marker_and_tables(file_db: Any, tmp_path: Path) -> None
     assert check_store(file_db, settings(tmp_path, directory)).check is StoreCheck.OK
 
 
-def test_new_writes_a_new_id(file_db: Any, tmp_path: Path) -> None:
+def test_new_writes_a_new_id_and_does_not_touch_builds(
+    file_db: Any, tmp_path: Path
+) -> None:
+    from collective.lancedb.indexing.outbox import Outbox
+
+    manager = transaction.TransactionManager()
+    connection = file_db.open(transaction_manager=manager)
+    connection.root()["outbox"] = Outbox()
+    manager.commit()
+    connection.close()
     acquire(file_db, "w", now=T0, ttl=60)
     directory = tmp_path / "lancedb"
     write_marker(directory, "id-old")
     assert bind_store(file_db, settings(tmp_path, directory), mode="new", owner="w")
     assert read_marker(directory) not in (None, "id-old")
     assert check_store(file_db, settings(tmp_path, directory)).check is StoreCheck.OK
+    # Restarting the builds is the Plone side's (indexing.plone.bind_new_store).
+    assert root_of(file_db)["outbox"].build_progress() is None
 
 
 def mountinfo(tmp_path: Path, *, local_data: bool = True) -> Path:

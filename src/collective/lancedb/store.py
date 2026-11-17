@@ -241,16 +241,30 @@ def _versions() -> tuple[str | None, str | None]:
     return found[0], found[1]
 
 
-def bind_store(db: Any, settings: Settings, *, mode: str, owner: str) -> bool:
+class StoreBindRefused(RuntimeError):
+    """The store could not be bound (another process holds the lease)."""
+
+
+def bind_store(
+    db: Any,
+    settings: Settings,
+    *,
+    mode: str,
+    owner: str,
+    connection: Any = None,
+) -> bool:
     """Record the chosen directory as this ZODB's store.
 
     ``auto``: only when nothing is recorded and the directory is empty (the
     first writer of a new site). ``adopt``: keep the directory's contents,
     recording the marker's id (or a new one). ``new``: a new id; the tables'
-    contents can no longer be trusted and must be built again.
+    contents can no longer be trusted. This module does not restart the
+    builds: ``new`` is used through ``indexing.plone.bind_new_store`` only.
 
     Only the holder of the lease (``owner``) binds. Returns False when the
     binding was not made (not allowed, or lost to a concurrent commit).
+    With ``connection``, the record is written in the caller's transaction
+    and not committed here.
     """
     from collective.lancedb.indexing import lease
 
@@ -259,47 +273,56 @@ def bind_store(db: Any, settings: Settings, *, mode: str, owner: str) -> bool:
     held = lease.read(db)
     if held is None or held.owner != owner:
         return False
+    if connection is not None:
+        return _write_binding(connection.root(), settings, mode) is not None
     manager = transaction.TransactionManager()
-    connection = db.open(transaction_manager=manager)
-    wrote_marker = False
-    directory = Path()
+    own = db.open(transaction_manager=manager)
+    written: tuple[Path, bool] | None = None
     try:
-        root = connection.root()
-        directory = choose_uri(root, settings)
-        check = classify(read_binding(root), directory)
-        if mode == "auto" and check is not StoreCheck.UNBOUND_EMPTY:
+        written = _write_binding(own.root(), settings, mode)
+        if written is None:
             return False
-        marker = read_marker(directory)
-        if mode == "adopt" and marker is not None:
-            store_id = marker
-        else:
-            store_id = uuid.uuid4().hex
-            previous = marker
-            write_marker(directory, store_id)
-            wrote_marker = previous is None
-        lancedb_version, pylance_version = _versions()
-        root[STORE_KEY] = PersistentMapping(
-            {
-                "store_id": store_id,
-                "path": str(directory),
-                "host_id": None,
-                "bound_at": datetime.now(tz=UTC).isoformat(),
-                "lancedb": lancedb_version,
-                "pylance": pylance_version,
-            }
-        )
         manager.commit()
         return True
     except ConflictError:
         manager.abort()
-        if wrote_marker:
+        if written is not None and written[1]:
             # Another process bound the store meanwhile: take back the marker
             # this call created.
-            (directory / MARKER_NAME).unlink(missing_ok=True)
+            (written[0] / MARKER_NAME).unlink(missing_ok=True)
         return False
     finally:
         manager.abort()
-        connection.close()
+        own.close()
+
+
+def _write_binding(
+    root: Any, settings: Settings, mode: str
+) -> tuple[Path, bool] | None:
+    """Write the marker and the ZODB record (not committed). Returns the
+    directory and whether the marker file is new; None when not allowed."""
+    directory = choose_uri(root, settings)
+    check = classify(read_binding(root), directory)
+    if mode == "auto" and check is not StoreCheck.UNBOUND_EMPTY:
+        return None
+    marker = read_marker(directory)
+    if mode == "adopt" and marker is not None:
+        store_id = marker
+    else:
+        store_id = uuid.uuid4().hex
+        write_marker(directory, store_id)
+    lancedb_version, pylance_version = _versions()
+    root[STORE_KEY] = PersistentMapping(
+        {
+            "store_id": store_id,
+            "path": str(directory),
+            "host_id": None,
+            "bound_at": datetime.now(tz=UTC).isoformat(),
+            "lancedb": lancedb_version,
+            "pylance": pylance_version,
+        }
+    )
+    return directory, marker is None
 
 
 # -- the file system ----------------------------------------------------------------

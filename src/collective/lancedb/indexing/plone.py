@@ -367,3 +367,53 @@ class PloneSiteSource:
             setSecurityManager(previous_security)
             setRequest(previous_request)
             setSite(previous_site)
+
+
+def bind_new_store(site: Any, db: Any, settings: Any) -> Any:
+    """Bind the directory as a new store, and start the build over in every
+    site with an outbox, in the caller's transaction: under a new store id
+    no table's contents are trusted, and every site's tables are in the one
+    directory. ``site`` is where it is called from. The one way to bind
+    with ``mode="new"`` (the store module does not import Plone).
+
+    Only in the process whose worker holds the lease: ``StoreBindRefused``
+    otherwise. The lease is read, not written: it lives in the ZODB root,
+    as the binding does, and taking it here would make the caller's
+    transaction conflict on the root. Returns the new ``StoreBinding``.
+    """
+    from Products.CMFCore.interfaces import ISiteRoot
+    from zope.component.hooks import getSite
+    from zope.component.hooks import setSite
+
+    from collective.lancedb.catalog.build import reset
+    from collective.lancedb.indexing import lease
+    from collective.lancedb.indexing.runner import current_worker
+    from collective.lancedb.store import StoreBindRefused
+    from collective.lancedb.store import bind_store
+    from collective.lancedb.store import read_binding
+
+    worker = current_worker()
+    held = lease.read(db)
+    if (
+        worker is None
+        or held is None
+        or held.owner != worker.writer_id
+        or held.until <= time.time()
+    ):
+        raise StoreBindRefused("this process's worker does not hold the lease")
+    owner = worker.writer_id
+    connection = site._p_jar
+    if not bind_store(db, settings, mode="new", owner=owner, connection=connection):
+        raise StoreBindRefused("the store was not bound")
+    app = connection.root()["Application"]
+    previous = getSite()
+    try:
+        for obj in app.objectValues():
+            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None:
+                setSite(obj)
+                reset(obj)
+    finally:
+        setSite(previous)
+    binding = read_binding(connection.root())
+    assert binding is not None
+    return binding
