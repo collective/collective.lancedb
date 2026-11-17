@@ -12,8 +12,9 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
 - The worker is a thread of each `writer` process. Only one worker writes at
   a time: the one that holds the **lease**, a record in the ZODB with an
   owner and an expiry. The others wait. A process that stops normally (on
-  exit or `SIGTERM`) gives the lease back at once, and another writer takes
-  it on its next round. When the holder stops abruptly, or its host does,
+  exit or `SIGTERM`) gives the lease back as soon as its current round of
+  writing ends (usually a few seconds; it waits at most 30 seconds), and
+  another writer takes it on its next round. When the holder stops abruptly, or its host does,
   another writer takes the lease after it has expired; the default term is
   60 seconds.
 - The lease is a best effort, not a lock: two writers may, in rare cases,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import transaction
 from zExceptions import Forbidden
@@ -100,8 +102,26 @@ def test_destructive_action_needs_confirm(site: Site) -> None:
     assert progress is not None and progress.restart
 
 
-def test_worker_actions_are_not_offered_yet(site: Site) -> None:
+def test_optimize_is_requested_not_run_in_request(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_backend(root: Any) -> Any:
+        raise AssertionError("the request must not reach LanceDB")
+
+    from collective.lancedb.backend import shared
+
+    monkeypatch.setattr(shared, "get_backend", no_backend)
+    monkeypatch.setattr(
+        "collective.lancedb.maintenance.status._lance_items", lambda c: None
+    )
     browser = site.post("optimize")
+    assert "asked" in browser.contents
+    transaction.begin()
+    assert list(requests.pending(site.portal)) == ["optimize"]
+
+
+def test_worker_actions_are_not_offered_yet(site: Site) -> None:
+    browser = site.post("drop_unused")
     assert browser.headers["status"].startswith("400")
     transaction.begin()
     assert requests.pending(site.portal) == {}

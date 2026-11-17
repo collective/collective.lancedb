@@ -34,10 +34,16 @@ def test_site_administrator_sees_status(site: Site) -> None:
     assert "State of the full-text index" in browser.contents
     for key in ("outbox", "build_state", "manifest", "settings", "reason_counts"):
         assert f"<dt>{key}</dt>" in browser.contents
-    for action in ("build_restart", "mark_ready", "requeue_dead"):
+    for action in (
+        "optimize",
+        "scan_duplicates",
+        "build_restart",
+        "mark_ready",
+        "requeue_dead",
+    ):
         assert f'value="{action}"' in browser.contents
     # Nobody would run these yet: no button.
-    for action in ("optimize", "scan_duplicates", "drop_unused", "rollback"):
+    for action in ("drop_unused", "rollback"):
         assert f'value="{action}"' not in browser.contents
 
 

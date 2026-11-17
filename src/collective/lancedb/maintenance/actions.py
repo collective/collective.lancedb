@@ -108,6 +108,14 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
     {
         action.name: action
         for action in (
+            Action("optimize", "Optimize the table", False, "worker", _ask("optimize")),
+            Action(
+                "scan_duplicates",
+                "Look for duplicated rows",
+                False,
+                "worker",
+                _ask("scan_duplicates"),
+            ),
             Action(
                 "reindex_all",
                 "Index every document again",
@@ -138,12 +146,10 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
 )
 #: The actions the worker runs; the worker takes these names only.
 WORKER_ACTIONS = frozenset(name for name, a in ACTIONS.items() if a.runs == "worker")
-#: Actions not offered yet: those the worker runs, until the worker takes
-#: requests (a button that asks for something nobody runs is not shown),
-#: and those of the rebuild, added with it.
+#: Actions not offered yet: deleting unused tables, until the worker runs it
+#: (a button that asks for something nobody runs is not shown), and those of
+#: the rebuild, added with it.
 LATER = (
-    "optimize",
-    "scan_duplicates",
     "drop_unused",
     "rebuild_start",
     "rebuild_discard",

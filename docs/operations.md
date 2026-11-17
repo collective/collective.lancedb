@@ -33,8 +33,8 @@ user names.
 | `manifest_missing` | The site has no record of the code that built its table (installed before the record existed, or never built). It is recorded at the end of the next build. |
 | `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`. |
 | `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; a rebuild (not yet available) or, for the text extraction alone, **Index every document again** brings it up to date. |
-| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`. Use **Build the index again from empty**. |
-| `writes_held` | The table should not be written now (`writes_held` says why). The worker of this version does not read it yet: it is shown on the status page only, and writing goes on. |
+| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. Use **Build the index again from empty**. |
+| `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
 | `rebuild_failed` | A rebuild stopped with an error. |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
 | `unverified_pair` | The installed lancedb and pylance versions are not a pair that was checked together, though each is in the supported range. |
@@ -46,7 +46,7 @@ user names.
 | `reader_stale` | This process reads an older version of the table than the writer published, for longer than the grace. Waiting a little longer (`catching_up`) is not a warning. |
 | `duplicates_found` | The last duplicate scan found uids with more than one row. |
 | `outbox_dead` | Some jobs failed for good; **Retry failed jobs** queues them again. |
-| `request_not_taken` | A maintenance action asked for a minute ago or more has not been taken by a worker. Not shown in this version: no action is handed to the worker yet. |
+| `request_not_taken` | A maintenance action asked for a minute ago or more has not been taken by a worker: no writer is running. |
 | `composite_index_hides_acl` | A composite catalog index includes `allowedRolesAndUsers` and takes that key out of the query before the full-text index sees it. Results are still checked by the catalog, so nothing is shown that should not be, but LanceDB returns more candidates. Remove `allowedRolesAndUsers` from the composite index. |
 | `index_not_replaced` | The add-on is installed but `SearchableText` is not its index. |
 | `role_none` | This process has the role `none`. |
@@ -54,29 +54,30 @@ user names.
 ## After upgrading the add-on
 
 Open the status page and look at `rebuild_needed`, `schema_mismatch` and
-`writes_held`, and start the action they ask for. In this version the
-worker does not pause on `writes_held`: the status page shows it, but
-writing goes on. `CHANGES.md` says which versions need the table to be
-built again.
+`writes_held`. While `writes_held` is shown, saved documents are not
+written to the table until an administrator starts the action it asks for.
+`CHANGES.md` says which versions need the table to be built again.
 
 ## Maintenance actions
 
 The actions are buttons on the status page. Those marked as confirmed need
 the **Confirm** box ticked. They change the site's records only; anything
-written to LanceDB is written by the indexing worker afterwards.
+written to LanceDB is written by the indexing worker afterwards. Actions
+that the worker runs are only asked for: it takes them on its next round.
 
 | Action | What it does | Confirm |
 |---|---|---|
+| **Optimize the table** | Asks the worker to optimize the table now. | no |
+| **Look for duplicated rows** | Asks the worker to scan the table for duplicated uids. | no |
 | **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. | yes |
 | **Build the index again from empty** | Starts a new, empty table under a new number and builds it. Searches answer `not_built` until it is done. The old tables stay until deleted. Use it when the columns changed or the table is damaged. | yes |
 | **Mark the index ready** | Declares the index ready by hand (refused while a table is built from empty). | yes |
 | **Retry failed jobs** | Queues the failed jobs again, up to 1,000 at a time. | no |
 | **Stop keeping the previous table** | Forgets the table kept for going back after a rebuild. | yes |
 
-Not available yet: optimizing on request, scanning for duplicated rows on
-request and deleting unused tables (the worker of this version does not
-take requests), rebuilding into a new table while the current one keeps
-answering, and going back to the previous table.
+Not available yet: deleting unused tables, rebuilding into a new table
+while the current one keeps answering, and going back to the previous
+table.
 
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, or when rows have waited
@@ -136,8 +137,7 @@ the repairs under `worker.duplicates_repaired`.
 
 ## Not yet
 
-- Optimizing, scanning and deleting unused tables on request.
-- Pausing writes while `writes_held` is shown.
+- Deleting unused tables on request.
 - Rebuild into a new table, rollback, and cleaning up old tables after a
   rebuild.
 - The disk space estimate and the segment counts of the full-text indexes.
