@@ -131,6 +131,15 @@ class SiteSource(Protocol):
 
 
 @dataclass(frozen=True)
+class DuplicateScan:
+    at: float
+    table: TableName
+    duplicated: tuple[str, ...]
+    truncated: bool
+    scanned_rows: int
+
+
+@dataclass(frozen=True)
 class WorkerStatus:
     writer_id: str
     role: str
@@ -152,6 +161,7 @@ class WorkerStatus:
     last_error: str | None
     duplicates_repaired: int
     keepalive_exceeded: int
+    last_duplicate_scan: DuplicateScan | None
 
 
 @dataclass
@@ -202,6 +212,13 @@ class IndexWorker:
         self.writer_id = lease.new_writer_id()
         self._lease: lease.Lease | None = None
         self._took_over_at: float | None = None
+        self._acquired: lease.Acquired | None = None
+        #: Sites still to check since the lease was taken; None: all of them.
+        self._to_recover: set[str] | None = set()
+        #: site_id -> table the site must not be written to.
+        self._site_blocked: dict[str, tuple[str, TableName]] = {}
+        self._duplicate_scan_at: float | None = None
+        self._last_duplicate_scan: DuplicateScan | None = None
         #: Keys to sweep after the commit of the site's tick.
         self._sweep_keys: list[tuple[int, int, str]] = []
         self._blocked: str | None = None
@@ -299,10 +316,16 @@ class IndexWorker:
             return False
         first = self._lease is None
         self._lease = got.lease
+        if first:
+            # Every site is checked before it is written again.
+            self._acquired = got
+            self._to_recover = None
         if got.previous == "expired":
             # The previous holder may have written what the outbox does not
-            # know of: ACL-only changes are written as upserts for a while.
+            # know of: ACL-only changes are written as upserts for a while,
+            # and duplicated rows are looked for once that time has passed.
             self._took_over_at = now
+            self._duplicate_scan_at = now + 2 * ttl
         unbound = (
             self._store is not None and self._store.check is StoreCheck.UNBOUND_EMPTY
         )
@@ -336,8 +359,14 @@ class IndexWorker:
                 manager.begin()
                 site_ids = self.sites.site_ids(connection)
                 manager.abort()
+                if self._to_recover is None:
+                    self._to_recover = set(site_ids)
                 for site_id in site_ids:
                     try:
+                        if site_id in self._to_recover and not self._recover(
+                            connection, manager, site_id
+                        ):
+                            continue
                         worked = self._tick_site(connection, manager, site_id) or worked
                     except Exception as exc:
                         # One site's failure does not stop the others.
@@ -347,11 +376,87 @@ class IndexWorker:
                             manager.abort()
                     if self._lease is None:
                         break
+                if (
+                    self._lease is not None
+                    and self._duplicate_scan_at is not None
+                    and self.clock() >= self._duplicate_scan_at
+                ):
+                    self._scan_duplicates(connection, manager, site_ids)
             finally:
                 if self._in_transaction(manager):
                     manager.abort()
                 connection.close()
             return worked
+
+    def _recover(self, connection: Any, manager: Any, site_id: str) -> bool:
+        """The checks after taking the lease, in the site's own transaction;
+        the site is written only once they committed."""
+        from collective.lancedb.indexing.recovery import on_acquire
+
+        assert self._acquired is not None and self._to_recover is not None
+        manager.begin()
+        try:
+            backend = self.backend_for(connection.root())
+            with self.sites.open(connection, site_id) as session:
+                report = on_acquire(session, backend, self._acquired, now=self.clock())
+                table = session.table
+            manager.commit()
+        except ConflictError:
+            manager.abort()
+            self._counters.conflicts += 1
+            return False
+        except BaseException:
+            manager.abort()
+            raise
+        self._to_recover.discard(site_id)
+        if report.table_damaged:
+            logger.warning("a site's LanceDB table is missing or damaged")
+            self._site_blocked[site_id] = ("table_damaged", table)
+        return True
+
+    def _scan_duplicates(
+        self, connection: Any, manager: Any, site_ids: list[str]
+    ) -> None:
+        """Once after taking over an expired lease: find uids with several
+        rows and write them again (the write repairs them)."""
+        self._duplicate_scan_at = None
+        settings = self.worker_settings
+        for site_id in site_ids:
+            manager.begin()
+            try:
+                backend = self.backend_for(connection.root())
+                with self.sites.open(connection, site_id) as session:
+                    table = session.table
+                    if not backend.table_exists(table):
+                        manager.abort()
+                        continue
+                    with lease.lease_keepalive(
+                        self.db,
+                        self.writer_id,
+                        ttl=settings.lease_ttl,
+                        max_seconds=settings.keepalive_max_seconds,
+                        clock=self.clock,
+                    ) as keep:
+                        report = backend.find_duplicate_uids(table, limit=1000)
+                    if keep.lost:
+                        self._lease = None
+                        manager.abort()
+                        return
+                    session.outbox.requeue(
+                        report.uids, "upsert", now=int(self.clock() * 1e6)
+                    )
+                manager.commit()
+            except ConflictError:
+                manager.abort()
+                self._counters.conflicts += 1
+                continue
+            self._last_duplicate_scan = DuplicateScan(
+                at=self.clock(),
+                table=table,
+                duplicated=report.uids,
+                truncated=report.truncated,
+                scanned_rows=report.scanned_rows,
+            )
 
     @staticmethod
     def _in_transaction(manager: Any) -> bool:
@@ -370,6 +475,10 @@ class IndexWorker:
             backend = self.backend_for(connection.root())
             with self.sites.open(connection, site_id) as session:
                 self._sweep_keys = []
+                blocked = self._site_blocked.get(site_id)
+                if blocked is not None and blocked[1] == session.table:
+                    # Nothing is written to a table found damaged.
+                    raise _Abort
                 worked, rows = self._write_site(session, backend, limit)
             manager.commit()
         except _Abort:
@@ -403,8 +512,11 @@ class IndexWorker:
         outbox = session.outbox
         now = self.clock()
         now_us = int(now * 1_000_000)
-        after_takeover = self._took_over_at is not None and (
-            now - self._took_over_at < 2 * settings.lease_ttl
+        # The takeover time is kept in the site's state, so a restart or
+        # another process taking the lease again still knows it.
+        took_over_at = session.state.takeover_at() or self._took_over_at
+        after_takeover = took_over_at is not None and (
+            now - took_over_at < 2 * settings.lease_ttl
         )
         works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
         self._sweep_keys = list(outbox.last_scan)
@@ -459,6 +571,10 @@ class IndexWorker:
             if build.exhausted and not outbox.build_retries_pending():
                 outbox.finish_build()
                 session.on_build_finished()
+                blocked = self._site_blocked.get(session.site_id)
+                if blocked is not None and blocked[1] != session.table:
+                    # A build of a new table replaced the damaged one.
+                    self._site_blocked.pop(session.site_id, None)
         return True, rows
 
     def _take_build_page(
@@ -652,7 +768,10 @@ class IndexWorker:
             running=self._thread is not None and self._thread.is_alive(),
             holds_lease=self._lease is not None,
             blocked_reason=self._blocked,
-            site_blocked={},
+            site_blocked={
+                site: reason for site, (reason, _) in self._site_blocked.items()
+            },
+            last_duplicate_scan=self._last_duplicate_scan,
             store=self._store,
             compat=self._compat,
             last_tick_at=counters.last_tick_at,
