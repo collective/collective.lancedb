@@ -64,6 +64,9 @@ ifeq ($(PLONE_SERIES),$(LOCKED_SERIES))
 SERIES_DIR :=
 VENV := .venv
 SYNC_EXTRAS := --extra test --extra vector
+# The combinations that install the extra [vector] must be able to import
+# the embedding library; otherwise their tests would be skipped unnoticed.
+CHECK_ENV_REQUIRE := --require fastembed
 else
 SERIES_DIR := .series/$(PLONE_VERSION)
 VENV := $(SERIES_DIR)/.venv
@@ -164,13 +167,20 @@ typecheck: sync ## Run mypy
 
 .PHONY: test
 test: sync ## Run all tests
-	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
 	@$(BIN)/pytest
 
 .PHONY: test-fast
 test-fast: sync ## Run all tests except the slow ones (for local work; make ci runs all)
-	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
 	@$(BIN)/pytest -m 'not slow'
+
+# Not part of ci: the model is several hundred megabytes. Give
+# FASTEMBED_CACHE_PATH a directory that stays; the model is downloaded there.
+.PHONY: test-model
+test-model: sync ## Run the tests that load the real embedding model (not in ci; downloads the model)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
+	@LANCEDB_TEST_MODEL=1 $(BIN)/pytest -m model
 
 .PHONY: check-forbidden
 check-forbidden: ## Check for content that must not be published (WORDS=<file> [ALLOW=<file>])
