@@ -1,0 +1,541 @@
+"""The worker: the one thread that writes to LanceDB.
+
+It runs in processes with the role ``writer`` and writes only while it
+holds the lease. Each tick handles every site, one ZODB transaction per
+site: claim work from the outbox, read the objects as they are now, write
+to LanceDB once, complete the work, publish the version, commit. The
+LanceDB write is not part of the transaction; when the commit fails, the
+outbox is as it was and the next tick writes the same generations again.
+
+The worker keeps no backend: it asks ``backend_for(root)`` on every tick,
+so that the directory it checked before taking the lease is the one it
+writes to.
+
+This module imports neither Plone nor lancedb; Plone comes in through the
+``SiteSource`` it is given.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from collections.abc import Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from dataclasses import field
+from datetime import UTC
+from datetime import datetime
+from typing import Any
+from typing import Protocol
+
+import transaction
+from ZODB.POSException import ConflictError
+
+from collective.lancedb.backend.interfaces import LanceBackend
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import MaintenancePolicy
+from collective.lancedb.backend.records import Outcome
+from collective.lancedb.backend.records import Tombstone
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.compat import CompatReport
+from collective.lancedb.compat import check_installed
+from collective.lancedb.config import Role
+from collective.lancedb.config import Settings
+from collective.lancedb.indexing import lease
+from collective.lancedb.indexing.outbox import Outbox
+from collective.lancedb.indexing.outbox import Work
+from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.upkeep import UpkeepSchedule
+from collective.lancedb.store import StoreCheck
+from collective.lancedb.store import StoreReport
+
+logger = logging.getLogger(__name__)
+
+#: How long a writer whose write the file system refused waits before it
+#: tries to become the writer again (seconds).
+WRITE_REFUSED_PAUSE = 60.0
+
+Op = DocumentRecord | Tombstone | FilterUpdate
+
+
+class WorkerAlreadyRunning(RuntimeError):
+    """The process already runs a worker."""
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    batch_limit: int = 50
+    poll_interval: float = 1.0
+    poll_max_interval: float = 10.0
+    lease_ttl: float = 60.0
+    #: The longest one LanceDB write is expected to take (seconds).
+    write_margin: float = 20.0
+    keepalive_max_seconds: float = 1800.0
+    max_attempts: int = 5
+    conflict_backoff_after: int = 3
+
+    def __post_init__(self) -> None:
+        # A write must fit in the lease with room to spare, or the lease can
+        # expire while the write runs.
+        if self.lease_ttl < 3 * self.write_margin:
+            raise ValueError("lease_ttl must be at least three write margins")
+        if self.batch_limit < 1:
+            raise ValueError("batch_limit must be at least 1")
+
+
+class SiteSession(Protocol):
+    """One site during one tick."""
+
+    site_id: str
+    table: TableName
+    outbox: Outbox
+    state: WriterState
+
+    def build_op(self, work: Work) -> Op: ...
+
+    def on_table_created(self) -> None: ...
+
+
+class SiteSource(Protocol):
+    def site_ids(self, connection: Any) -> list[str]: ...
+
+    def open(
+        self, connection: Any, site_id: str
+    ) -> AbstractContextManager[SiteSession]: ...
+
+
+@dataclass(frozen=True)
+class WorkerStatus:
+    writer_id: str
+    role: str
+    running: bool
+    holds_lease: bool
+    blocked_reason: str | None
+    site_blocked: Mapping[str, str]
+    store: StoreReport | None
+    compat: CompatReport
+    last_tick_at: float | None
+    last_write_at: float | None
+    conflicts: int
+    slow_writes: int
+    rows_written: int
+    skipped_stale: int
+    skipped_missing: int
+    last_error: str | None
+    duplicates_repaired: int
+    keepalive_exceeded: int
+
+
+@dataclass
+class _Counters:
+    conflicts: int = 0
+    slow_writes: int = 0
+    rows_written: int = 0
+    skipped_stale: int = 0
+    skipped_missing: int = 0
+    duplicates_repaired: int = 0
+    keepalive_exceeded: int = 0
+    last_error: str | None = None
+    last_tick_at: float | None = None
+    last_write_at: float | None = None
+    site_conflicts: dict[str, int] = field(default_factory=dict)
+    site_batch: dict[str, int] = field(default_factory=dict)
+
+
+class _Abort(Exception):
+    """Leave the site's transaction without committing (nothing went wrong
+    with the work itself)."""
+
+
+class IndexWorker:
+    def __init__(
+        self,
+        db: Any,
+        sites: SiteSource,
+        settings: Settings,
+        *,
+        backend_for: Callable[[Mapping[str, Any]], LanceBackend] | None = None,
+        worker_settings: WorkerSettings | None = None,
+        clock: Callable[[], float] = time.time,
+        upkeep: UpkeepSchedule | None = None,
+    ) -> None:
+        if backend_for is None:
+            from collective.lancedb.backend.shared import get_backend
+
+            backend_for = get_backend
+        self.db = db
+        self.sites = sites
+        self.settings = settings
+        self.backend_for = backend_for
+        self.worker_settings = worker_settings or WorkerSettings()
+        self.clock = clock
+        self.upkeep = upkeep or UpkeepSchedule()
+        self.writer_id = lease.new_writer_id()
+        self._lease: lease.Lease | None = None
+        self._blocked: str | None = None
+        self._refused_at: float | None = None
+        self._store: StoreReport | None = None
+        self._compat = check_installed()
+        self._counters = _Counters()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._tick_lock = threading.Lock()
+
+    # -- the thread -------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            raise WorkerAlreadyRunning("the worker is already running")
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name="collective.lancedb-worker", daemon=True
+        )
+        self._thread.start()
+
+    def _run(self) -> None:
+        wait = self.worker_settings.poll_interval
+        while not self._stop.is_set():
+            try:
+                worked = self.tick()
+            except Exception as exc:
+                logger.exception("the worker's tick failed")
+                self._counters.last_error = type(exc).__name__
+                worked = False
+            if worked:
+                wait = self.worker_settings.poll_interval
+                continue
+            self._stop.wait(wait)
+            wait = min(wait * 2, self.worker_settings.poll_max_interval)
+
+    def stop(self, timeout: float = 30.0) -> None:
+        """Wait for the running tick, then give the lease back."""
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+            if thread.is_alive():
+                logger.warning("the worker did not stop within %s seconds", timeout)
+        self._thread = None
+        self._release()
+
+    # -- the lease -------------------------------------------------------------------
+
+    def _release(self) -> None:
+        if self._lease is not None:
+            lease.release(self.db, self.writer_id)
+        self._lease = None
+
+    def _may_become_writer(self, now: float) -> bool:
+        """The checks before taking the lease; sets ``blocked_reason``."""
+        from collective.lancedb.store import check_store
+        from collective.lancedb.store import is_network_filesystem
+        from collective.lancedb.store import probe_writable
+
+        reason: str | None = None
+        if self.settings.role is not Role.WRITER:
+            reason = "not_writer"
+        elif self._compat.status == "out_of_range":
+            reason = "pair_out_of_range"
+        elif (
+            self._refused_at is not None
+            and now - self._refused_at < WRITE_REFUSED_PAUSE
+        ):
+            reason = "write_refused"
+        else:
+            report = check_store(self.db, self.settings)
+            self._store = report
+            if is_network_filesystem(report.filesystem):
+                reason = "network_filesystem"
+            elif not probe_writable(report.directory):
+                reason = "not_writable"
+            elif report.check not in (StoreCheck.OK, StoreCheck.UNBOUND_EMPTY):
+                reason = report.check.value
+        if reason != self._blocked and reason is not None:
+            logger.warning("this process does not write to LanceDB: %s", reason)
+        self._blocked = reason
+        return reason is None
+
+    def _hold_lease(self, now: float) -> bool:
+        ttl = self.worker_settings.lease_ttl
+        if self._lease is not None and self._lease.until - now > ttl * 2 / 3:
+            return True
+        if self._lease is None and not self._may_become_writer(now):
+            return False
+        got = lease.acquire(self.db, self.writer_id, now=now, ttl=ttl)
+        if got is None:
+            self._lease = None
+            return False
+        first = self._lease is None
+        self._lease = got.lease
+        unbound = (
+            self._store is not None and self._store.check is StoreCheck.UNBOUND_EMPTY
+        )
+        if first and unbound:
+            # The first writer of a new store binds the empty directory.
+            from collective.lancedb.store import bind_store
+
+            if not bind_store(
+                self.db, self.settings, mode="auto", owner=self.writer_id
+            ):
+                self._release()
+                return False
+        return True
+
+    def _remaining(self, now: float) -> float:
+        return 0.0 if self._lease is None else self._lease.until - now
+
+    # -- the tick ----------------------------------------------------------------
+
+    def tick(self) -> bool:
+        """One round over every site; True when work was done."""
+        with self._tick_lock:
+            now = self.clock()
+            self._counters.last_tick_at = now
+            if not self._hold_lease(now):
+                return False
+            worked = False
+            manager = transaction.TransactionManager(explicit=True)
+            connection = self.db.open(transaction_manager=manager)
+            try:
+                manager.begin()
+                site_ids = self.sites.site_ids(connection)
+                manager.abort()
+                for site_id in site_ids:
+                    try:
+                        worked = self._tick_site(connection, manager, site_id) or worked
+                    except Exception as exc:
+                        # One site's failure does not stop the others.
+                        logger.exception("the tick of a site failed")
+                        self._counters.last_error = type(exc).__name__
+                        if self._in_transaction(manager):
+                            manager.abort()
+                    if self._lease is None:
+                        break
+            finally:
+                if self._in_transaction(manager):
+                    manager.abort()
+                connection.close()
+            return worked
+
+    @staticmethod
+    def _in_transaction(manager: Any) -> bool:
+        try:
+            manager.get()
+        except Exception:
+            return False
+        return True
+
+    def _tick_site(self, connection: Any, manager: Any, site_id: str) -> bool:
+        settings = self.worker_settings
+        counters = self._counters
+        limit = counters.site_batch.get(site_id, settings.batch_limit)
+        manager.begin()
+        try:
+            backend = self.backend_for(connection.root())
+            with self.sites.open(connection, site_id) as session:
+                worked, rows = self._write_site(session, backend, limit)
+            manager.commit()
+        except _Abort:
+            manager.abort()
+            return False
+        except ConflictError:
+            # Edits and the worker meet in the outbox: an ordinary event.
+            manager.abort()
+            counters.conflicts += 1
+            streak = counters.site_conflicts.get(site_id, 0) + 1
+            counters.site_conflicts[site_id] = streak
+            if streak >= settings.conflict_backoff_after:
+                counters.site_batch[site_id] = max(1, limit // 2)
+            return False
+        except BaseException:
+            manager.abort()
+            raise
+        counters.site_conflicts.pop(site_id, None)
+        counters.site_batch.pop(site_id, None)
+        if worked:
+            self._after_commit(connection, manager, site_id, backend, rows)
+        return worked
+
+    def _write_site(
+        self, session: SiteSession, backend: LanceBackend, limit: int
+    ) -> tuple[bool, int]:
+        settings = self.worker_settings
+        now = self.clock()
+        now_us = int(now * 1_000_000)
+        works = session.outbox.claim(limit, now=now_us)
+        if not works:
+            return False, 0
+        ops: list[tuple[Work, Op]] = []
+        for work in works:
+            try:
+                ops.append((work, session.build_op(work)))
+            except Exception as exc:
+                # One document that cannot be read or extracted fails alone.
+                session.outbox.retry(
+                    work,
+                    now=now_us,
+                    error=type(exc).__name__,
+                    max_attempts=settings.max_attempts,
+                )
+        if not ops:
+            return True, 0
+        table = session.table
+        if not backend.table_exists(table):
+            with lease.lease_keepalive(
+                self.db,
+                self.writer_id,
+                ttl=settings.lease_ttl,
+                max_seconds=settings.keepalive_max_seconds,
+                clock=self.clock,
+            ) as keep:
+                backend.ensure_table(table)
+            if not keep.may_continue():
+                if keep.exceeded:
+                    self._counters.keepalive_exceeded += 1
+                if keep.lost:
+                    self._lease = None
+                raise _Abort
+            # The lease was extended while the table was created; it is ours
+            # only if the record still names this worker.
+            current = lease.read(self.db)
+            if current is None or current.owner != self.writer_id:
+                self._lease = None
+                raise _Abort
+            self._lease = current
+        session.on_table_created()
+        # Checked right before the write: a check made before a long step
+        # does not cover the write after it.
+        now = self.clock()
+        if self._remaining(now) < settings.write_margin:
+            got = lease.acquire(
+                self.db, self.writer_id, now=now, ttl=settings.lease_ttl
+            )
+            self._lease = None if got is None else got.lease
+            if self._remaining(now) < settings.write_margin:
+                raise _Abort
+        batch = WriteBatch(
+            upserts=tuple(op for _, op in ops if isinstance(op, DocumentRecord)),
+            deletes=tuple(op for _, op in ops if isinstance(op, Tombstone)),
+            filter_updates=tuple(op for _, op in ops if isinstance(op, FilterUpdate)),
+            indexed_at=datetime.fromtimestamp(now, tz=UTC),
+        )
+        started = time.monotonic()
+        try:
+            result = backend.apply(table, batch)
+        except Exception as exc:
+            self._write_failed(exc)
+            raise _Abort from exc
+        if time.monotonic() - started > settings.write_margin:
+            self._counters.slow_writes += 1
+            logger.warning("a LanceDB write took longer than the write margin")
+        for work, _op in ops:
+            session.outbox.complete(work)
+        counters = self._counters
+        counters.rows_written += result.rows_written
+        counters.duplicates_repaired += len(result.repaired_duplicates)
+        outcomes = list(result.outcomes.values())
+        counters.skipped_stale += outcomes.count(Outcome.SKIPPED_STALE)
+        counters.skipped_missing += outcomes.count(Outcome.SKIPPED_MISSING)
+        if result.rows_written:
+            session.state.publish(table, result.version, now=now)
+            counters.last_write_at = now
+        return True, result.rows_written
+
+    def _write_failed(self, exc: BaseException) -> None:
+        from collective.lancedb.store import is_write_refused
+
+        self._counters.last_error = type(exc).__name__
+        if is_write_refused(exc):
+            # The directory cannot be written here: give the lease back so
+            # that a process that can write takes over.
+            self._refused_at = self.clock()
+            self._blocked = "write_refused"
+            self._release()
+
+    def _after_commit(
+        self,
+        connection: Any,
+        manager: Any,
+        site_id: str,
+        backend: LanceBackend,
+        rows: int,
+    ) -> None:
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                table = session.table
+        finally:
+            manager.abort()
+        now = self.clock()
+        if not self.upkeep.seeded(table) and backend.table_exists(table):
+            self.upkeep.seed(table, backend.unindexed_rows(table), now=now)
+        else:
+            self.upkeep.note_written(table, rows, now=now)
+        if self._lease is not None and self.upkeep.due(table, now=now):
+            self._maintain(connection, manager, site_id, backend, table)
+
+    def _maintain(
+        self,
+        connection: Any,
+        manager: Any,
+        site_id: str,
+        backend: LanceBackend,
+        table: TableName,
+    ) -> None:
+        settings = self.worker_settings
+        with lease.lease_keepalive(
+            self.db,
+            self.writer_id,
+            ttl=settings.lease_ttl,
+            max_seconds=settings.keepalive_max_seconds,
+            clock=self.clock,
+        ) as keep:
+            policy = MaintenancePolicy(
+                retention_seconds=self.upkeep.settings.retention_seconds
+            )
+            report = backend.maintain(table, policy, should_continue=keep.may_continue)
+        if keep.exceeded:
+            self._counters.keepalive_exceeded += 1
+        if keep.lost:
+            # Another process may write now: this tick writes nothing more.
+            self._lease = None
+            return
+        if not report.interrupted:
+            self.upkeep.done(table, report, now=self.clock())
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                session.state.publish(table, report.version_after, now=self.clock())
+            manager.commit()
+        except ConflictError:
+            manager.abort()
+            self._counters.conflicts += 1
+
+    # -- status ---------------------------------------------------------------------
+
+    def status(self) -> WorkerStatus:
+        counters = self._counters
+        return WorkerStatus(
+            writer_id=self.writer_id,
+            role=self.settings.role.value,
+            running=self._thread is not None and self._thread.is_alive(),
+            holds_lease=self._lease is not None,
+            blocked_reason=self._blocked,
+            site_blocked={},
+            store=self._store,
+            compat=self._compat,
+            last_tick_at=counters.last_tick_at,
+            last_write_at=counters.last_write_at,
+            conflicts=counters.conflicts,
+            slow_writes=counters.slow_writes,
+            rows_written=counters.rows_written,
+            skipped_stale=counters.skipped_stale,
+            skipped_missing=counters.skipped_missing,
+            last_error=counters.last_error,
+            duplicates_repaired=counters.duplicates_repaired,
+            keepalive_exceeded=counters.keepalive_exceeded,
+        )
