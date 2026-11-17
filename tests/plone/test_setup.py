@@ -41,3 +41,13 @@ def test_uninstall_removes_the_browser_layer(integration: Any) -> None:
     installer.uninstall_product(PACKAGE)
     assert not installer.is_product_installed(PACKAGE)
     assert ICollectiveLancedbLayer not in registered_layers()
+
+
+def test_uninstall_removes_the_outbox(integration: Any) -> None:
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    portal = integration["portal"]
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    assert get_outbox(portal) is not None
+    get_installer(portal, integration["request"]).uninstall_product(PACKAGE)
+    assert get_outbox(portal) is None
