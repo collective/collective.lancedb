@@ -76,6 +76,8 @@ class FakeBackend:
             source._tables if source is not None else {}
         )
         self._lock = threading.RLock()
+        #: Test hook: names of points where the next write stops once.
+        self._fail_once: set[str] = set()
 
     @property
     def read_only(self) -> bool:
@@ -122,10 +124,21 @@ class FakeBackend:
             state = self._table(table)
             uids = [item.uid for item in batch.items()]
             plan = plan_batch(batch, state.by_uid(uids))
-            if plan.repair:
-                repair = set(plan.repair)
-                state.rows = [row for row in state.rows if row["uid"] not in repair]
+            if plan.repaired:
+                state.rows.extend(dict(row) for row in plan.repaired)
                 state.version += 1
+                state.unindexed += len(plan.repaired)
+                self._fail_point("repair_delete")
+                state.rows = [
+                    row
+                    for row in state.rows
+                    if not (
+                        row["uid"] in plan.cutoffs
+                        and row["indexed_at"] < plan.cutoffs[row["uid"]]
+                    )
+                ]
+                state.version += 1
+                self._fail_point("after_repair_delete")
             if plan.rows:
                 written = {row["uid"] for row in plan.rows}
                 state.rows = [row for row in state.rows if row["uid"] not in written]
@@ -135,7 +148,7 @@ class FakeBackend:
             return BatchResult(
                 outcomes=plan.outcomes,
                 version=state.version,
-                rows_written=len(plan.rows),
+                rows_written=plan.rows_written,
                 repaired_duplicates=plan.repair,
             )
 
@@ -238,6 +251,11 @@ class FakeBackend:
         return None
 
     # -- test setup -----------------------------------------------------------
+
+    def _fail_point(self, name: str) -> None:
+        if name in self._fail_once:
+            self._fail_once.discard(name)
+            raise RuntimeError(f"stopped at {name}")
 
     def _add_raw_row(self, table: TableName, row: Row) -> None:
         """Add a row without the contract (to set up a duplicated uid)."""

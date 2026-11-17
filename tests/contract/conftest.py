@@ -118,6 +118,12 @@ class Harness:
         texts: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
         return texts
 
+    def fail_once_at(self, point: str) -> None:
+        """Stop the next write once at ``point`` ("repair_delete": after the
+        repaired rows were added, before the copies are deleted;
+        "after_repair_delete": after the delete)."""
+        self.backend._fail_once.add(point)  # type: ignore[attr-defined]
+
     def add_raw_duplicate(self, record: DocumentRecord) -> None:
         """Add a row for ``record`` beside any row of the same uid.
 

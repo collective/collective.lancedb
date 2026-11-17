@@ -154,3 +154,14 @@ def predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> bool:
         if expires is not None and not expires > now:
             return False
     return predicate.uids is None or row["uid"] in predicate.uids
+
+
+def older_copies_clause(cutoffs: Mapping[str, datetime]) -> str:
+    """The rows of each uid stored before its repaired row: the copies a
+    duplicate repair deletes."""
+    if not cutoffs:
+        raise ValueError("there are no copies to delete")
+    return " OR ".join(
+        f"(uid = {quote_literal(uid)} AND indexed_at < {timestamp_literal(cutoff)})"
+        for uid, cutoff in sorted(cutoffs.items())
+    )

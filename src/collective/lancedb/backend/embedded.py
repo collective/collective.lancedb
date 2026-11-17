@@ -31,6 +31,7 @@ from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import compile_predicate
+from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
 from collective.lancedb.backend.records import BatchResult
 from collective.lancedb.backend.records import DocumentText
@@ -76,10 +77,15 @@ _TEXT_COLUMNS = [
     "site_id",
     "generation",
     "is_deleted",
+    "indexed_at",
     "title",
     "description",
     "body",
 ]
+
+
+class _Stopped(RuntimeError):
+    """Raised by a test hook between two commits of a write."""
 
 
 def is_file_vanished(exc: BaseException) -> bool:
@@ -143,6 +149,13 @@ class EmbeddedBackend:
         self._open_lock = threading.Lock()
         #: Every write of this process, one at a time.
         self._write_lock = threading.RLock()
+        #: Test hook: names of points where the next write stops once.
+        self._fail_once: set[str] = set()
+
+    def _fail_point(self, name: str) -> None:
+        if name in self._fail_once:
+            self._fail_once.discard(name)
+            raise _Stopped(f"stopped at {name}")
 
     @property
     def read_only(self) -> bool:
@@ -326,8 +339,12 @@ class EmbeddedBackend:
                     for row in self._rows(handle, _uid_clause(uids)):
                         current.setdefault(row["uid"], []).append(row)
                 plan = plan_batch(batch, current)
-                if plan.repair:
-                    handle.delete(_uid_clause(plan.repair))
+                if plan.repaired:
+                    schema = table_schema()
+                    handle.add(pa.Table.from_pylist(plan.repaired, schema=schema))
+                    self._fail_point("repair_delete")
+                    handle.delete(older_copies_clause(plan.cutoffs))
+                    self._fail_point("after_repair_delete")
                 if plan.rows:
                     data = pa.Table.from_pylist(plan.rows, schema=table_schema())
                     (
@@ -337,7 +354,7 @@ class EmbeddedBackend:
                         .execute(data)
                     )
                 version = int(handle.version)
-            except BackendError:
+            except (BackendError, _Stopped):
                 raise
             except Exception as exc:
                 raise BackendError(
@@ -346,7 +363,7 @@ class EmbeddedBackend:
         return BatchResult(
             outcomes=plan.outcomes,
             version=version,
-            rows_written=len(plan.rows),
+            rows_written=plan.rows_written,
             repaired_duplicates=plan.repair,
         )
 

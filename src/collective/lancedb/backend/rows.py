@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
 
 from collective.lancedb.backend.predicate import Predicate
@@ -26,6 +27,9 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import DERIVED_COLUMNS
 
 Row = dict[str, Any]
+
+#: The smallest step of a stored timestamp.
+_TICK = timedelta(microseconds=1)
 
 
 def _with_derived(row: Row) -> Row:
@@ -90,16 +94,57 @@ def filtered_row(
 
 
 def newest(rows: Sequence[Row]) -> Row:
-    return max(rows, key=lambda row: str(row["generation"]))
+    """The copy with the largest (generation, indexed_at)."""
+    return max(rows, key=lambda row: (str(row["generation"]), row["indexed_at"]))
 
 
 @dataclass(frozen=True)
 class BatchPlan:
     outcomes: dict[str, Outcome]
-    #: Rows to write (insert, or replace the row with the same uid).
+    #: Rows of uids that are not duplicated, written with one merge_insert.
     rows: list[Row]
-    #: uids whose rows are all removed before ``rows`` are written.
-    repair: tuple[str, ...]
+    #: One repaired row per duplicated uid, added as a new row first.
+    repaired: list[Row]
+    #: Duplicated uid -> indexed_at of its repaired row; the copies older
+    #: than that are deleted after the repaired rows were added.
+    cutoffs: dict[str, datetime]
+
+    @property
+    def repair(self) -> tuple[str, ...]:
+        return tuple(self.cutoffs)
+
+    @property
+    def rows_written(self) -> int:
+        return len(self.rows) + len(self.repaired)
+
+
+def _repair(
+    item: DocumentRecord | Tombstone | FilterUpdate,
+    copies: Sequence[Row],
+    when: datetime,
+) -> tuple[Row, Outcome]:
+    # The repaired row is added before the copies are deleted, so at every
+    # commit boundary the newest row with its text is in the table. Its
+    # indexed_at is strictly larger than every copy's, which tells the
+    # delete which rows to remove.
+    keep = newest(copies)
+    stamp = max(when, max(row["indexed_at"] for row in copies) + _TICK)
+    generation = max(str(keep["generation"]), item.generation)
+    if str(keep["generation"]) > item.generation:
+        row, outcome = dict(keep), Outcome.SKIPPED_STALE
+    elif isinstance(item, FilterUpdate):
+        if keep["is_deleted"]:
+            row, outcome = dict(keep), Outcome.SKIPPED_MISSING
+        else:
+            row = filtered_row(keep, item, generation, stamp)
+            outcome = Outcome.WRITTEN
+    elif isinstance(item, Tombstone):
+        row, outcome = tombstone_row(item, stamp), Outcome.WRITTEN
+    else:
+        row, outcome = document_row(item, stamp), Outcome.WRITTEN
+    row["generation"] = generation
+    row["indexed_at"] = stamp
+    return _with_derived(row), outcome
 
 
 def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> BatchPlan:
@@ -110,31 +155,15 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
     """
     outcomes: dict[str, Outcome] = {}
     rows: list[Row] = []
-    repair: list[str] = []
+    repaired: list[Row] = []
+    cutoffs: dict[str, datetime] = {}
     when = batch.indexed_at
     for item in batch.items():
         existing = list(current.get(item.uid, ()))
         if len(existing) > 1:
-            # A duplicated uid: its rows are removed first and one row is
-            # written back. The generation rule applies to the newest copy;
-            # when that copy wins, it is the row written back.
-            repair.append(item.uid)
-            keep = newest(existing)
-            if str(keep["generation"]) > item.generation:
-                rows.append(dict(keep))
-                outcomes[item.uid] = Outcome.SKIPPED_STALE
-                continue
-            if isinstance(item, FilterUpdate):
-                if keep["is_deleted"]:
-                    rows.append(dict(keep))
-                    outcomes[item.uid] = Outcome.SKIPPED_MISSING
-                    continue
-                rows.append(filtered_row(keep, item, item.generation, when))
-            elif isinstance(item, Tombstone):
-                rows.append(tombstone_row(item, when))
-            else:
-                rows.append(document_row(item, when))
-            outcomes[item.uid] = Outcome.WRITTEN
+            fixed, outcomes[item.uid] = _repair(item, existing, when)
+            repaired.append(fixed)
+            cutoffs[item.uid] = fixed["indexed_at"]
             continue
         row = existing[0] if existing else None
         # One rule for every kind of work: only a newer row wins. The same
@@ -144,7 +173,9 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
             continue
         if isinstance(item, FilterUpdate):
             if row is None or row["is_deleted"]:
-                # Never create a row without text.
+                # Never create a row without text. Only here may a filter
+                # update end as missing: no row was read, or it is a
+                # tombstone.
                 outcomes[item.uid] = Outcome.SKIPPED_MISSING
                 continue
             rows.append(filtered_row(row, item, item.generation, when))
@@ -155,7 +186,7 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
         else:
             rows.append(document_row(item, when))
         outcomes[item.uid] = Outcome.WRITTEN
-    return BatchPlan(outcomes=outcomes, rows=rows, repair=tuple(repair))
+    return BatchPlan(outcomes=outcomes, rows=rows, repaired=repaired, cutoffs=cutoffs)
 
 
 def row_state(rows: Sequence[Row]) -> RowState:
