@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+import transaction
+
+from collective.lancedb.generation import tid_to_generation
+from collective.lancedb.indexing import outbox as outbox_module
+from collective.lancedb.indexing.outbox import RETRY_BASE
+from collective.lancedb.indexing.outbox import Outbox
+from collective.lancedb.indexing.outbox import UncommittedJob
+
+NOW = 1_800_000_000_000_000
+
+
+@pytest.fixture
+def ordered_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    counter = iter(range(1000))
+    monkeypatch.setattr(outbox_module, "new_job_id", lambda: f"job{next(counter):03d}")
+
+
+@pytest.fixture
+def conn(file_db: Any) -> Iterator[Any]:
+    manager = transaction.TransactionManager()
+    connection = file_db.open(transaction_manager=manager)
+    connection.root()["outbox"] = Outbox()
+    manager.commit()
+    connection.manager = manager
+    yield connection
+    manager.abort()
+    connection.close()
+
+
+def box(conn: Any) -> Outbox:
+    outbox: Outbox = conn.root()["outbox"]
+    return outbox
+
+
+def commit(conn: Any) -> str:
+    conn.manager.commit()
+    return tid_to_generation(conn.db().lastTransaction())
+
+
+def test_add_writes_only_uid_and_kind(conn: Any) -> None:
+    job_id = box(conn).add("uid-1", "upsert", now=NOW)
+    record = dict(box(conn).jobs[job_id])
+    assert set(record) == {
+        "uid",
+        "kind",
+        "created_at",
+        "available_at",
+        "attempts",
+        "generation",
+        "last_error",
+    }
+    assert (record["uid"], record["kind"], record["generation"]) == (
+        "uid-1",
+        "upsert",
+        None,
+    )
+    assert all(isinstance(value, str | int | type(None)) for value in record.values())
+
+
+def test_claim_orders_delete_and_security_before_upsert(
+    conn: Any, ordered_ids: None
+) -> None:
+    outbox = box(conn)
+    outbox.add("u-upsert", "upsert", now=NOW - 30)
+    outbox.add("u-security", "security_update", now=NOW - 10)
+    outbox.add("u-delete", "delete", now=NOW - 20)
+    commit(conn)
+    uids = [work.uid for work in box(conn).claim(10, now=NOW)]
+    assert uids == ["u-delete", "u-security", "u-upsert"]
+    assert [work.uid for work in box(conn).claim(2, now=NOW)] == uids[:2]
+
+
+def test_claim_skips_work_not_yet_available(conn: Any) -> None:
+    box(conn).add("later", "upsert", now=NOW + 5)
+    commit(conn)
+    assert box(conn).claim(10, now=NOW) == []
+    assert [work.uid for work in box(conn).claim(10, now=NOW + 5)] == ["later"]
+
+
+def test_claim_folds_all_jobs_of_a_uid(conn: Any) -> None:
+    outbox = box(conn)
+    first = outbox.add("u1", "security_update", now=NOW)
+    commit(conn)
+    second = box(conn).add("u1", "upsert", now=NOW + 1000)  # not yet available
+    commit(conn)
+    works = box(conn).claim(10, now=NOW)
+    assert len(works) == 1
+    assert works[0].kind == "upsert"
+    assert set(works[0].job_ids) == {first, second}
+
+
+def test_claim_does_not_modify(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    box(conn).claim(10, now=NOW)
+    assert not conn._registered_objects
+
+
+def test_generation_is_serial_of_committed_record(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    generation = commit(conn)
+    box(conn).add("u2", "upsert", now=NOW)
+    later = commit(conn)
+    works = {work.uid: work for work in box(conn).claim(10, now=NOW)}
+    assert works["u1"].generation == generation
+    assert works["u2"].generation == later > generation
+
+
+def test_uncommitted_job_is_refused(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    with pytest.raises(UncommittedJob):
+        box(conn).claim(10, now=NOW)
+
+
+def test_merged_generation_is_group_maximum(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    box(conn).add("u1", "security_update", now=NOW)
+    last = commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    assert work.generation == last
+    assert work.kind == "upsert"
+
+
+def test_generation_is_pinned_on_retry(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    generation = commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    assert box(conn).retry(work, now=NOW, error="OSError", max_attempts=5)
+    commit(conn)  # the record is rewritten: its serial is now newer
+    (again,) = box(conn).claim(10, now=NOW + RETRY_BASE)
+    assert again.generation == generation
+    assert again.attempts == 1
+
+
+def test_complete_removes_all_keys(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    box(conn).add("u2", "delete", now=NOW)
+    commit(conn)
+    for work in box(conn).claim(10, now=NOW):
+        box(conn).complete(work)
+    commit(conn)
+    outbox = box(conn)
+    assert len(outbox.jobs) == len(outbox.pending) == len(outbox.by_uid) == 0
+    assert outbox.pending_count() == 0
+
+
+def test_retry_backs_off_and_dies_after_max_attempts(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    now = NOW
+    for attempt in range(1, 3):
+        (work,) = box(conn).claim(10, now=now)
+        assert box(conn).retry(work, now=now, error="RuntimeError", max_attempts=3)
+        commit(conn)
+        wait = RETRY_BASE * 2 ** (attempt - 1)
+        assert box(conn).claim(10, now=now + wait - 1) == []
+        now += wait
+    (work,) = box(conn).claim(10, now=now)
+    assert not box(conn).retry(work, now=now, error="RuntimeError", max_attempts=3)
+    commit(conn)
+    assert box(conn).stats().dead == 1
+    assert box(conn).pending_count() == 0
+
+
+def test_retry_error_is_a_type_name(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    with pytest.raises(ValueError):
+        box(conn).retry(work, now=NOW, error="title: secret", max_attempts=5)
+
+
+def test_dead_jobs_are_not_claimed(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    box(conn).retry(work, now=NOW, error="OSError", max_attempts=1)
+    commit(conn)
+    assert box(conn).claim(10, now=NOW + RETRY_MAX_US) == []
+    box(conn).add("u1", "upsert", now=NOW)  # a new edit flows normally
+    commit(conn)
+    (fresh,) = box(conn).claim(10, now=NOW)
+    assert len(fresh.job_ids) == 1
+
+
+RETRY_MAX_US = 10**12
+
+
+def test_requeue_dead(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    box(conn).retry(work, now=NOW, error="OSError", max_attempts=1)
+    commit(conn)
+    assert box(conn).requeue_dead(now=NOW, limit=10) == 1
+    commit(conn)
+    (back,) = box(conn).claim(10, now=NOW)
+    assert (back.uid, back.attempts) == ("u1", 0)
+    assert box(conn).stats().dead == 0
+
+
+def test_absorb_rekeys_priority(conn: Any) -> None:
+    job_id = box(conn).add("u1", "security_update", now=NOW)
+    assert box(conn).absorb(job_id, "upsert")
+    commit(conn)
+    outbox = box(conn)
+    assert outbox.jobs[job_id]["kind"] == "upsert"
+    assert list(outbox.pending.keys()) == [(2, NOW, job_id)]
+    assert not outbox.absorb("missing", "upsert")
+
+
+def test_stats_caps_scan(conn: Any) -> None:
+    for number in range(5):
+        box(conn).add(f"u{number}", "upsert", now=NOW + number)
+    commit(conn)
+    stats = box(conn).stats(limit=3)
+    assert (stats.pending, stats.capped, stats.oldest_pending_created_at) == (
+        5,
+        True,
+        NOW,
+    )
+    assert not box(conn).stats().capped
