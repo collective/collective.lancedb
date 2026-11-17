@@ -78,19 +78,32 @@ def test_no_store_survives_plone_app_caching(cached: Site, entry: str) -> None:
     assert results(path, str(declared.contents)) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "plone.app.caching keeps the declared collection page in its RAM cache "
-        "(impl notes Q20): a decision is pending"
-    ),
-)
-def test_declared_answer_is_not_kept_in_the_ram_cache(cached: Site) -> None:
+@pytest.mark.parametrize("how", ["build_finished", "mark_ready"])
+def test_declared_answer_is_not_kept_in_the_ram_cache(cached: Site, how: str) -> None:
+    from zope.component.hooks import getSite
+    from zope.component.hooks import setSite
+
+    from collective.lancedb.catalog import build
+    from collective.lancedb.indexing.events import BuildFinished
+    from collective.lancedb.site import site_id_of
+
     cached.match("pub2")
     path = page_path(cached, "5")
-    cached.marker("not_built")
-    open_page(cached, path)
-    cached.marker("ready")
+    cached.marker("building")
+    declared = open_page(cached, path)
+    assert "not_built" in declared.headers[HEADER]
+    # The index becomes ready the way it does in production.
+    transaction.begin()
+    previous = getSite()
+    setSite(cached.portal)
+    try:
+        if how == "build_finished":
+            build.on_build_finished(BuildFinished(site_id_of(cached.portal)))
+        else:
+            build.mark_ready(cached.portal, now=1)
+    finally:
+        setSite(previous)
+    transaction.commit()
     normal = open_page(cached, path)
     assert HEADER not in normal.headers
     assert results(path, str(normal.contents)) == ["pub2"]

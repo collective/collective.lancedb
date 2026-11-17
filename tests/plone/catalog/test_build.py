@@ -241,3 +241,35 @@ def test_mark_table_created(portal: Any) -> None:
     build_store.remove(portal)
     build.mark_table_created(portal)
     assert build_store.load(portal) is None
+
+
+def test_page_cache_is_purged_when_the_marker_becomes_ready(
+    portal: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    purged: list[Any] = []
+    monkeypatch.setattr(build, "purge_page_cache", purged.append)
+    outbox = get_outbox(portal)
+    # Repaired by the next tick.
+    set_marker(portal, BUILDING)
+    build.sync_build_state(portal, outbox, now_us=5)
+    assert purged == [portal]
+    # Marked by the build's end.
+    set_marker(portal, BUILDING)
+    build.on_build_finished(BuildFinished(site_id_of(portal)))
+    assert len(purged) == 2
+    # Marked by an administrator.
+    set_marker(portal, BUILDING, table_created=True)
+    monkeypatch.setattr(gate, "table_present", lambda site: True)
+    build.mark_ready(portal, now=6)
+    assert len(purged) == 3
+    # Transitions that do not reach ready leave the cache alone.
+    set_marker(portal, NOT_BUILT)
+    build.sync_build_state(portal, outbox, now_us=7)
+    build.mark_failed(portal, reason="x", now=8)
+    build.reset(portal, now=9)
+    assert len(purged) == 3
+
+
+def test_purge_does_nothing_without_caching(portal: Any) -> None:
+    # plone.app.caching is not set up in this site: no error, no effect.
+    build.purge_page_cache(portal)

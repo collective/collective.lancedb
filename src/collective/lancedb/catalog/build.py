@@ -38,6 +38,37 @@ def _now_us() -> int:
     return int(time.time() * _US)
 
 
+def purge_page_cache(site: Any) -> None:
+    """Forget the pages plone.app.caching kept in its RAM cache.
+
+    Pages served while the index was not ready (empty, with a notice) may
+    be kept there; when the index becomes ready they must not be served
+    again. Only the page cache of this process is purged. Nothing happens
+    on a site without plone.app.caching or with caching off.
+    """
+    try:
+        from plone.app.caching.operations.utils import PAGE_CACHE_KEY
+        from plone.caching.interfaces import ICacheSettings
+        from zope.component import queryUtility
+        from zope.ramcache.interfaces.ram import IRAMCache
+    except ImportError:
+        return
+    registry = getattr(site, "portal_registry", None)
+    if registry is None:
+        return
+    settings = registry.forInterface(ICacheSettings, check=False)
+    if not getattr(settings, "enabled", False):
+        return
+    cache = queryUtility(IRAMCache)
+    if cache is not None:
+        cache.invalidate(PAGE_CACHE_KEY)
+
+
+def _save_ready(site: Any, marker: Marker) -> None:
+    build_store.save(site, marker)
+    purge_page_cache(site)
+
+
 def sync_build_state(site: Any, outbox: Outbox, *, now_us: int) -> Marker | None:
     """Called at the start of each of the site's ticks, in its transaction:
     start a build the marker asks for, and repair a marker left building by
@@ -58,7 +89,7 @@ def sync_build_state(site: Any, outbox: Outbox, *, now_us: int) -> Marker | None
         # The build's record is gone: it finished. A failed build keeps its
         # record, so a failure never turns into ready here.
         marker = build_state.ready(marker, now=now_us // _US)
-        build_store.save(site, marker)
+        _save_ready(site, marker)
     return marker
 
 
@@ -75,7 +106,7 @@ def on_build_finished(event: IBuildFinished) -> None:
     if not isinstance(marker, Marker) or marker.state != BUILDING:
         return
     marker = build_state.ready(marker, now=_now())
-    build_store.save(site, marker)
+    _save_ready(site, marker)
     started = marker.started if marker.started is not None else marker.finished
     logger.info(
         "full-text index of %s built in %s s",
@@ -118,7 +149,7 @@ def mark_ready(site: Any, *, now: int) -> Marker:
         catalog_empty=build_store.catalog_empty(site),
         now=now,
     )
-    build_store.save(site, result)
+    _save_ready(site, result)
     logger.warning(
         "the full-text index of %s was marked ready by hand", site_id_of(site)
     )
