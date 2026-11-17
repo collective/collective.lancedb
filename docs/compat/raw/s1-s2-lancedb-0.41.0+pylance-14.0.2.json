@@ -1,0 +1,96 @@
+{
+  "checks": {
+    "S1a": {
+      "expected": 250,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 250,
+      "seconds": 0.006
+    },
+    "S1b": {
+      "expected": 2779,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 2779,
+      "seconds": 0.005
+    },
+    "S1c": {
+      "expected": 37,
+      "extra": 0,
+      "missing": 0,
+      "part_of_a_word_matches": 0,
+      "pass": true,
+      "returned": 37,
+      "seconds": 0.038
+    },
+    "S1d": {
+      "expected": 12,
+      "extra": 0,
+      "missing": 0,
+      "pass": true,
+      "returned": 12,
+      "seconds": 0.025
+    },
+    "S1e": {
+      "pass": true,
+      "plan_mentions_label_list": true,
+      "plan_mentions_scalar_index_query": true,
+      "seconds": 0.005
+    },
+    "S1f": {
+      "pass": true,
+      "seconds": 0.029,
+      "unindexed_after": {
+        "allowed_roles_and_users_idx": 0,
+        "body_idx": 0,
+        "title_idx": 0
+      },
+      "unindexed_before": {
+        "allowed_roles_and_users_idx": 1000,
+        "body_idx": 1000,
+        "title_idx": 1000
+      }
+    },
+    "S1g": {
+      "old": 9,
+      "pass": true,
+      "recent": 2,
+      "remaining": 2,
+      "seconds": 10.017,
+      "versions_before": 11
+    },
+    "S2": {
+      "expected": 40,
+      "extra": 0,
+      "lance_version": 6,
+      "lancedb_version": 6,
+      "missing": 0,
+      "pass": true,
+      "returned": 40,
+      "seconds": 0.005
+    }
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "s1-s2",
+  "rows": 10000,
+  "seed": 20261117,
+  "summary": {
+    "S1_pass": true,
+    "S2_pass": true,
+    "budget_seconds": 600,
+    "elapsed_seconds": 10.5,
+    "outcome": "completed"
+  }
+}

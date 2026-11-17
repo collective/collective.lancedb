@@ -1,0 +1,22 @@
+{
+  "_comment": "Japanese test vocabulary for the probes. Planted words and their fragments must not occur in the filler words.",
+  "planted_icu_word": "検索エンジン",
+  "planted_icu_fragments": [
+    "検索",
+    "エンジン"
+  ],
+  "part_of_planted_word": "エンジ",
+  "joiner": "の",
+  "filler_words": [
+    "文書",
+    "図書館",
+    "大学",
+    "研究",
+    "会議",
+    "資料",
+    "予定",
+    "報告",
+    "地域",
+    "公開"
+  ]
+}
