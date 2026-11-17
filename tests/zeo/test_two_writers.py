@@ -73,17 +73,29 @@ def connect(address: tuple[str, int]) -> Any:
 def add_jobs(address: tuple[str, int], uids: list[str]) -> None:
     import transaction
     from persistent.mapping import PersistentMapping
+    from ZODB.POSException import ConflictError
 
     db = connect(address)
     manager = transaction.TransactionManager()
     connection = db.open(transaction_manager=manager)
-    site = connection.root()["sites"][SITE]
-    for uid in uids:
-        site["docs"][uid] = PersistentMapping({"title": uid})
-        site["outbox"].add(uid, "upsert", now=time.time_ns() // 1000)
-    manager.commit()
-    connection.close()
-    db.close()
+    try:
+        # Like the publisher, an edit that meets the worker is tried again.
+        for attempt in range(5):
+            manager.begin()
+            site = connection.root()["sites"][SITE]
+            for uid in uids:
+                site["docs"][uid] = PersistentMapping({"title": uid})
+                site["outbox"].add(uid, "upsert", now=time.time_ns() // 1000)
+            try:
+                manager.commit()
+                return
+            except ConflictError:
+                manager.abort()
+                if attempt == 4:
+                    raise
+    finally:
+        connection.close()
+        db.close()
 
 
 def make_cluster(tmp_path: Path, ttl: float) -> Iterator[Cluster]:
