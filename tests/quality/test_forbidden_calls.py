@@ -21,8 +21,45 @@ FORBIDDEN: dict[str, str] = {
     "delete_unverified": "can delete files of a concurrent write",
 }
 
+_MAINTENANCE = {"collective.lancedb.backend.maintenance"}
+
 # name -> modules (dotted) allowed to use it
-RESTRICTED: dict[str, set[str]] = {}
+RESTRICTED: dict[str, set[str]] = {
+    # Not filtering on the ACL or the dates must be said by name, and only
+    # where it is allowed.
+    "UNRESTRICTED": {
+        "collective.lancedb.backend.predicate",
+        "collective.lancedb.backend.fake",
+    },
+    "ANY_TIME": {
+        "collective.lancedb.backend.predicate",
+        "collective.lancedb.backend.fake",
+    },
+    # The maintenance steps run in one module, which refreshes the cached
+    # handles afterwards.
+    "optimize": _MAINTENANCE,
+    "optimize_indices": _MAINTENANCE,
+    "compact_files": _MAINTENANCE,
+    "cleanup_old_versions": _MAINTENANCE,
+    "to_lance": _MAINTENANCE,
+}
+
+# imported package -> modules allowed to import it
+IMPORTS: dict[str, set[str]] = {
+    "lancedb": {
+        "collective.lancedb.backend.embedded",
+        "collective.lancedb.backend.readonly",
+        "collective.lancedb.backend.maintenance",
+    },
+    "lance": _MAINTENANCE,
+}
+
+# Modules that may pass a string they built to where() or prefilter:
+# filters come from compile_predicate.
+FILTER_BUILDERS = {
+    "collective.lancedb.backend.predicate",
+    "collective.lancedb.backend.embedded",
+}
 
 
 def used_names(tree: ast.AST) -> Iterator[tuple[str, int]]:
@@ -47,7 +84,11 @@ def test_there_are_modules_to_check() -> None:
     assert any(name == "collective.lancedb" for name, _ in modules())
 
 
-@pytest.mark.parametrize(("module", "path"), list(modules()), ids=lambda v: str(v))
+@pytest.mark.parametrize(
+    ("module", "path"),
+    list(modules()),
+    ids=lambda v: v if isinstance(v, str) else v.name,
+)
 def test_forbidden_and_restricted_names(module: str, path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     problems = []
@@ -57,4 +98,56 @@ def test_forbidden_and_restricted_names(module: str, path: Path) -> None:
         allowed = RESTRICTED.get(name)
         if allowed is not None and module not in allowed:
             problems.append(f"{path.name}:{line}: {name} is reserved for {allowed}")
+    assert not problems, "\n".join(problems)
+
+
+def imported_packages(tree: ast.AST) -> Iterator[tuple[str, int]]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name.split(".")[0], node.lineno
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            yield node.module.split(".")[0], node.lineno
+
+
+@pytest.mark.parametrize(
+    ("module", "path"),
+    list(modules()),
+    ids=lambda v: v if isinstance(v, str) else v.name,
+)
+def test_restricted_imports(module: str, path: Path) -> None:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    problems = [
+        f"{path.name}:{line}: imports {package} (reserved for {IMPORTS[package]})"
+        for package, line in imported_packages(tree)
+        if package in IMPORTS and module not in IMPORTS[package]
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def _is_built_string(node: ast.expr) -> bool:
+    return isinstance(node, ast.JoinedStr | ast.BinOp) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, str)
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "path"),
+    list(modules()),
+    ids=lambda v: v if isinstance(v, str) else v.name,
+)
+def test_filters_come_from_compile_predicate(module: str, path: Path) -> None:
+    if module in FILTER_BUILDERS:
+        return
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    problems = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        is_where = isinstance(node.func, ast.Attribute) and node.func.attr == "where"
+        if (is_where and node.args and _is_built_string(node.args[0])) or any(
+            keyword.arg == "prefilter" and _is_built_string(keyword.value)
+            for keyword in node.keywords
+        ):
+            problems.append(f"{path.name}:{node.lineno}: a filter string built here")
     assert not problems, "\n".join(problems)
