@@ -43,6 +43,7 @@ from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.catalog.gate import search_gate
 from collective.lancedb.catalog.interfaces import ILanceTextIndex
 from collective.lancedb.catalog.site import portal_of
+from collective.lancedb.declare import declare
 from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
 from collective.lancedb.security.acl import index_predicate
@@ -55,14 +56,6 @@ logger = logging.getLogger(__name__)
 META_TYPE = "LanceTextIndex"
 SOURCE_NAME = "SearchableText"
 UID_INDEX = "UID"
-
-
-def declare(reason: str) -> None:
-    """Report ``reason`` for this request.
-
-    Stands in for the declaration of the reporting spec, which replaces it;
-    the index reports through this one function only.
-    """
 
 
 @implementer(ILanceTextIndex, IPluggableIndex, ILimitedResultIndex)

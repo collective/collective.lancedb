@@ -17,13 +17,13 @@ from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.shared import use_backend
 from collective.lancedb.catalog import build
 from collective.lancedb.catalog import build_store
-from collective.lancedb.catalog import index as index_module
 from collective.lancedb.catalog.build_state import FAILED
 from collective.lancedb.catalog.build_state import READY
 from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
+from collective.lancedb.declare import collected
 from collective.lancedb.indexing.plone import PloneSession
 from collective.lancedb.indexing.plone import PloneSiteSource
 from collective.lancedb.indexing.worker import BuildUnavailable
@@ -104,8 +104,11 @@ def world(
     )
     transaction.commit()
     found = World(functional, tmp_path)
-    monkeypatch.setattr(index_module, "declare", found.declared.append)
-    with use_settings(found.settings), use_backend(found.backend):
+    with (
+        use_settings(found.settings),
+        use_backend(found.backend),
+        collected() as found.declared,
+    ):
         yield found
     found.backend.close()
 

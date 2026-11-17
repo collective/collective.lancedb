@@ -143,14 +143,13 @@ def lance(
     integration: Any,
     entrance: Entrance,
     search_role: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> Lance:
+) -> Iterator[Lance]:
     from plone.app.testing import TEST_USER_ID
     from plone.app.testing import setRoles
 
-    from collective.lancedb.catalog import index as index_module
     from collective.lancedb.catalog.build_state import READY
     from collective.lancedb.catalog.index import LanceTextIndex
+    from collective.lancedb.declare import collected
     from plone import api
 
     portal = integration["portal"]
@@ -161,6 +160,5 @@ def lance(
         catalog.addIndex("SearchableText", LanceTextIndex("SearchableText"))
     set_marker(portal, READY, table_created=True)
     entrance.backend.ensure_table(active_table(portal))
-    declared: list[str] = []
-    monkeypatch.setattr(index_module, "declare", declared.append)
-    return Lance(portal, catalog, entrance, declared)
+    with collected() as declared:
+        yield Lance(portal, catalog, entrance, declared)
