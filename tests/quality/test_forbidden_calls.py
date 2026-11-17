@@ -48,7 +48,12 @@ RESTRICTED: dict[str, set[str]] = {
     # The one module that touches Plone's private token API, and builds the
     # tokens from the security manager.
     "_listAllowedRolesAndUsers": {"collective.lancedb.security.tokens"},
-    "getSecurityManager": {"collective.lancedb.security.tokens"},
+    "getSecurityManager": {
+        "collective.lancedb.security.tokens",
+        # The worker's session saves the caller's security manager, runs as
+        # the system user and restores it; it builds no search tokens.
+        "collective.lancedb.indexing.plone",
+    },
     # Skipping the publication dates, and Plone's rule for who may, in one
     # place; the date index is queried there too.
     "show_inactive": {"collective.lancedb.security.restricted"},
