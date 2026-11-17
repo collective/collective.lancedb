@@ -79,3 +79,76 @@ def test_filter_update_is_not_used_when_body_is_unsettled(
     row = row_of(backend, portal, uid)
     assert "Anonymous" in row["allowed_roles_and_users"]
     assert row["title"] == "After"  # the whole row, not a filter update
+
+
+def writer(functional: Any, tmp_path: Path, backend: FakeBackend) -> IndexWorker:
+    settings = Settings(role=Role.WRITER, uri=tmp_path / "db", client_home=tmp_path)
+    return IndexWorker(
+        functional["zodbDB"],
+        PloneSiteSource(),
+        settings,
+        backend_for=lambda root: backend,
+    )
+
+
+def settle(worker: IndexWorker, portal: Any) -> None:
+    """Tick until no work waits and the build is over: the rows' text is
+    current, and no build page merges into the next jobs."""
+    for _ in range(10):
+        worker.tick()
+        transaction.begin()
+        outbox = get_outbox(portal)
+        if outbox.count_states()["pending"] == 0 and outbox.build_progress() is None:
+            return
+    raise AssertionError("the outbox did not drain")
+
+
+def test_security_update_succeeds_when_text_indexer_raises(
+    functional: Any, portal: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.indexing import plone as indexing_plone
+
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    settle(worker, portal)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("the text cannot be extracted")
+
+    monkeypatch.setattr(indexing_plone, "extract_document", broken)
+    # An ACL-only change: a local role, and the security reindex Plone does.
+    roles = dict(document.__ac_local_roles__ or {})
+    roles["bob"] = ["Reader"]
+    document.__ac_local_roles__ = roles
+    document.reindexObjectSecurity()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    # The ACL reached the row without reading the text.
+    assert "user:bob" in row_of(backend, portal, uid)["allowed_roles_and_users"]
+    states = get_outbox(portal).count_states()
+    assert (states["pending"], states["dead"]) == (0, 0)
+
+
+def test_security_update_of_deleted_object_becomes_tombstone(
+    functional: Any, portal: Any, tmp_path: Path
+) -> None:
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    api.content.create(container=portal, type="Document", id="doc")
+    uid = portal["doc"].UID()
+    transaction.commit()
+    settle(worker, portal)
+    # Only an ACL change is queued; the object is gone by the time the
+    # worker reads it (removed without the events that would queue a delete).
+    get_outbox(portal).add(uid, "security_update", now=0)
+    portal._delObject("doc", suppress_events=True)
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    state = backend.row_states(active_table(portal), [uid])[uid]
+    assert state.is_deleted
+    assert get_outbox(portal).count_states()["pending"] == 0
