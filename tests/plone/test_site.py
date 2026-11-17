@@ -87,3 +87,77 @@ def test_open_for_search_does_not_create_the_table(integration: Any) -> None:
     with shared.use_backend(backend), pytest.raises(TableMissing):
         open_for_search(portal)
     assert not backend.table_exists(active_table(portal))
+
+
+def bind_with_pair(portal: Any, lancedb: str, pylance: str) -> None:
+    from persistent.mapping import PersistentMapping
+
+    from collective.lancedb.store import STORE_KEY
+
+    portal._p_jar.root()[STORE_KEY] = PersistentMapping(
+        {
+            "store_id": "s1",
+            "path": "/srv/lancedb",
+            "host_id": None,
+            "bound_at": "",
+            "lancedb": lancedb,
+            "pylance": pylance,
+        }
+    )
+
+
+def search_twice(portal: Any) -> None:
+    backend = FakeBackend()
+    backend.ensure_table(active_table(portal))
+    shared.reset_backend()
+    with shared.use_backend(backend):
+        open_for_search(portal, now=1.0)
+        open_for_search(portal, now=2.0)
+
+
+def test_pair_mismatch_warns_once(
+    integration: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from collective.lancedb import site
+
+    portal = integration["portal"]
+    monkeypatch.setattr(site, "_writer_pair_checked", False)
+    bind_with_pair(portal, "0.1.0", "1.0.0")  # the writer's pair
+    search_twice(portal)
+    warnings = [r for r in caplog.records if "the writer uses" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "0.1.0" in warnings[0].getMessage()
+
+
+def test_same_pair_as_the_writer_does_not_warn(
+    integration: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from collective.lancedb import site
+    from collective.lancedb.compat import check_installed
+
+    portal = integration["portal"]
+    monkeypatch.setattr(site, "_writer_pair_checked", False)
+    own = check_installed()
+    bind_with_pair(portal, own.lancedb, own.pylance)
+    search_twice(portal)
+    assert not [r for r in caplog.records if "the writer uses" in r.getMessage()]
+
+
+def test_pair_is_compared_once_a_writer_bound_the_store(
+    integration: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from collective.lancedb import site
+
+    portal = integration["portal"]
+    monkeypatch.setattr(site, "_writer_pair_checked", False)
+    search_twice(portal)  # no writer yet: nothing to compare
+    bind_with_pair(portal, "0.1.0", "1.0.0")
+    search_twice(portal)
+    warnings = [r for r in caplog.records if "the writer uses" in r.getMessage()]
+    assert len(warnings) == 1

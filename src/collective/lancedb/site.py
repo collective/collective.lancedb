@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -10,6 +11,11 @@ from collective.lancedb.backend.freshness import Freshness
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.schema import documents_table_name
+
+logger = logging.getLogger(__name__)
+
+#: Whether this process compared its pair with the writer's (spec 03 4.5).
+_writer_pair_checked = False
 
 
 def site_id_of(site: Any) -> str:
@@ -42,7 +48,9 @@ def open_for_search(site: Any, *, now: float | None = None) -> SearchHandle:
     from collective.lancedb.backend.shared import get_backend
     from collective.lancedb.indexing.state import get_writer_state
 
-    backend = get_backend(site._p_jar.root())
+    root = site._p_jar.root()
+    backend = get_backend(root)
+    _check_writer_pair(root)
     table = active_table(site)
     state = get_writer_state(site)
     published = None if state is None else state.published()
@@ -50,3 +58,29 @@ def open_for_search(site: Any, *, now: float | None = None) -> SearchHandle:
         backend, table, published, now=time.time() if now is None else now
     )
     return SearchHandle(backend, table, site_id_of(site), freshness)
+
+
+def _check_writer_pair(root: Any) -> None:
+    """Warn once when the writer bound the store with another lancedb and
+    pylance pair than this process has: hosts with different pairs open the
+    same tables. Searches go on; the check waits until a writer bound it."""
+    global _writer_pair_checked
+    if _writer_pair_checked:
+        return
+    from collective.lancedb.compat import check_installed
+    from collective.lancedb.store import read_binding
+
+    binding = read_binding(root)
+    if binding is None or binding.lancedb is None or binding.pylance is None:
+        return
+    _writer_pair_checked = True
+    own = check_installed()
+    if (binding.lancedb, binding.pylance) != (own.lancedb, own.pylance):
+        logger.warning(
+            "the writer uses lancedb %s and pylance %s; this process has "
+            "lancedb %s and pylance %s",
+            binding.lancedb,
+            binding.pylance,
+            own.lancedb,
+            own.pylance,
+        )
