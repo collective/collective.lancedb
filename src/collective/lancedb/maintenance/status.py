@@ -288,16 +288,13 @@ def _lance_items(c: _Collector) -> None:
 
     def read_unused() -> object:
         site_id = site_id_of(c.site)
-        used = {active, previous, building}
-        found = []
-        for name in backend.list_tables():
+        found = manifest.unused_tables(c.site, backend)
+        nothing_recorded = record is None or record.active == 0
+        for name in found:
             seq = documents_table_seq(name, site_id)
-            if seq is None or name in used:
-                continue
-            found.append(name)
-            if seq >= 2 and (record is None or record.active == 0):
+            if nothing_recorded and seq is not None and seq >= 2:
                 c.warn("orphan_tables")
-        return sorted(found)
+        return found
 
     try:
         tables["unused"] = read_unused()

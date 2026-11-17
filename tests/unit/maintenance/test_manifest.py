@@ -523,3 +523,55 @@ def test_writes_held_prefers_rebuild_over_drift(site: Any) -> None:
     assert manifest.writes_held(site) == "schema"
     start_rebuild(site)
     assert manifest.writes_held(site) == "rebuild"
+
+
+def test_unused_tables_matches_exact_names(site: Any) -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+
+    backend = FakeBackend()
+    manifest.record_first_build(site)
+    manifest.record_switch(site, manifest.allocate_seq(site), now=1.0)  # 2, prev 1
+    building = start_rebuild(site)  # 3
+    for table in (name(1), name(2), name(3), name(4), name(7)):
+        backend.ensure_table(table)
+    for other in (f"{name(1)}__t", f"{name(1)}_x", f"{name(1)}__t01", "chunks__x"):
+        backend.ensure_table(other)
+    assert building == 3
+    assert manifest.unused_tables(site, backend) == sorted([name(4), name(7)])
+    # Without a previous table, table 1 is unused too.
+    manifest.drop_previous_record(site)
+    assert manifest.unused_tables(site, backend) == sorted([name(1), name(4), name(7)])
+
+
+def test_unused_tables_ignores_other_site_with_longer_key() -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.schema import table_key
+
+    from .conftest import make_site
+
+    short = make_site("plone")
+    manifest.create_mappings(short)
+    # A site id made from this site's key: its table names start with
+    # this site's first table name.
+    other = table_key("plone") + "_x"
+    assert documents_table_name(other).startswith(documents_table_name("plone"))
+    backend = FakeBackend()
+    for table in (
+        documents_table_name(other),
+        documents_table_name(other, 2),
+        documents_table_name("plone2"),
+        documents_table_name("plone", 5),
+    ):
+        backend.ensure_table(table)
+    assert manifest.unused_tables(short, backend) == [documents_table_name("plone", 5)]
+
+
+def test_unused_tables_never_lists_the_active_table(site: Any) -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+
+    backend = FakeBackend()
+    backend.ensure_table(name(1))
+    assert manifest.unused_tables(site, backend) == []  # nothing recorded: table 1
+    manifest.record_restart(site)  # active 2, no previous
+    backend.ensure_table(name(2))
+    assert manifest.unused_tables(site, backend) == [name(1)]

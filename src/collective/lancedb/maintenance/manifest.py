@@ -43,6 +43,7 @@ from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import SCHEMA_VERSION
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.backend.schema import documents_table_seq
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.indexing.plone import EXTRACTOR_VERSION
 from collective.lancedb.site import site_id_of
@@ -365,6 +366,23 @@ def build_table(site: Any) -> TableName | None:
     if seq == 0:
         return None
     return documents_table_name(site_id_of(site), seq)
+
+
+def unused_tables(site: Any, backend: Any) -> list[TableName]:
+    """This site's documents tables that are neither active, previous nor
+    the rebuild's: what deleting unused tables removes.
+
+    A name counts only when it has exactly the form of this site's table
+    names; a prefix is not enough, since another site's key may start with
+    this site's key.
+    """
+    site_id = site_id_of(site)
+    used = {active_table(site), previous_table(site), build_table(site)}
+    return sorted(
+        name
+        for name in backend.list_tables()
+        if documents_table_seq(name, site_id) is not None and name not in used
+    )
 
 
 # -- writes -----------------------------------------------------------------
