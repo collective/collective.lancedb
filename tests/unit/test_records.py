@@ -71,3 +71,10 @@ def test_retention_has_a_lower_bound() -> None:
         MaintenancePolicy(retention_seconds=0)
     MaintenancePolicy(retention_seconds=0, allow_zero_retention=True)
     MaintenancePolicy(retention_seconds=RETENTION_MIN_SECONDS)
+
+
+def test_maintenance_policy_has_no_default_retention() -> None:
+    # The retention is always chosen: from the site's settings, or the
+    # rebuild's explicit zero.
+    with pytest.raises(TypeError):
+        MaintenancePolicy()  # type: ignore[call-arg]

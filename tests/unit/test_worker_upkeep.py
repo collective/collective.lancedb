@@ -489,3 +489,44 @@ def test_idle_tick_remembers_a_missing_table_for_a_while(
     world.clock.now += 0.2
     worker.tick()
     assert counting.exists_asked.count(table) == 2
+
+
+def test_filter_updates_count_as_written_rows(
+    world: World,  # noqa: F811
+    counting: CountingBackend,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=2, optimize_max_age=3600))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()  # one row: not due
+    assert counting.maintained == []
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add("u1", "security_update", now=int(world.clock() * 1e6))
+    worker.tick()  # an ACL-only change is a written row too
+    assert counting.maintained == [documents_table_name("/a")]
+
+
+def test_idle_ticks_do_not_commit_the_lease_every_time(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acquired: list[float] = []
+    acquire = lease.acquire
+
+    def counting_acquire(*args: Any, **kwargs: Any) -> Any:
+        acquired.append(kwargs["now"])
+        return acquire(*args, **kwargs)
+
+    monkeypatch.setattr(lease, "acquire", counting_acquire)
+    worker = world.worker()  # lease_ttl 60
+    worker.tick()
+    assert len(acquired) == 1
+    last = world.db.lastTransaction()
+    for _ in range(3):
+        world.clock.now += 5  # well inside the lease
+        worker.tick()
+    assert len(acquired) == 1
+    assert world.db.lastTransaction() == last  # idle ticks wrote nothing
+    world.clock.now += 10  # a third of the lease used: extended
+    worker.tick()
+    assert len(acquired) == 2

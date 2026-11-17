@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import transaction
+from ZODB.utils import z64
 
 from collective.lancedb.generation import tid_to_generation
 from collective.lancedb.indexing import outbox as outbox_module
@@ -353,3 +354,56 @@ def test_stats_caps_scan(conn: Any) -> None:
         NOW,
     )
     assert not box(conn).stats().capped
+
+
+def test_generation_of_ghost_record_is_read_after_loading(conn: Any) -> None:
+    box(conn).request_build(now=NOW)
+    generation = commit(conn)
+    # Another connection holds the build record as a ghost until it is read.
+    manager = transaction.TransactionManager()
+    other = conn.db().open(transaction_manager=manager)
+    try:
+        other.cacheMinimize()
+        outbox = other.root()["outbox"]
+        build = outbox.build
+        assert build._p_changed is None and build._p_serial == z64
+        assert outbox.build_generation() == generation
+    finally:
+        manager.abort()
+        other.close()
+
+
+def test_flush_moves_at_most_flush_max(conn: Any) -> None:
+    outbox = box(conn)
+    outbox.request_build(now=NOW)
+    commit(conn)
+    uids = tuple(f"u{n:04d}" for n in range(outbox_module.FLUSH_MAX + 30))
+    outbox.build["retry_uids"] = uids
+    assert outbox.flush_build_retries(now=NOW) == outbox_module.FLUSH_MAX
+    assert len(outbox.build["retry_uids"]) == 30
+    assert outbox.pending_count() == outbox_module.FLUSH_MAX
+    assert outbox.flush_build_retries(now=NOW) == 30
+    assert not outbox.build_retries_pending()
+
+
+def test_body_unsettled_cost_is_per_uid(conn: Any) -> None:
+    outbox = box(conn)
+    for number in range(1000):
+        outbox.add(f"u{number:04d}", "upsert", now=NOW + number)
+    outbox.add("u0500", "security_update", now=NOW + 2000)
+    commit(conn)
+    jobs = outbox.jobs
+    read: list[str] = []
+
+    class Counting:
+        def get(self, key: str, default: Any = None) -> Any:
+            read.append(key)
+            return jobs.get(key, default)
+
+    outbox.jobs = Counting()
+    try:
+        assert outbox.body_unsettled(["u0500", "missing"]) == frozenset({"u0500"})
+    finally:
+        outbox.jobs = jobs
+    # Only the records of the uids asked about, not the 1,000 others.
+    assert len(read) == 2
