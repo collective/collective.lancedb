@@ -68,6 +68,23 @@ def test_resolve_spec_finds_catalog_model_without_prefix(
     assert spec.model_file is None
 
 
+def test_catalog_model_spec_has_no_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The catalog does not state the token limit. No stand-in value: a
+    # limit that is too high would let chunks lose their end unnoticed.
+    install_library(monkeypatch, CATALOG)
+    for model_id in (
+        "BAAI/bge-small-en-v1.5",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    ):
+        spec = resolve_spec(model_id)
+        assert spec.max_tokens is None
+        assert spec.pooling == "catalog"
+    assert resolve_spec(DEFAULT_MODEL).max_tokens == 512
+    assert resolve_spec(DEFAULT_MODEL).pooling == "mean"
+
+
 def test_resolve_spec_rejects_differently_cased_id_with_hint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

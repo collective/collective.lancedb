@@ -34,10 +34,6 @@ THREADS_ENV = "COLLECTIVE_LANCEDB_EMBEDDING_THREADS"
 #: The normalization named in the embedding contract.
 NORMALIZATION = "l2"
 
-#: The catalog of the library does not state the token limit of a model.
-#: This value stands in until the model is loaded; whoever loads a listed
-#: model must take the limit from its tokenizer.
-CATALOG_MAX_TOKENS = 512
 #: The library pools a listed model as its catalog says.
 CATALOG_POOLING = "catalog"
 
@@ -79,7 +75,9 @@ def resolve_spec(model_id: str) -> ModelSpec:
         return ModelSpec(
             model_id=model_id,
             dimension=dimension,
-            max_tokens=CATALOG_MAX_TOKENS,
+            # Not in the catalog: read from the tokenizer when the model is
+            # loaded. No stand-in value, which could be too high.
+            max_tokens=None,
             query_prefix="",
             passage_prefix="",
             pooling=CATALOG_POOLING,

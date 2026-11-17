@@ -22,7 +22,10 @@ class ModelSpec:
     model_id: str
     dimension: int
     #: The most tokens the model takes, prefix and special tokens included.
-    max_tokens: int
+    #: None for a model that the embedding library lists itself: its limit
+    #: is known only once the model is loaded, and nothing may be chunked
+    #: or embedded on a guess.
+    max_tokens: int | None
     #: Put before the text by the provider, by the role of the text.
     query_prefix: str
     passage_prefix: str
