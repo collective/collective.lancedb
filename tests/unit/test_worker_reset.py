@@ -153,6 +153,46 @@ def test_held_site_is_swept(
     assert swept == [None]  # a step of the round, as on a tick without work
 
 
+def test_held_site_moves_build_retries_to_jobs(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ZODB.POSException import ConflictError
+
+    from collective.lancedb.indexing.outbox import Outbox
+
+    put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = True
+    request_build(world, "/a")
+    add = Outbox.add
+    failures = [1]
+
+    def add_once_fails(self: Outbox, *args: Any, **kwargs: Any) -> Any:
+        if failures:
+            failures.pop()
+            raise ConflictError("the sweep collides")
+        return add(self, *args, **kwargs)
+
+    monkeypatch.setattr(Outbox, "add", add_once_fails)
+    worker = world.worker()
+    worker.tick()  # d001 cannot be read, and the flush of it collides
+    monkeypatch.setattr(Outbox, "add", add)
+    assert site(world)["outbox"].build_retries_pending()
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = False
+    mark(world, held="rebuild")
+    worker.tick()
+    # Moved to an ordinary job by the sweep, which waits for the switch.
+    outbox = site(world)["outbox"]
+    assert not outbox.build_retries_pending()
+    assert outbox.stats().pending == 1
+    assert world.rows("/a", "d001") == {}
+    mark(world, held=None)
+    worker.tick()
+    assert set(world.rows("/a", "d001")) == {"d001"}
+
+
 def test_optimize_request_on_held_site_is_scheduled_and_runs_after_release(
     world: World,  # noqa: F811
     backend: Recording,
