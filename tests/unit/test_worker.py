@@ -19,6 +19,9 @@ from persistent.mapping import PersistentMapping
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.predicate import ANY_TIME
+from collective.lancedb.backend.predicate import UNRESTRICTED
+from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
@@ -1130,3 +1133,359 @@ def test_no_probe_file_on_network_filesystem(
     # No file is written to a network directory, not even the probe.
     assert probed == []
     assert world.rows("/a", "u1") == {}
+
+
+def _bind(world: World, store_id: str) -> None:
+    manager = transaction.TransactionManager()
+    connection = world.db.open(transaction_manager=manager)
+    connection.root()[STORE_KEY] = PersistentMapping(
+        {"store_id": store_id, "path": str(world.settings.uri)}
+    )
+    manager.commit()
+    connection.close()
+
+
+def _out_of_range(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from collective.lancedb.compat import classify
+    from collective.lancedb.indexing import worker as worker_module
+
+    monkeypatch.setattr(
+        worker_module, "check_installed", lambda: classify("9.0.0", "99.0.0")
+    )
+
+
+def _not_writable(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from collective.lancedb import store
+
+    monkeypatch.setattr(store, "probe_writable", lambda path: False)
+
+
+def _marker_missing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _bind(world, "id-in-zodb")  # recorded, but the directory has no marker
+
+
+def _marker_without_binding(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from collective.lancedb.store import write_marker
+
+    assert world.settings.uri is not None
+    write_marker(world.settings.uri, "id-of-another-zodb")
+
+
+def _unbound_nonempty(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert world.settings.uri is not None
+    (world.settings.uri / "documents__other.lance").mkdir(parents=True)
+
+
+@pytest.mark.parametrize(
+    ("prepare", "reason"),
+    [
+        (_out_of_range, "pair_out_of_range"),
+        (_not_writable, "not_writable"),
+        (_marker_missing, "store_marker_missing"),
+        (_marker_without_binding, "store_marker_without_binding"),
+        (_unbound_nonempty, "store_unbound_nonempty"),
+    ],
+)
+def test_blocked_writer_never_acquires(
+    world: World, monkeypatch: pytest.MonkeyPatch, prepare: Any, reason: str
+) -> None:
+    prepare(world, monkeypatch)
+    world.save("/a", "u1")
+    worker = world.worker()
+    for _ in range(2):
+        world.clock.now += 61
+        assert not worker.tick()
+    assert worker.status().blocked_reason == reason
+    assert lease.read(world.db) is None
+    assert world.rows("/a", "u1") == {}
+
+
+# -- the build: retries, notification, generation, failure ----------------------
+
+
+def _flush_collides(monkeypatch: pytest.MonkeyPatch, until: list[bool]) -> None:
+    """The sweep's flush collides while ``until`` holds a value."""
+    from ZODB.POSException import ConflictError
+
+    flush = Outbox.flush_build_retries
+
+    def colliding(self: Outbox, **kwargs: Any) -> Any:
+        if until:
+            raise ConflictError("the sweep collides")
+        return flush(self, **kwargs)
+
+    monkeypatch.setattr(Outbox, "flush_build_retries", colliding)
+
+
+def test_build_does_not_finish_while_retry_uids_remain(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = True
+    request_build(world, "/a")
+    _flush_collides(monkeypatch, [True])
+    worker = world.worker()
+    for _ in range(3):
+        worker.tick()
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_retries_pending()  # d001 is still a retry uid
+    assert outbox.build_progress() is not None
+    assert build_calls(world) == []
+
+
+def test_build_finishes_only_after_flush_succeeds(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uids = put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = True
+    request_build(world, "/a")
+    colliding = [True]
+    _flush_collides(monkeypatch, colliding)
+    worker = world.worker()
+    worker.tick()
+    worker.tick()
+    assert build_calls(world) == []
+    colliding.clear()  # the flush goes through now
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = False
+    for _ in range(3):
+        worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert build_calls(world) == ["finished"]
+    assert set(world.rows("/a", *uids)) == set(uids)
+
+
+def test_flush_adds_jobs_and_clears_retry_uids_in_one_transaction(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ZODB.POSException import ConflictError
+
+    put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        for uid in ("d000", "d002"):
+            sites["/a"]["docs"][uid]["broken"] = True
+    request_build(world, "/a")
+    add = Outbox.add
+    added: list[str] = []
+
+    def second_add_fails(self: Outbox, uid: str, *args: Any, **kwargs: Any) -> Any:
+        added.append(uid)
+        if len(added) == 2:
+            raise ConflictError("the sweep collides after its first job")
+        return add(self, uid, *args, **kwargs)
+
+    monkeypatch.setattr(Outbox, "add", second_add_fails)
+    world.worker().tick()
+    assert len(added) == 2  # the flush got halfway
+    outbox = world.read("/a")["outbox"]
+    # Neither the job it added nor the uids it cleared were kept.
+    assert outbox.count_states()["pending"] == 0
+    assert outbox.build_retries_pending()
+
+
+def test_build_finished_is_notified_inside_the_transaction(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put_docs(world, "/a", 2)
+    request_build(world, "/a")
+    seen: list[tuple[bool, bool]] = []
+
+    def finished(self: Session) -> None:
+        # The finish is not committed yet: the same transaction carries it.
+        seen.append(
+            (self.outbox.build_progress() is None, bool(self.outbox._p_changed))
+        )
+        self.calls.append("finished")
+
+    monkeypatch.setattr(Session, "on_build_finished", finished)
+    world.worker().tick()
+    assert seen == [(True, True)]
+    assert world.read("/a")["outbox"].build_progress() is None
+
+
+def test_build_requested_in_the_session_transaction_starts_on_the_next_tick(
+    world: World,
+) -> None:
+    from collective.lancedb.generation import tid_to_generation
+
+    uids = put_docs(world, "/a", 3)
+    world.save("/a", "zz-edit")  # the tick commits a write
+
+    def start(session: Any, now_us: int) -> None:
+        if session.site_id == "/a":
+            session.outbox.request_build(now=now_us)
+            # Name the tick's transaction, to find it in the storage.
+            session.outbox._p_jar.transaction_manager.get().note("requesting")
+            world.sites.begin = None
+
+    world.sites.begin = start
+    worker = world.worker()
+    worker.tick()
+    (requesting,) = [
+        tid_to_generation(txn.tid)
+        for txn in world.db.storage.iterator()
+        if txn.description == b"requesting"
+    ]
+    assert world.read("/a")["outbox"].build_generation() == requesting
+    worker.tick()
+    rows = world.rows("/a", *uids)
+    assert {row.generation for row in rows.values()} == {requesting}
+
+
+def test_cursor_finishes_with_overlapping_jobs(world: World) -> None:
+    uids = put_docs(world, "/a", 6)
+    request_build(world, "/a")
+    for uid in ("d001", "d004"):
+        world.save("/a", uid, title=f"Edited {uid}")
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    for _ in range(8):
+        worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert build_calls(world) == ["finished"]
+    assert world.read("/a")["outbox"].count_states()["pending"] == 0
+    assert set(world.rows("/a", *uids)) == set(uids)
+    by_uid = Predicate(
+        site_id="/a", acl=UNRESTRICTED, dates=ANY_TIME, uids=("d001", "d004")
+    )
+    texts = world.backend.fetch_texts(documents_table_name("/a"), by_uid)
+    assert {uid: text.title for uid, text in texts.items()} == {
+        "d001": "Edited d001",
+        "d004": "Edited d004",
+    }
+
+
+def test_cursor_write_clears_dead_by_uid(world: World) -> None:
+    put_docs(world, "/a", 2)
+    with world.edit() as sites:
+        outbox = sites["/a"]["outbox"]
+        outbox.add("d001", "upsert", now=0)
+    with world.edit() as sites:
+        outbox = sites["/a"]["outbox"]
+        (work,) = outbox.claim(10, now=10**18)
+        outbox.retry(work, now=10**18, error="ValueError", max_attempts=1)
+    assert "d001" in world.read("/a")["outbox"].dead_by_uid
+    request_build(world, "/a")
+    worker = world.worker()
+    for _ in range(3):
+        worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert "d001" not in world.read("/a")["outbox"].dead_by_uid
+
+
+def test_failed_build_does_not_advance_until_restart(world: World) -> None:
+    put_docs(world, "/a", 3)
+    request_build(world, "/a")
+    world.sites.uid_index = False
+    worker = world.worker()
+    worker.tick()
+    world.sites.uid_index = True  # readable again, but the build failed
+    for _ in range(3):
+        worker.tick()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert progress is not None and progress.error == "uid_index_missing"
+    assert progress.done == 0
+    assert world.rows("/a", "d000") == {}
+    request_build(world, "/a")
+    for _ in range(3):
+        worker.tick()
+    assert world.read("/a")["outbox"].build_progress() is None
+
+
+def test_request_build_after_failure_starts_over(world: World) -> None:
+    put_docs(world, "/a", 4)
+    request_build(world, "/a")
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    worker.tick()
+    first = world.read("/a")["outbox"]
+    assert first.build_cursor() is not None  # half way
+    generation = first.build_generation()
+    with world.edit() as sites:
+        sites["/a"]["outbox"].fail_build("uid_index_missing")
+    assert request_build(world, "/a")
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_cursor() is None  # from the first uid again
+    assert outbox.build_progress().done == 0
+    assert outbox.build_generation() != generation
+
+
+def test_merged_uid_generation_is_the_larger(world: World) -> None:
+    put_docs(world, "/a", 2)
+    request_build(world, "/a")
+    build = world.read("/a")["outbox"].build_generation()
+    world.save("/a", "d001", title="Edited")  # a job newer than the build
+    job = world.read("/a")["outbox"].claim(10, now=10**18)[0].generation
+    assert job > build
+    world.worker().tick()
+    rows = world.rows("/a", "d000", "d001")
+    assert rows["d001"].generation == job
+    assert rows["d000"].generation == build
+
+
+def test_progress_is_none_when_not_building() -> None:
+    outbox = Outbox()
+    assert outbox.build_progress() is None
+    assert outbox.build_generation() is None
+
+
+def test_unverified_pair_in_range_only_warns(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.compat import VERIFIED_PAIRS
+    from collective.lancedb.compat import classify
+    from collective.lancedb.indexing import worker as worker_module
+
+    lancedb, pylance = VERIFIED_PAIRS[-1]
+    unverified = classify(lancedb.rsplit(".", 1)[0] + ".99", pylance)
+    assert unverified.status == "unverified"
+    monkeypatch.setattr(worker_module, "check_installed", lambda: unverified)
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    # Shown on the status page, but the process stays the writer.
+    assert worker.status().compat.status == "unverified"
+    assert worker.status().blocked_reason is None
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+def test_unreadable_table_blocks_only_that_site(world: World) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    first = world.worker()
+    first.tick()
+    first.stop()
+    world.backend.drop_table(documents_table_name("/a"))
+    world.save("/a", "u3")
+    world.save("/b", "u4")
+    second = world.worker()
+    second.tick()
+    assert second.status().site_blocked == {"/a": "table_damaged"}
+    assert set(world.rows("/b", "u4")) == {"u4"}  # the other site goes on
+    assert not world.backend.table_exists(documents_table_name("/a"))
+
+
+def test_takeover_of_expired_schedules_one_scan_and_no_requeue(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scans: list[str] = []
+    find = world.backend.find_duplicate_uids
+
+    def counting(table: TableName, *, limit: int) -> Any:
+        scans.append(table)
+        return find(table, limit=limit)
+
+    monkeypatch.setattr(world.backend, "find_duplicate_uids", counting)
+    world.save("/a", "u1")
+    holder = world.worker()
+    holder.tick()  # holds the lease and never gives it back
+    pending = world.read("/a")["outbox"].count_states()["pending"]
+    world.clock.now += WorkerSettings().lease_ttl + 1  # expired
+    second = world.worker()
+    for _ in range(6):
+        world.clock.now += WorkerSettings().lease_ttl
+        second.tick()
+    # One scan per site with a table, once the window passed; nothing
+    # requeued without duplicates.
+    assert scans == [documents_table_name("/a")]
+    assert world.read("/a")["outbox"].count_states()["pending"] == pending
