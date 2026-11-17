@@ -19,4 +19,21 @@
       handler="collective.lancedb.declare.keep_no_store"
       />
 
+  <!-- Settings and the state of the index, for those who manage the site. -->
+  <browser:page
+      name="lancedb-controlpanel"
+      for="plone.base.interfaces.IPloneSiteRoot"
+      class=".controlpanel.LanceDBControlPanelView"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="collective.lancedb.ManageSearch"
+      />
+
+  <browser:page
+      name="lancedb-status"
+      for="plone.base.interfaces.IPloneSiteRoot"
+      class=".status.StatusView"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="collective.lancedb.ManageSearch"
+      />
+
 </configure>

@@ -30,10 +30,13 @@ def post_install(context: Any) -> None:
     from collective.lancedb.catalog.replace import replace_searchable_text
     from collective.lancedb.indexing.outbox import ensure_outbox
     from collective.lancedb.indexing.state import ensure_writer_state
+    from collective.lancedb.maintenance.manifest import create_mappings
 
     site = _site(context)
     ensure_outbox(site)
     ensure_writer_state(site)
+    # Made here, never on first use: concurrent first writes would conflict.
+    create_mappings(site)
     replace_searchable_text(site)
 
 
@@ -46,9 +49,11 @@ def uninstall(context: Any) -> None:
     from collective.lancedb.catalog.uninstall import restore_plain_index
     from collective.lancedb.indexing.outbox import OUTBOX_KEY
     from collective.lancedb.indexing.state import WRITER_STATE_KEY
+    from collective.lancedb.maintenance.manifest import remove_mappings
 
     site = _site(context)
     restore_plain_index(site)
     annotations = IAnnotations(site)
     annotations.pop(OUTBOX_KEY, None)
     annotations.pop(WRITER_STATE_KEY, None)
+    remove_mappings(site)

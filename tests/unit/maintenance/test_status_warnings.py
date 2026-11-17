@@ -1,0 +1,71 @@
+"""The warnings of the status page."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+from typing import Any
+
+import pytest
+
+from collective.lancedb.backend import shared
+from collective.lancedb.maintenance import status
+
+
+def emitted() -> set[str]:
+    tree = ast.parse(inspect.getsource(status))
+    found = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "warn"
+        ):
+            argument = node.args[0]
+            assert isinstance(argument, ast.Constant), ast.dump(node)
+            found.add(argument.value)
+    return found
+
+
+def test_every_emitted_warning_is_in_WARNINGS() -> None:
+    assert emitted() <= status.WARNINGS
+    # Codes not emitted yet belong to parts that come later.
+    assert status.WARNINGS - emitted() == set()
+
+
+def test_unknown_warning_is_refused() -> None:
+    collector = status._Collector(object(), 0.0)
+    with pytest.raises(AssertionError):
+        collector.warn("not_a_code")
+
+
+@pytest.mark.parametrize("state,warned", [("catching_up", False), ("stale", True)])
+def test_catching_up_is_not_a_warning(
+    site: Any, monkeypatch: pytest.MonkeyPatch, state: str, warned: bool
+) -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class Freshness:
+        state: str
+
+    class Tracker:
+        def report(self, table: Any) -> Any:
+            return Freshness(state)
+
+    monkeypatch.setattr(shared, "freshness_tracker", lambda: Tracker())
+    collector = status._Collector(site, 0.0)
+    status._lance_items(collector)
+    assert ("reader_stale" in collector.warnings) is warned
+    assert collector.values["freshness"] == {"state": state}
+    # No ZODB connection here: the backend items are unreadable, not fatal.
+    assert "rows" in collector.unreadable
+
+
+def test_plain_keeps_builtin_types_only() -> None:
+    from pathlib import Path
+
+    from collective.lancedb.config import Role
+
+    value = status.plain({"a": (Path("/x"), Role.WRITER, {1: frozenset({2})})})
+    assert value == {"a": ["/x", "writer", {"1": [2]}]}

@@ -1,0 +1,1 @@
+<p class="lancedb-status-link"><a tal:attributes="href view/status_url">State of the index and maintenance actions</a></p>

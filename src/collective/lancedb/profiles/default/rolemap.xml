@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rolemap>
+  <permissions>
+    <permission
+        name="collective.lancedb: Manage search"
+        acquire="True"
+        >
+      <role name="Manager" />
+      <role name="Site Administrator" />
+    </permission>
+  </permissions>
+</rolemap>

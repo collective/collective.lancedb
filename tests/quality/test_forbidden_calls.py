@@ -75,6 +75,15 @@ RESTRICTED: dict[str, set[str]] = {
     "to_lance": _MAINTENANCE,
     # Searches reach LanceDB through the gate that checks the index's state.
     "open_for_search": {"collective.lancedb.site", "collective.lancedb.catalog.gate"},
+    # The process's backend: the worker, the search entrance, and the two
+    # maintenance modules that read the table's state or check a table.
+    "get_backend": {
+        "collective.lancedb.backend.shared",
+        "collective.lancedb.indexing.worker",
+        "collective.lancedb.site",
+        "collective.lancedb.maintenance.status",
+        "collective.lancedb.maintenance.actions",
+    },
     # Objects are found by uid in one place, which checks the uid it got.
     "uuidToPhysicalPath": {"collective.lancedb.indexing.plone"},
     # Text leaves the backend only for results that passed authorization.
@@ -123,6 +132,21 @@ FILTER_BUILDERS = {
 }
 
 
+# name -> modules that may hold the name as a string only (never call it):
+# the status page's action "optimize" is a request the worker reads.
+STRINGS_ALLOWED: dict[str, set[str]] = {
+    "optimize": {"collective.lancedb.maintenance.actions"},
+}
+
+
+def string_names(tree: ast.AST) -> set[tuple[str, int]]:
+    return {
+        (node.value, node.lineno)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+
+
 def used_names(tree: ast.AST) -> Iterator[tuple[str, int]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
@@ -156,7 +180,20 @@ def test_there_are_modules_to_check() -> None:
 def test_forbidden_and_restricted_names(module: str, path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     problems = []
+    strings = string_names(tree)
     for name, line in used_names(tree):
+        if module in STRINGS_ALLOWED.get(name, set()) and (name, line) in strings:
+            other = [
+                node
+                for node in ast.walk(tree)
+                if getattr(node, "lineno", None) == line
+                and (
+                    (isinstance(node, ast.Attribute) and node.attr == name)
+                    or (isinstance(node, ast.Name) and node.id == name)
+                )
+            ]
+            if not other:
+                continue
         if name in FORBIDDEN:
             problems.append(f"{path.name}:{line}: {name} ({FORBIDDEN[name]})")
         allowed = RESTRICTED.get(name)

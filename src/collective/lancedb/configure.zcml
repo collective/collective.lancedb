@@ -11,6 +11,7 @@
       package="."
       initialize=".initialize"
       />
+  <include file="permissions.zcml" />
   <include package=".catalog" />
   <include package=".browser" />
   <include package=".restapi" />

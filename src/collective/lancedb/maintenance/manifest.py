@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from collections.abc import MutableMapping
 from dataclasses import asdict
@@ -47,6 +48,8 @@ from collective.lancedb.indexing.plone import EXTRACTOR_VERSION
 from collective.lancedb.site import site_id_of
 from collective.lancedb.text.normalize import NORMALIZE_VERSION
 from collective.lancedb.text.normalize import unicode_version
+
+logger = logging.getLogger(__name__)
 
 MANIFEST_KEY = "collective.lancedb.manifest"
 REBUILD_KEY = "collective.lancedb.rebuild"
@@ -470,9 +473,16 @@ def on_build_finished(site: Any) -> None:
     """Record a finished build (first build or a full reindex).
 
     A site without the mappings (installed before they existed) has
-    nothing to record into; it is reported as ``manifest_missing``.
+    nothing to record into; it is reported as ``manifest_missing``. A
+    manifest that cannot be read is logged and left as it is.
     """
-    record = read(site)
+    try:
+        record = read(site)
+    except ManifestBroken:
+        # Raising would abort every tick and the build would never end; the
+        # status page reports the broken manifest and searches stay off.
+        logger.warning("the manifest of %s cannot be read", site_id_of(site))
+        return
     if record is None:
         return
     if record.active == 0:

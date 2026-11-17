@@ -339,7 +339,7 @@ def test_rollback_swaps_tables_and_versions(site: Any) -> None:
     assert manifest.previous_table(site) == name(2)
 
 
-def test_rollback_without_previous_is_refused(site: Any) -> None:
+def test_rollback_without_previous_is_value_error(site: Any) -> None:
     manifest.record_first_build(site)
     with pytest.raises(ValueError):
         manifest.record_rollback(site, now=1.0)
@@ -408,8 +408,13 @@ def test_drop_previous_record(site: Any) -> None:
     assert found.rollback_until is None and found.previous_versions is None
 
 
-def test_writes_need_the_mappings(bare_site: Any) -> None:
+def test_write_without_mapping_raises_manifest_missing(bare_site: Any) -> None:
+    with pytest.raises(ManifestMissing):
+        manifest.record_switch(bare_site, 2, now=1.0)
+    with pytest.raises(ManifestMissing):
+        manifest.record_rollback(bare_site, now=1.0)
     for call in (
+        manifest.allocate_seq,
         manifest.record_first_build,
         manifest.record_reindex_done,
         manifest.record_restart,
@@ -483,3 +488,38 @@ def test_extractor_version_is_the_extraction_constant(
     monkeypatch.undo()  # the fixture's stand-in value
     assert manifest.extractor_version() == EXTRACTOR_VERSION
     assert manifest.current_versions().extractor == EXTRACTOR_VERSION
+
+
+def test_build_finished_without_mapping_does_nothing(bare_site: Any) -> None:
+    manifest.on_build_finished(bare_site)
+    assert manifest.KEYS[0] not in IAnnotations(bare_site)
+    assert manifest.read(bare_site) is None
+
+
+def test_build_finished_with_broken_manifest_warns_and_returns(
+    site: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    stored(site)["active"] = "1"
+    with caplog.at_level("WARNING", logger="collective.lancedb.maintenance.manifest"):
+        manifest.on_build_finished(site)
+    assert "cannot be read" in caplog.text
+    assert stored(site)["active"] == "1"
+    assert stored(site)["versions"] is None
+
+
+def test_rollback_sets_rollback_until(site: Any) -> None:
+    manifest.record_first_build(site)
+    manifest.record_switch(site, manifest.allocate_seq(site), now=1.0)
+    manifest.record_rollback(site, now=1000.0)
+    found = manifest.read(site)
+    assert found is not None
+    assert found.rollback_until == 1000.0 + manifest.ROLLBACK_KEEP_SECONDS
+    assert manifest.ROLLBACK_KEEP_SECONDS == 7 * 86400
+
+
+def test_writes_held_prefers_rebuild_over_drift(site: Any) -> None:
+    manifest.record_first_build(site)
+    stored(site)["versions"] = dict(stored(site)["versions"], schema="old")
+    assert manifest.writes_held(site) == "schema"
+    start_rebuild(site)
+    assert manifest.writes_held(site) == "rebuild"
