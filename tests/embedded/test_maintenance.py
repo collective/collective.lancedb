@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.embedded.test_embedded import TABLE
@@ -119,3 +120,87 @@ def test_search_results_unchanged_by_maintenance(backend: EmbeddedBackend) -> No
     ]
     assert backend.unindexed_rows(TABLE) == 0
     assert answers() == before
+
+
+def _dataset(backend: EmbeddedBackend) -> Any:
+    handle = backend._handle(TABLE)
+    handle.checkout_latest()
+    return handle.to_lance()
+
+
+def _write_batches(backend: EmbeddedBackend, count: int, start: int = 0) -> None:
+    for batch in range(start, start + count):
+        write(backend, *(record(f"u{batch:02d}-{n}", 1) for n in range(3)))
+
+
+NO_MERGE_NO_COMPACT = {"merge_segments_above": 1000, "compact_fragments_above": 1000}
+
+
+def test_compact_step_reduces_fragments(backend: EmbeddedBackend) -> None:
+    _write_batches(backend, 6)
+    before = len(_dataset(backend).get_fragments())
+    policy = MaintenancePolicy(retention_seconds=300, compact_fragments_above=2)
+    report = backend.maintain(TABLE, policy)
+    assert {s.name: s.ran for s in report.steps}["compact"]
+    assert len(_dataset(backend).get_fragments()) < before
+    assert backend.count_rows(TABLE) == 18
+
+
+def test_merge_step_reduces_segments(backend: EmbeddedBackend) -> None:
+    from collective.lancedb.backend.maintenance import _segments
+
+    # Each index step adds a segment for the rows written since the last.
+    for round_ in range(4):
+        _write_batches(backend, 1, start=round_)
+        backend.maintain(
+            TABLE, MaintenancePolicy(retention_seconds=300, **NO_MERGE_NO_COMPACT)
+        )
+    before = _segments(_dataset(backend))
+    assert max(before.values()) > 2
+    policy = MaintenancePolicy(
+        retention_seconds=300,
+        merge_segments_above=2,
+        merge_segments=8,
+        compact_fragments_above=1000,
+    )
+    report = backend.maintain(TABLE, policy)
+    assert {s.name: s.ran for s in report.steps}["merge"]
+    after = _segments(_dataset(backend))
+    assert all(after[name] < count for name, count in before.items() if count > 2)
+
+
+def test_each_step_sees_the_previous_step(backend: EmbeddedBackend) -> None:
+    _write_batches(backend, 4)
+    policy = MaintenancePolicy(
+        retention_seconds=300, merge_segments_above=0, compact_fragments_above=1
+    )
+    report = backend.maintain(TABLE, policy)
+    assert all(step.ran and step.error is None for step in report.steps)
+    # The report and the handle are at the version the last step made, and
+    # compaction kept the rows the index step had just indexed.
+    assert report.version_after == _dataset(backend).version
+    assert report.version_after == backend.version(TABLE)
+    assert report.unindexed_before > 0 and report.unindexed_after == 0
+
+
+def test_failed_step_does_not_stop_later_steps(
+    backend: EmbeddedBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    _write_batches(backend, 4)
+    optimizer = sys.modules["lance.dataset"].DatasetOptimizer
+
+    def broken(self: Any, *args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the index step failed")
+
+    monkeypatch.setattr(optimizer, "optimize_indices", broken)
+    policy = MaintenancePolicy(
+        retention_seconds=300, merge_segments_above=0, compact_fragments_above=1
+    )
+    report = backend.maintain(TABLE, policy)
+    steps = {step.name: step for step in report.steps}
+    assert steps["index"].error == "RuntimeError"
+    assert steps["compact"].ran and steps["compact"].error is None
+    assert steps["cleanup"].ran and steps["cleanup"].error is None
+    assert not report.interrupted
