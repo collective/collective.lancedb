@@ -196,3 +196,18 @@ def test_object_without_any_site_is_logged(
         setSite(current)
     assert outbox.pending_count() == pending
     assert any("no site for a changed object" in r.getMessage() for r in caplog.records)
+
+
+def test_role_none_still_enqueues(portal: Any) -> None:
+    from pathlib import Path
+
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+
+    # A process that neither searches nor writes still records the work:
+    # the writer elsewhere takes it.
+    with use_settings(Settings(role=Role.NONE, uri=None, client_home=Path("/tmp"))):
+        document = api.content.create(container=portal, type="Document", id="doc")
+        processQueue()
+    assert kinds(portal, document.UID()) == ["upsert"]

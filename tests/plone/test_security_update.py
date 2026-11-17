@@ -219,3 +219,97 @@ def test_folder_security_change_enqueues_children_as_security_updates(
             "user:bob"
             in row_of(backend, portal, child.UID())["allowed_roles_and_users"]
         )
+
+
+def test_security_update_after_dead_upsert_writes_full_row_or_leaves_acl_unchanged(
+    functional: Any, portal: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.indexing import plone as indexing_plone
+
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    settle(worker, portal)
+    before = row_of(backend, portal, uid)["allowed_roles_and_users"]
+    # The text changes and cannot be written: the upsert dies.
+    document.title = "After"
+    document.reindexObject()
+    transaction.commit()
+    outbox = get_outbox(portal)
+    (work,) = outbox.claim(10, now=10**18)
+    assert not outbox.retry(work, now=10**18, error="ValueError", max_attempts=1)
+    transaction.commit()
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("the text still cannot be extracted")
+
+    monkeypatch.setattr(indexing_plone, "extract_document", broken)
+    roles = dict(document.__ac_local_roles__ or {})
+    roles["bob"] = ["Reader"]
+    document.__ac_local_roles__ = roles
+    document.reindexObjectSecurity()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    # Written with the text or not at all: the old text never gets the new ACL.
+    assert row_of(backend, portal, uid)["allowed_roles_and_users"] == before
+    assert get_outbox(portal).body_unsettled([uid]) == frozenset({uid})
+
+
+def test_security_reindex_does_not_call_searchable_text(
+    functional: Any, portal: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.indexing import plone as indexing_plone
+
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    document = api.content.create(container=portal, type="Document", id="doc")
+    transaction.commit()
+    settle(worker, portal)
+    read: list[str] = []
+    value = indexing_plone._value
+
+    def counting(wrapper: Any, name: str) -> Any:
+        read.append(name)
+        return value(wrapper, name)
+
+    monkeypatch.setattr(indexing_plone, "_value", counting)
+    roles = dict(document.__ac_local_roles__ or {})
+    roles["bob"] = ["Reader"]
+    document.__ac_local_roles__ = roles
+    document.reindexObjectSecurity()
+    transaction.commit()
+    settle(worker, portal)
+    assert "allowedRolesAndUsers" in read
+    assert "SearchableText" not in read
+    document.title = "Edited"  # the control: a text change reads it
+    document.reindexObject()
+    transaction.commit()
+    settle(worker, portal)
+    assert "SearchableText" in read
+
+
+def test_security_update_of_missing_row_is_completed(
+    functional: Any, portal: Any, tmp_path: Path
+) -> None:
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    settle(worker, portal)
+    table = backend._tables[active_table(portal)]
+    table.rows = [row for row in table.rows if row["uid"] != uid]  # row gone
+    roles = dict(document.__ac_local_roles__ or {})
+    roles["bob"] = ["Reader"]
+    document.__ac_local_roles__ = roles
+    document.reindexObjectSecurity()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    states = get_outbox(portal).count_states()
+    assert (states["pending"], states["dead"]) == (0, 0)  # done, not retried
+    assert worker.status().skipped_missing == 1
+    assert backend.row_states(active_table(portal), [uid]) == {}
