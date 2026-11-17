@@ -98,6 +98,44 @@ def add_jobs(address: tuple[str, int], uids: list[str]) -> None:
         db.close()
 
 
+def report(cluster: Cluster, backend: Any, table: Any, uids: list[str]) -> str:
+    """What the cluster looks like when the test gives up waiting."""
+    import transaction
+
+    from collective.lancedb.indexing import lease
+
+    db = connect(cluster.address)
+    manager = transaction.TransactionManager()
+    connection = db.open(transaction_manager=manager)
+    try:
+        held = lease.read(db)
+        outbox = connection.root()["sites"][SITE]["outbox"]
+        states = outbox.count_states()
+        pending = sorted(
+            record["uid"]
+            for record in outbox.jobs.values()
+            if record["state"] == "pending"
+        )
+    finally:
+        connection.close()
+        db.close()
+    rows: dict[str, Any] = {}
+    if backend.table_exists(table):
+        backend.refresh(table)
+        rows = backend.row_states(table, uids)
+    missing = sorted(set(uids) - set(rows))
+    lines = [
+        f"now={time.time():.2f}",
+        f"lease={held}",
+        f"outbox states={states} pending uids={pending[:10]} ({len(pending)})",
+        f"rows={len(rows)} missing={missing[:10]} ({len(missing)})",
+    ]
+    for name, process in cluster.processes.items():
+        tail = cluster.lines(name)[-3:]
+        lines.append(f"{name}: returncode={process.poll()} last={tail}")
+    return "\n".join(lines)
+
+
 def make_cluster(tmp_path: Path, ttl: float) -> Iterator[Cluster]:
     import transaction
     import ZEO
@@ -202,8 +240,15 @@ def test_all_jobs_written_once_no_duplicates(short_lease: Cluster) -> None:
         time.sleep(0.3)
     # Hand over in the middle.
     holder = "a" if cluster.holding("a") else "b"
+    stopped = time.time()
     cluster.processes[holder].send_signal(signal.SIGTERM)
-    cluster.processes[holder].wait(15)
+    try:
+        cluster.processes[holder].wait(15)
+    except subprocess.TimeoutExpired:
+        cluster.processes[holder].send_signal(signal.SIGUSR1)
+        time.sleep(1)
+        stacks = (cluster.logs / f"{holder}.jsonl.stacks").read_text()
+        pytest.fail(f"{holder} did not end after SIGTERM; its stacks:\n{stacks}")
     for start in range(100, 200, 10):
         add_jobs(cluster.address, uids[start : start + 10])
         time.sleep(0.3)
@@ -216,6 +261,10 @@ def test_all_jobs_written_once_no_duplicates(short_lease: Cluster) -> None:
         backend.refresh(table)
         return set(backend.row_states(table, uids)) == set(uids)
 
-    assert cluster.wait_until(all_written, 60)
+    if not cluster.wait_until(all_written, 60):
+        pytest.fail(
+            f"not all rows written; SIGTERM to {holder} at {stopped:.2f}\n"
+            + report(cluster, backend, table, uids)
+        )
     assert backend.find_duplicate_uids(table, limit=10).uids == ()
     assert backend.count_rows(table) == len(uids)

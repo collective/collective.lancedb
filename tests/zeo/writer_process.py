@@ -3,14 +3,16 @@ the worker against a real LanceDB directory until SIGTERM.
 
     python writer_process.py <host:port> <lancedb dir> <ttl> <log file>
 
-Every tick appends one JSON line: the time, whether the worker holds the
-lease, and how many rows it wrote so far. The SIGTERM handler is the one
-the product installs.
+The worker ticks in its own thread; every 0.1 s the main thread appends
+one JSON line: the time, whether the worker holds the lease, and how many
+rows it wrote so far. The SIGTERM handler is the one the product installs.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import json
+import signal
 import sys
 import time
 from collections.abc import Iterator
@@ -113,11 +115,18 @@ def main() -> int:
         worker.stop()
 
     install_sigterm(stop)
+    # The test asks for the stacks (SIGUSR1) when this process does not end.
+    stacks = open(f"{log}.stacks", "w", encoding="utf-8")  # noqa: SIM115
+    faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
     with open(log, "a", encoding="utf-8") as out:
         out.write(json.dumps({"t": time.time(), "event": "start"}) + "\n")
         out.flush()
+        # As in a Zope process: the worker ticks in its own thread and the
+        # main thread only gets the signal. A SIGTERM handler that releases
+        # the lease while the same thread is inside a ZEO commit deadlocks
+        # on the client's commit lock.
+        worker.start()
         while not stopping["now"]:
-            worker.tick()
             status = worker.status()
             out.write(
                 json.dumps(
