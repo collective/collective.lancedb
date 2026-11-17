@@ -1,0 +1,35 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.14.10"
+  },
+  "make_ci_exit": 0,
+  "pass": true,
+  "probe": "s6-plone-6.2-python-3.14",
+  "python_of_the_environment": "3.14.10",
+  "versions": {
+    "Products.CMFPlone": "6.2.2",
+    "Products.ZCatalog": "7.4",
+    "lance-namespace": "0.13.0",
+    "lancedb": "0.41.0",
+    "numpy": "2.5.4",
+    "plone.distribution": "4.0.0",
+    "plone.exportimport": "2.1.0",
+    "plone.restapi": "10.0.4",
+    "pyarrow": "26.0.1",
+    "pydantic": "2.14.3",
+    "pylance": "14.0.2",
+    "pytest": "9.1.1",
+    "pytest-cov": "7.1.0",
+    "pytest-plone": "1.1.0",
+    "setuptools": "81.0.0",
+    "zope.pytestlayer": "9.2"
+  }
+}

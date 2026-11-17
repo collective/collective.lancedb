@@ -27,6 +27,25 @@ case "$probe" in
     done
     "${run[@]}" probes/s5_fsync.py --summarize "$work"
     ;;
+  s7)
+    # One supported combination (S7_SERIES) with the adopted pair installed:
+    # make ci, then the resolved versions.
+    status=0
+    make --no-print-directory ci PLONE_SERIES="$S7_SERIES" || status=$?
+    venv="$(make --no-print-directory -s print-venv PLONE_SERIES="$S7_SERIES")"
+    plone="$(make --no-print-directory -s print-plone-version PLONE_SERIES="$S7_SERIES")"
+    "$venv/bin/python" probes/env_versions.py "s7-plone-$plone" "$status"
+    exit "$status"
+    ;;
+  s6)
+    # Python 3.14 with Plone 6.2: make ci, the resolved versions, then S1/S2.
+    status=0
+    make --no-print-directory ci PLONE_SERIES=6.2 PYTHON_VERSION=3.14 || status=$?
+    .venv/bin/python probes/env_versions.py "s6-plone-6.2-python-3.14" "$status"
+    PYTHON_VERSION=3.14 "$uv" run --project probes --group "pair-$pair" --python 3.14 \
+      python probes/s1_behaviours.py --name s6-s1-s2-python-3.14 || status=$?
+    exit "$status"
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;
