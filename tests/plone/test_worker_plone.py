@@ -248,3 +248,21 @@ def test_build_cursor_reads_uid_index(
     uids = {document.UID() for document in created} | {portal.UID()}
     rows = backend.row_states(active_table(portal), sorted(uids))
     assert {document.UID() for document in created} <= set(rows)
+
+
+def test_session_restores_the_previous_security_manager(
+    functional: Any, portal: Any
+) -> None:
+    from AccessControl.SecurityManagement import getSecurityManager
+
+    before = getSecurityManager().getUser().getId()
+    source = PloneSiteSource()
+    connection = functional["zodbDB"].open()
+    try:
+        (site_id,) = source.site_ids(connection)
+        with source.open(connection, site_id):
+            # Inside, the system user reads every document.
+            assert getSecurityManager().getUser().getId() != before
+        assert getSecurityManager().getUser().getId() == before
+    finally:
+        connection.close()
