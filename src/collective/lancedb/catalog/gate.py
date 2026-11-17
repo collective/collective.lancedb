@@ -85,6 +85,18 @@ def search_gate(site: Any | None) -> Gate:
     return Gate(handle, None, notice)
 
 
+def table_present(site: Any) -> bool:
+    """Whether the site's table exists, for an administrator's check; any
+    backend error counts as no table."""
+    try:
+        handle = _open_for_search(site)
+        return bool(handle.backend.table_exists(handle.table))
+    except ConflictError:
+        raise
+    except Exception:
+        return False
+
+
 def fresh_pending(site: Any) -> bool:
     """Whether the site's manifest says the table is being rebuilt from
     empty. A site without a manifest is not."""
