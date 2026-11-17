@@ -139,7 +139,7 @@ class Session:
         return uids[:limit]
 
     def on_table_created(self) -> None:
-        return None
+        self.calls.append(f"table_created:{self.site_id}")
 
     def on_build_finished(self) -> None:
         self.calls.append("finished")
@@ -960,3 +960,149 @@ def test_request_stop_only_sets_the_flag(world: World) -> None:
     assert worker.status().holds_lease
     assert not worker.stopped.is_set()
     assert len(world.db.connectionDebugInfo()) == connections_before
+
+
+# -- spec 02 10: one apply per site, the lease and the sweep, table marks ------
+
+
+class CountingApply(FakeBackend):
+    def __init__(self) -> None:
+        super().__init__()
+        self.applies: list[TableName] = []
+
+    def apply(self, table: TableName, batch: Any) -> Any:
+        self.applies.append(table)
+        return super().apply(table, batch)
+
+
+def test_tick_is_one_apply_per_site(world: World) -> None:
+    backend = CountingApply()
+    world.backend = backend
+    put_docs(world, "/a", 5)
+    request_build(world, "/a")
+    for uid in ("e1", "e2", "e3"):
+        world.save("/a", uid)
+        world.save("/b", uid)
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    ticks = 0
+    while worker.tick():
+        ticks += 1
+        # Jobs and the build's page of a site go in one write.
+        assert sorted(backend.applies) == sorted(set(backend.applies))
+        backend.applies.clear()
+    assert ticks >= 4  # several ticks, each with work of both kinds
+    assert world.read("/a")["outbox"].build_progress() is None
+
+
+def test_no_sweep_or_flush_after_lease_lost(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    swept: list[str] = []
+    sweep, flush = Outbox.sweep, Outbox.flush_build_retries
+
+    def recording_sweep(self: Outbox, **kwargs: Any) -> Any:
+        swept.append("sweep")
+        return sweep(self, **kwargs)
+
+    def recording_flush(self: Outbox, **kwargs: Any) -> Any:
+        swept.append("flush")
+        return flush(self, **kwargs)
+
+    monkeypatch.setattr(Outbox, "sweep", recording_sweep)
+    monkeypatch.setattr(Outbox, "flush_build_retries", recording_flush)
+    worker = world.worker()
+    world.save("/a", "u0")
+    worker.tick()  # the table exists
+    swept.clear()
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+
+    def lose_the_lease(work: Work) -> None:
+        world.clock.now = T0 + 45  # less than the write margin left
+        manager = transaction.TransactionManager()
+        connection = world.db.open(transaction_manager=manager)
+        connection.root()[lease.LEASE_KEY] = PersistentMapping(
+            {"owner": "another-process", "until": T0 + 500, "acquired_at": T0}
+        )
+        manager.commit()
+        connection.close()
+
+    world.sites.hook = lose_the_lease
+    worker.tick()
+    assert swept == []
+    assert not worker.status().holds_lease
+
+
+def table_marks(world: World) -> list[str]:
+    return [c for c in world.sites.calls if c == "table_created:/a"]
+
+
+def conflict_on(world: World, *uids: str) -> None:
+    """The ticks writing these uids conflict once each."""
+    left = list(uids)
+
+    def hook(work: Work) -> None:
+        if work.uid in left:
+            left.remove(work.uid)
+            bump_epoch_elsewhere(world)
+
+    world.sites.hook = hook
+
+
+def test_on_table_created_again_after_an_aborted_tick(world: World) -> None:
+    world.save("/a", "u1")
+    conflict_on(world, "u1")
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().conflicts == 1
+    assert len(table_marks(world)) == 1
+    worker.tick()  # the mark of the aborted tick went with it
+    assert len(table_marks(world)) == 2
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+def test_on_table_created_is_called_until_its_commit_succeeds(world: World) -> None:
+    world.save("/a", "u1")
+    world.save("/a", "u2")
+    world.sites.calls.clear()
+    left = ["first", "second"]
+
+    def hook(work: Work) -> None:
+        if left and work.uid == "u1":
+            left.pop()
+            bump_epoch_elsewhere(world)
+
+    world.sites.hook = hook
+    worker = world.worker()
+    for _ in range(3):
+        worker.tick()
+    assert worker.status().conflicts == 2
+    assert len(table_marks(world)) == 3
+
+
+def test_on_table_created_stops_after_a_committed_tick(world: World) -> None:
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    assert len(table_marks(world)) == 1
+    for uid in ("u2", "u3"):
+        world.save("/a", uid)
+        worker.tick()
+    assert len(table_marks(world)) == 1
+    assert set(world.rows("/a", "u2", "u3")) == {"u2", "u3"}
+
+
+def test_aborted_commit_undoes_finish_and_notifies_again(world: World) -> None:
+    uids = put_docs(world, "/a", 3)
+    request_build(world, "/a")
+    conflict_on(world, uids[-1])  # the tick that reads the last page
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().conflicts == 1
+    # Notified inside the aborted transaction: the finish was undone.
+    assert build_calls(world) == ["finished"]
+    assert world.read("/a")["outbox"].build_progress() is not None
+    worker.tick()
+    assert build_calls(world) == ["finished", "finished"]
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert set(world.rows("/a", *uids)) == set(uids)
