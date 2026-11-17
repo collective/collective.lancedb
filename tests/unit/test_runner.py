@@ -250,3 +250,18 @@ def test_verified_pair_logs_nothing(
         runner.on_database_opened(Event())
     assert startup_logs(caplog, logging.WARNING) == []
     assert startup_logs(caplog, logging.ERROR) == []
+
+
+def test_database_opened_does_not_start_worker_or_open_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.backend import shared
+
+    def no_backend(root: Any) -> Any:
+        raise AssertionError("the database opened event must not open LanceDB")
+
+    monkeypatch.setattr(shared, "get_backend", no_backend)
+    with use_settings(settings(Role.WRITER)):
+        runner.on_database_opened(Event())
+    assert StubWorker.started == 0
+    assert shared.peek_backend() is None
