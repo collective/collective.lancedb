@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   ci:
-    name: Plone ${{ matrix.series }}
+    name: Plone ${{ matrix.series }} / Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -36,11 +36,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Only the combinations that are claimed as supported. The Plone
-        # patch and the Python version of each series come from the Makefile.
-        series: ["6.2", "6.1", "6.0"]
+        # Exactly the combinations that are claimed as supported
+        # (SUPPORTED_COMBINATIONS in the Makefile; a test checks it). The
+        # Plone patch of each series comes from the Makefile.
+        include:
+          - { series: "6.2", python: "3.13" }
+          - { series: "6.2", python: "3.14" }
+          - { series: "6.1", python: "3.12" }
+          - { series: "6.0", python: "3.11" }
     env:
       PLONE_SERIES: ${{ matrix.series }}
+      PYTHON_VERSION: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -51,9 +57,9 @@ jobs:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-          key: uv-${{ matrix.series }}-${{ hashFiles('Makefile', 'pyproject.toml', 'uv.lock', 'mx.ini', 'series/**') }}
+          key: uv-${{ matrix.series }}-${{ matrix.python }}-${{ hashFiles('Makefile', 'pyproject.toml', 'uv.lock', 'mx.ini', 'series/**') }}
           restore-keys: |
-            uv-${{ matrix.series }}-
+            uv-${{ matrix.series }}-${{ matrix.python }}-
 
       - run: make ci-setup
       - run: make lint
