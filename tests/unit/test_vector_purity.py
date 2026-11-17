@@ -1,0 +1,45 @@
+"""The model-free vector modules import no Plone and no embedding library."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+VECTOR = (
+    Path(__file__).resolve().parents[2] / "src" / "collective" / "lancedb" / "vector"
+)
+PURE = ["chunker.py", "embedding.py", "hybrid.py", "interfaces.py", "service.py"]
+FORBIDDEN = (
+    "plone",
+    "Products",
+    "zope",
+    "Zope2",
+    "OFS",
+    "fastembed",
+    "onnxruntime",
+    "tokenizers",
+    "numpy",
+    "lancedb",
+    "pyarrow",
+)
+
+
+def imported_modules(path: Path) -> set[str]:
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative imports are not used here"
+            names.add(node.module or "")
+    return names
+
+
+@pytest.mark.parametrize("name", PURE)
+def test_pure_vector_modules_import_no_framework(name: str) -> None:
+    modules = imported_modules(VECTOR / name)
+    assert modules, name
+    for module in modules:
+        assert module.split(".")[0] not in FORBIDDEN, (name, module)
