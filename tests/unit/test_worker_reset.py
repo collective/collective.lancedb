@@ -89,27 +89,31 @@ def test_held_site_does_not_call_begin_tick(world: World) -> None:  # noqa: F811
     assert a_calls(world).count("begin_tick") == 1
 
 
-def test_held_site_still_runs_after_commit(world: World) -> None:  # noqa: F811
+def test_held_site_still_commits_takes_requests_and_runs_after_commit(
+    world: World,  # noqa: F811
+) -> None:
     seen = given(world)
     world.save("/a", "u1")
-    mark(world, held="rebuild", requests=("drop_unused",))
+    mark(
+        world,
+        held="rebuild",
+        requests=("drop_unused", "optimize", "scan_duplicates", "vector_rebuild"),
+    )
     world.sites.fail.add("/b")
     world.worker().tick()
     # The rebuild advances in after_commit, also while writes are held.
     assert [kwargs["requested"] for kwargs in seen] == [frozenset({"drop_unused"})]
-    assert site(world)["outbox"].stats().pending == 1
-
-
-def test_held_site_takes_requests(world: World) -> None:  # noqa: F811
-    mark(world, held="schema_mismatch", requests=("optimize", "scan_duplicates"))
-    world.worker().tick()
-    assert site(world)["requests"] == ()
+    assert site(world)["requests"] == ()  # taken, and the take committed
     results = site(world)["results"]
     assert ("optimize", True, "scheduled") in results
     assert ("scan_duplicates", True, "scheduled") in results
+    assert ("vector_rebuild", False, "not_in_this_version") in results
+    assert site(world)["outbox"].stats().pending == 1
 
 
-def test_held_site_commits_its_tick(world: World) -> None:  # noqa: F811
+def test_held_site_does_not_call_begin_tick_but_commits(
+    world: World,  # noqa: F811
+) -> None:
     def edit(session: Any, now_us: int) -> None:
         raise AssertionError("begin_tick is not called while writes are held")
 
@@ -117,6 +121,16 @@ def test_held_site_commits_its_tick(world: World) -> None:  # noqa: F811
     world.sites.begin = edit
     world.worker().tick()
     assert ("vector_rebuild", False, "not_in_this_version") in site(world)["results"]
+
+
+def test_scan_duplicates_runs_on_held_site(world: World) -> None:  # noqa: F811
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    mark(world, held="columns", requests=("scan_duplicates",))
+    worker.tick()
+    scan = worker.status().last_duplicate_scan
+    assert scan is not None and scan.table == TABLE
 
 
 def test_held_site_is_swept(
@@ -139,7 +153,42 @@ def test_held_site_is_swept(
     assert swept == [None]  # a step of the round, as on a tick without work
 
 
-def test_held_table_is_maintained_only_after_the_switch(
+def test_optimize_request_on_held_site_is_scheduled_and_runs_after_release(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=3600))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()
+    mark(world, held="schema", requests=("optimize",))
+    worker.tick()
+    assert ("optimize", True, "scheduled") in site(world)["results"]
+    assert backend.unindexed_rows(TABLE) > 0  # asked for, kept for later
+    mark(world, held=None)
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) == 0
+
+
+def test_no_maintenance_of_active_table_while_held(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=2, optimize_max_age=60))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()  # one row: not due yet
+    assert backend.unindexed_rows(TABLE) > 0
+    mark(world, held="rebuild")
+    world.save("/a", "u2")
+    world.clock.now += 61  # due by rows and by age alike
+    worker.tick()
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) > 0
+    assert site(world)["outbox"].stats().pending == 1
+
+
+def test_optimize_after_switch_targets_the_new_active_table(
     world: World,  # noqa: F811
     backend: Recording,
 ) -> None:
@@ -149,10 +198,15 @@ def test_held_table_is_maintained_only_after_the_switch(
     worker.tick()
     mark(world, held="rebuild", requests=("optimize",))
     worker.tick()
-    assert backend.unindexed_rows(TABLE) > 0  # asked for, kept for later
-    mark(world, held=None)
+    mark(world, held=None, table=NEW)  # the rebuild switched to its table
+    world.save("/a", "u2")
     worker.tick()
-    assert backend.unindexed_rows(TABLE) == 0
+    assert backend.unindexed_rows(NEW) == 0  # the request went to the new table
+    assert backend.unindexed_rows(TABLE) > 0  # the old one is not maintained
+    world.save("/a", "u3")
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) > 0
+    assert backend.unindexed_rows(NEW) > 0  # one request, one maintenance
 
 
 # -- the reset-only tick ---------------------------------------------------------

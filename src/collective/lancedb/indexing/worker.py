@@ -303,6 +303,9 @@ class IndexWorker:
         self._duplicate_scan_left: set[str] | None = None
         #: Sites whose administrator asked for a duplicate scan.
         self._scan_requested: set[str] = set()
+        #: Sites whose administrator asked for maintenance. The table is
+        #: chosen when it can run: after a switch, the new active table.
+        self._optimize_requested: set[str] = set()
         #: Set when a keepalive given to after_commit was lost or exceeded:
         #: the rest of the tick writes nothing.
         self._halted = False
@@ -649,7 +652,7 @@ class IndexWorker:
                     upkeep_settings = session.upkeep_settings()
                     if held is None:
                         session.begin_tick(int(self.clock() * 1_000_000))
-                    requested = self._take_requests(session, site_id, table)
+                    requested = self._take_requests(session, site_id)
                     if held is None:
                         worked, rows = self._write_site(session, backend, limit)
                     else:
@@ -699,7 +702,10 @@ class IndexWorker:
         # are maintained once optimize_max_age passes (spec 03 5.1).
         if self._lease is not None and not self._halted and held is None:
             # A held table is not maintained: an optimize asked for meanwhile
-            # waits in the schedule until writing goes on.
+            # waits until writing goes on.
+            if site_id in self._optimize_requested:
+                self._optimize_requested.discard(site_id)
+                self.upkeep.request(table)
             self._after_commit(
                 connection, manager, site_id, backend, table, rows, upkeep_settings
             )
@@ -877,9 +883,7 @@ class IndexWorker:
                 raise
         logger.warning("the results of requests not run could not be written")
 
-    def _take_requests(
-        self, session: SiteSession, site_id: str, table: TableName
-    ) -> frozenset[str]:
+    def _take_requests(self, session: SiteSession, site_id: str) -> frozenset[str]:
         """The administrator's requests, at the start of a tick that takes
         work (never in a reset tick: taking them removes them). Returns
         those that ``after_commit`` runs; their results are written there."""
@@ -889,7 +893,7 @@ class IndexWorker:
                 requested.add(action)
                 continue
             if action == "optimize":
-                self.upkeep.request(table)
+                self._optimize_requested.add(site_id)
             elif action == "scan_duplicates":
                 self._scan_requested.add(site_id)
             else:
