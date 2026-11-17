@@ -55,6 +55,24 @@ def declare(reason: str) -> None:
         response.setHeader("Cache-Control", NO_STORE)
 
 
+def keep_no_store(event: Any) -> None:
+    """Subscriber of the response's last step before commit: put no-store
+    back when a reason was declared.
+
+    plone.app.caching rewrites Cache-Control at the same step (with a
+    caching proxy, "max-age=0, must-revalidate, private"); this subscriber
+    is registered after it, so the answer still is not stored.
+    """
+    request = getattr(event, "request", None)
+    if request is None or not declared(request):
+        return
+    response = request.response
+    cache_control = response.getHeader("Cache-Control") or ""
+    if NO_STORE not in cache_control:
+        value = f"{cache_control}, {NO_STORE}" if cache_control else NO_STORE
+        response.setHeader("Cache-Control", value)
+
+
 @contextmanager
 def collected() -> Iterator[list[str]]:
     """The reasons declared inside the block, in this thread. Blocks nest;

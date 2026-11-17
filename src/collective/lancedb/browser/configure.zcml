@@ -12,4 +12,11 @@
       permission="zope2.View"
       />
 
+  <!-- After plone.app.caching rewrites Cache-Control: an answer declared
+       unavailable keeps no-store. -->
+  <subscriber
+      for="ZPublisher.interfaces.IPubBeforeCommit"
+      handler="collective.lancedb.declare.keep_no_store"
+      />
+
 </configure>
