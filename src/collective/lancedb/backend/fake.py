@@ -331,6 +331,8 @@ class FakeBackend:
         schema = chunks_schema(require_dimension(dimension))
         with self._lock:
             existing = self._tables.get(table)
+            if existing is not None:
+                self._chunks(table)
             version = existing.version + 1 if existing is not None else 1
             self._tables[table] = _Table(schema=schema, version=version)
 

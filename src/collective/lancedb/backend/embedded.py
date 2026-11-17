@@ -12,6 +12,7 @@ adds a second row for the uid.
 
 from __future__ import annotations
 
+import contextlib
 import random
 import threading
 import time
@@ -621,6 +622,10 @@ class EmbeddedBackend:
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
         schema = chunks_schema(require_dimension(dimension))
         with self._write_lock:
+            # Only a chunks table is overwritten, never another table that
+            # was named by mistake.
+            with contextlib.suppress(TableMissing):
+                self._dimension(self._writer(table), table)
             try:
                 self._uri.mkdir(parents=True, exist_ok=True)
                 connection = self._connect()
@@ -729,8 +734,8 @@ class EmbeddedBackend:
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]
     ) -> dict[str, str]:
+        self._dimension(self._handle(table), table)
         if not uids:
-            self._dimension(self._handle(table), table)
             return {}
         where = _uid_clause(uids)
         return generations_by_uid(

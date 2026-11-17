@@ -209,6 +209,36 @@ def test_reset_table_is_seen_after_refresh(tmp_path: Path) -> None:
     backend.close()
 
 
+def indexed_columns(backend: EmbeddedBackend) -> dict[str, str]:
+    return {
+        column: str(config.index_type)
+        for config in backend._handle(CHUNKS).list_indices()
+        for column in config.columns
+    }
+
+
+def test_reset_chunks_table_recreates_scalar_indexes(tmp_path: Path) -> None:
+    backend = backend_with(tmp_path, 3, ["a"])
+    before = indexed_columns(backend)
+    assert set(before) == {spec.column for spec in CHUNKS_INDEX_PLAN}
+    backend.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set("a", [[1, 0, 0]])])
+    # Overwriting a table drops its indexes; the reset puts them back, for
+    # the same dimension and for another one.
+    for dimension in (3, 5):
+        backend.reset_chunks_table(CHUNKS, dimension)
+        assert indexed_columns(backend) == before
+        assert backend.count_chunks(CHUNKS) == 0
+    # Also for a table that the reset creates.
+    other = chunks_table_name("/other")
+    backend.reset_chunks_table(other, 3)
+    assert {
+        column
+        for config in backend._handle(other).list_indices()
+        for column in config.columns
+    } == set(before)
+    backend.close()
+
+
 def test_search_after_maintenance_unchanged(tmp_path: Path) -> None:
     randomness = random.Random(7)
     uids = [f"doc{number:02d}" for number in range(30)]

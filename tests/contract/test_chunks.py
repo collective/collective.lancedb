@@ -144,19 +144,37 @@ def test_ensure_chunks_table_refuses_another_dimension(
     for dimension in (0, -1, True, 3.0):
         with pytest.raises(ValueError):
             harness.backend.ensure_chunks_table(chunks, dimension)
-    # The chunk calls do not work on a documents table by accident.
+
+
+def test_chunk_calls_on_a_documents_table_raise_schema_mismatch(
+    harness: Any, chunks: Any
+) -> None:
+    backend = harness.backend
+    documents = harness.table
     harness.write(harness.record("u1"))
-    for call in (
-        lambda: harness.backend.delete_chunks(harness.table, ["u1"]),
-        lambda: harness.backend.count_chunks(harness.table),
-        lambda: harness.backend.chunk_generations(harness.table, []),
-        lambda: harness.backend.search_vector(
-            harness.table, everything(harness), X, limit=1
+    version = backend.refresh(documents)
+    calls = [
+        lambda: backend.ensure_chunks_table(documents, DIMENSION),
+        lambda: backend.reset_chunks_table(documents, DIMENSION),
+        lambda: backend.replace_chunk_sets(
+            documents, documents, [chunk_set(harness, "u1", 1, [X])]
         ),
-    ):
+        lambda: backend.replace_chunk_sets(documents, documents, []),
+        lambda: backend.delete_chunks(documents, ["u1"]),
+        lambda: backend.update_chunk_filters(documents, [harness.filters("u1", 2)]),
+        lambda: backend.update_chunk_filters(documents, []),
+        lambda: backend.chunk_generations(documents, ["u1"]),
+        lambda: backend.chunk_generations(documents, []),
+        lambda: backend.count_chunks(documents),
+        lambda: backend.search_vector(documents, everything(harness), X, limit=1),
+    ]
+    for call in calls:
         with pytest.raises(SchemaMismatch):
             call()
-    assert harness.backend.count_rows(harness.table) == 1
+    # Nothing was written to, or removed from, the documents table.
+    assert backend.refresh(documents) == version
+    assert backend.count_rows(documents) == 1
+    assert set(harness.texts("u1")) == {"u1"}
 
 
 def test_reset_chunks_table_empties_and_changes_dimension(
@@ -416,6 +434,56 @@ def test_chunk_generations_by_uid(harness: Any, chunks: Any) -> None:
     assert harness.reader().chunk_generations(chunks, ["u1"]) == {"u1": harness.gen(3)}
 
 
+def add_raw_chunk(harness: Any, table: Any, row: dict[str, Any]) -> None:
+    """Add a chunks row without the contract, as another process could."""
+    backend = harness.backend
+    if hasattr(backend, "uri"):
+        import lancedb
+        import pyarrow as pa
+
+        other = lancedb.connect(str(backend.uri)).open_table(table)
+        other.add(pa.Table.from_pylist([row], schema=chunks_schema(DIMENSION)))
+        backend.refresh(table)
+    else:
+        backend._add_raw_row(table, row)
+
+
+def test_chunk_generations_returns_the_smaller_when_uneven(
+    harness: Any, chunks: Any
+) -> None:
+    backend = harness.backend
+    harness.write(harness.record("u1", 4), harness.record("u2", 4))
+    backend.replace_chunk_sets(
+        chunks,
+        harness.table,
+        [chunk_set(harness, "u1", 4, [X, Y]), chunk_set(harness, "u2", 4, [Z])],
+    )
+    # One chunk of u1 was left behind at an older generation, one is ahead.
+    for index, generation in ((2, 3), (3, 5)):
+        add_raw_chunk(
+            harness,
+            chunks,
+            {
+                "site_id": harness.site_id,
+                "uid": "u1",
+                "generation": harness.gen(generation),
+                "chunk_index": index,
+                "source_start": 0,
+                "source_end": 1,
+                "vector": [0.0, 0.0, 1.0],
+                "allowed_roles_and_users": ["Anonymous"],
+                "effective": None,
+                "expires": None,
+            },
+        )
+    assert backend.count_chunks(chunks) == 5
+    # The oldest: the caller reads it as "not caught up yet".
+    assert backend.chunk_generations(chunks, ["u1", "u2"]) == {
+        "u1": harness.gen(3),
+        "u2": harness.gen(4),
+    }
+
+
 # -- update_chunk_filters -------------------------------------------------------
 
 
@@ -454,6 +522,27 @@ def test_update_chunk_filters_writes_generation_and_skips_newer_rows(
     assert backend.update_chunk_filters(chunks, [harness.filters("u1", 4)]) == 2
     assert backend.update_chunk_filters(chunks, []) == 0
     assert backend.refresh(chunks) == before + 2
+
+
+def test_update_chunk_filters_is_one_commit(harness: Any, chunks: Any) -> None:
+    backend = harness.backend
+    uids = [f"u{number}" for number in range(6)]
+    harness.write(*(harness.record(uid) for uid in uids))
+    backend.replace_chunk_sets(
+        chunks, harness.table, [chunk_set(harness, uid, 1, [X, Y]) for uid in uids]
+    )
+    before = backend.refresh(chunks)
+    written = backend.update_chunk_filters(
+        chunks, [harness.filters(uid, 2, acl=("Editor",)) for uid in uids]
+    )
+    assert written == 12
+    # Six documents, one new version of the table.
+    assert backend.refresh(chunks) == before + 1
+    assert set(backend.chunk_generations(chunks, uids).values()) == {harness.gen(2)}
+    # An update that changes no row writes no version.
+    assert backend.update_chunk_filters(chunks, [harness.filters("u0", 1)]) == 0
+    assert backend.update_chunk_filters(chunks, [harness.filters("none", 9)]) == 0
+    assert backend.refresh(chunks) == before + 1
 
 
 def test_update_chunk_filters_writes_the_dates(harness: Any, chunks: Any) -> None:
