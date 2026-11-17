@@ -11,9 +11,13 @@ MAKEFLAGS += --no-builtin-rules
 
 # --- Supported combination (default: the series that keeps uv.lock) -------
 PLONE_VERSION ?= 6.2.2
-PYTHON_VERSION ?= 3.13
 PLONE_SERIES := $(word 1,$(subst ., ,$(PLONE_VERSION))).$(word 2,$(subst ., ,$(PLONE_VERSION)))
 LOCKED_SERIES := 6.2
+# Python of each supported combination (override with PYTHON_VERSION=...).
+PYTHON_6.2 := 3.13
+PYTHON_6.1 := 3.12
+PYTHON_6.0 := 3.11
+PYTHON_VERSION ?= $(PYTHON_$(PLONE_SERIES))
 
 # --- Pinned tools ----------------------------------------------------------
 # uv is downloaded and checked against its sha256 so that local runs and CI
@@ -24,11 +28,21 @@ MXDEV_VERSION := 5.4.1
 TOOLS_DIR := .tools
 UV := $(TOOLS_DIR)/bin/uv
 
+ifeq ($(PYTHON_VERSION),)
+$(error Plone $(PLONE_SERIES) is not a supported series)
+endif
+
+# The locked series uses the repository project and uv.lock. The other
+# series get a generated project in .series/<PLONE_VERSION>/ that installs
+# this package from the repository (editable path dependency) and is
+# resolved against that series' constraints; see series/.
 ifeq ($(PLONE_SERIES),$(LOCKED_SERIES))
+SERIES_DIR :=
 VENV := .venv
 SYNC_EXTRAS := --extra test --extra vector
 else
-$(error Plone $(PLONE_SERIES) is not supported yet: only $(LOCKED_SERIES) is set up)
+SERIES_DIR := .series/$(PLONE_VERSION)
+VENV := $(SERIES_DIR)/.venv
 endif
 BIN := $(VENV)/bin
 
@@ -51,8 +65,27 @@ $(UV):
 tools: $(UV) ## Download the pinned uv into .tools/
 
 .PHONY: sync
-sync: tools ## Create or update the environment from the lock file
+ifeq ($(SERIES_DIR),)
+sync: tools ## Create or update the environment (PLONE_VERSION selects the series)
 	@$(UV) sync --locked --python $(PYTHON_VERSION) $(SYNC_EXTRAS)
+else
+# Generated files are overwritten and the lock is re-resolved with
+# --upgrade, so an earlier run in the same directory does not carry over.
+sync: tools
+	@mkdir -p $(SERIES_DIR)
+	@exclude_newer="$$(sed -n 's/^exclude-newer = "\(.*\)"$$/\1/p' pyproject.toml)"; \
+	test -n "$$exclude_newer"; \
+	sed -e "s/@EXCLUDE_NEWER@/$$exclude_newer/" series/pyproject.toml.in > $(SERIES_DIR)/pyproject.toml
+	@cp series/mx.ini.in $(SERIES_DIR)/mx.ini
+	@echo "-c https://dist.plone.org/release/$(PLONE_VERSION)/constraints.txt" > $(SERIES_DIR)/requirements.txt
+	@if [ -f series/pins-$(PLONE_SERIES).txt ]; then echo "-c ../../series/pins-$(PLONE_SERIES).txt" >> $(SERIES_DIR)/requirements.txt; fi
+	@cd $(SERIES_DIR) && ../../$(UV) tool run --from "mxdev[uv]==$(MXDEV_VERSION)" mxdev -c mx.ini > /dev/null
+	@cd $(SERIES_DIR) && UV_PROJECT_ENVIRONMENT=.venv ../../$(UV) lock --upgrade --python $(PYTHON_VERSION)
+	@cd $(SERIES_DIR) && UV_PROJECT_ENVIRONMENT=.venv ../../$(UV) sync --locked --python $(PYTHON_VERSION)
+	@cp $(SERIES_DIR)/uv.lock $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock
+	@# The series must not touch the repository's own project files.
+	@git diff --exit-code --quiet -- pyproject.toml uv.lock || { echo "pyproject.toml or uv.lock changed" >&2; exit 1; }
+endif
 
 .PHONY: install
 install: sync ## Same as sync (no Zope instance is created)
@@ -66,8 +99,22 @@ lock: tools ## Re-create uv.lock from the Plone constraints (the only manual way
 	@$(UV) lock
 
 .PHONY: lock-check
-lock-check: tools ## Fail if uv.lock does not match pyproject.toml
+ifeq ($(SERIES_DIR),)
+lock-check: tools ## Fail if uv.lock does not match pyproject.toml (other series: resolve afresh)
 	@$(UV) lock --check
+else
+lock-check: sync
+	@echo "resolved $(PLONE_VERSION): $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock"
+endif
+
+.PHONY: series-diff
+series-diff: ## Show version changes between two resolved locks (PREV=<file> [CUR=<file>])
+	@test -n "$(PREV)" || { echo "PREV=<resolved lock> is required" >&2; exit 2; }
+	@python3 -c 'import sys, tomllib; \
+	load = lambda p: {x["name"]: x.get("version") for x in tomllib.load(open(p, "rb"))["package"]}; \
+	a, b = load(sys.argv[1]), load(sys.argv[2]); \
+	[print(f"{n}: {a.get(n)} -> {b.get(n)}") for n in sorted(a.keys() | b.keys()) if a.get(n) != b.get(n)]' \
+	"$(PREV)" "$(or $(CUR),$(SERIES_DIR)/resolved-$(PLONE_VERSION).lock)"
 
 # --- Quality ------------------------------------------------------------------
 

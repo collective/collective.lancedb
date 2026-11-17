@@ -1,0 +1,4 @@
+; Generated into .series/<PLONE_VERSION>/ by the Makefile. Do not edit there.
+[settings]
+requirements-in = requirements.txt
+main-package = -e .

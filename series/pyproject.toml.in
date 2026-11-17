@@ -1,0 +1,22 @@
+# Generated into .series/<PLONE_VERSION>/ by the Makefile. Do not edit there.
+#
+# Environment for a supported Plone series that has no committed lock file.
+# The package itself comes from the repository (path dependency, editable);
+# the Plone constraints of the series are written below by mxdev.
+
+[project]
+name = "collective-lancedb-series"
+version = "0"
+requires-python = ">=3.11,<3.14"  # Plone 6.0 and 6.1 do not support Python 3.14
+dependencies = ["collective.lancedb[test]"]
+
+[tool.uv]
+package = false
+managed = true
+exclude-newer = "@EXCLUDE_NEWER@"
+environments = ["sys_platform == 'linux'"]
+# Filled by mxdev from requirements.txt (Plone constraints and series pins).
+constraint-dependencies = []
+
+[tool.uv.sources]
+"collective.lancedb" = { path = "../..", editable = true }
