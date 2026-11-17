@@ -125,8 +125,17 @@ class Shared:
             self.pid = os.getpid()
             self.path = path
 
+    #: Form (q): advance the shared read handle in place instead of swapping.
+    advance_in_place = False
+
     def swap(self) -> float:
         started = time.perf_counter()
+        if self.advance_in_place:
+            self.read.checkout_latest()
+            seconds = time.perf_counter() - started
+            with self.swap_lock:
+                self.swap_seconds.append(seconds)
+            return seconds
         handle = self.conn.open_table(NAME)
         seconds = time.perf_counter() - started
         with self.swap_lock:
@@ -634,6 +643,8 @@ def item_b3(work: Path, form: str) -> dict[str, Any]:
     # Path (1) of the pre-registered handling of a B3 failure: the shared
     # form with limits on the connection's caches.
     SHARED.open(path, CACHE_LIMITS if form == "i-cache" else None)
+    SHARED.advance_in_place = form == "q"
+    retries = {"n": 0}
     search(SHARED.read, 0)
     baseline = settle()
     threads = 4 if form == "iii" else 16
@@ -646,6 +657,18 @@ def item_b3(work: Path, form: str) -> dict[str, Any]:
         if form == "ii":
             connection = lancedb.connect(str(path))
             return search(connection.open_table(NAME), q)
+        if form == "q":
+            # The version may move during the search: compare before and
+            # after, and run it again once if it moved.
+            handle = SHARED.read
+            for _attempt in range(2):
+                before = int(handle.version)
+                got = search(handle, q)
+                if int(handle.version) == before:
+                    return got
+                with lock:
+                    retries["n"] += 1
+            return got
         return search(SHARED.read, q)
 
     def phase(searches: int, rounds: int) -> dict[str, Any]:
@@ -682,6 +705,7 @@ def item_b3(work: Path, form: str) -> dict[str, Any]:
     return {
         "form": form,
         "cache_limits": CACHE_LIMITS if form == "i-cache" else None,
+        "version_retries": retries["n"],
         "threads": threads,
         "searches": counter["n"],
         "baseline": baseline,
@@ -1091,6 +1115,7 @@ ITEMS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "B3-ii": lambda work: item_b3(work, "ii"),
     "B3-iii": lambda work: item_b3(work, "iii"),
     "B3-i-cache": lambda work: item_b3(work, "i-cache"),
+    "B3-q": lambda work: item_b3(work, "q"),
     "B4": item_b4,
     "B4-prime": item_b4_prime,
     "B5a": lambda work: item_b5(work, "a"),
@@ -1155,7 +1180,8 @@ def summarize(work: Path) -> None:
         else "fail"
     )
     forms = {
-        form: results.get(f"B3-{form}", []) for form in ("i", "ii", "iii", "i-cache")
+        form: results.get(f"B3-{form}", [])
+        for form in ("i", "ii", "iii", "i-cache", "q")
     }
     value = {
         form: max((r.get("increase", 0) for r in runs), default=None)

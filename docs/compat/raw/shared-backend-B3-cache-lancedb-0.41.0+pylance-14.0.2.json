@@ -1,0 +1,183 @@
+{
+  "b3_values": {
+    "i": null,
+    "i-cache": 865079296,
+    "ii": null,
+    "iii": null
+  },
+  "build": {
+    "bytes_on_disk": 94416404,
+    "expected_sizes": [
+      6,
+      6,
+      4,
+      8,
+      3,
+      5,
+      6,
+      4,
+      3,
+      7,
+      5,
+      6,
+      5,
+      5,
+      4,
+      3,
+      6,
+      8,
+      4,
+      4,
+      8,
+      3,
+      7,
+      6,
+      6,
+      4,
+      5,
+      6,
+      3,
+      5,
+      8,
+      5,
+      5,
+      6,
+      4,
+      8,
+      4,
+      5,
+      8,
+      5
+    ],
+    "queries": 40,
+    "rows": 100000,
+    "seconds": 6.3
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "shared-backend-B3-cache",
+  "results": {
+    "B3-i-cache": [
+      {
+        "after_2000": {
+          "VmHWM": 624082944,
+          "VmRSS": 611913728
+        },
+        "baseline": {
+          "VmHWM": 203218944,
+          "VmRSS": 203218944
+        },
+        "cache_limits": {
+          "index_cache_size_bytes": 134217728,
+          "metadata_cache_size_bytes": 67108864
+        },
+        "end": {
+          "VmHWM": 986542080,
+          "VmRSS": 962527232
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i-cache",
+        "growth_2000_to_end": 350613504,
+        "hung_threads": 0,
+        "increase": 759308288,
+        "item": "B3-i-cache",
+        "item_seconds": 65.8,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 986542080,
+        "searches": 8000,
+        "seconds": 49.400000000000006,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 646008832,
+          "VmRSS": 639193088
+        },
+        "baseline": {
+          "VmHWM": 201760768,
+          "VmRSS": 201760768
+        },
+        "cache_limits": {
+          "index_cache_size_bytes": 134217728,
+          "metadata_cache_size_bytes": 67108864
+        },
+        "end": {
+          "VmHWM": 1066840064,
+          "VmRSS": 1066840064
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i-cache",
+        "growth_2000_to_end": 427646976,
+        "hung_threads": 0,
+        "increase": 865079296,
+        "item": "B3-i-cache",
+        "item_seconds": 83.2,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1060069376,
+        "searches": 8000,
+        "seconds": 67.4,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 606838784,
+          "VmRSS": 585535488
+        },
+        "baseline": {
+          "VmHWM": 199974912,
+          "VmRSS": 199974912
+        },
+        "cache_limits": {
+          "index_cache_size_bytes": 134217728,
+          "metadata_cache_size_bytes": 67108864
+        },
+        "end": {
+          "VmHWM": 1019236352,
+          "VmRSS": 1019236352
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i-cache",
+        "growth_2000_to_end": 433700864,
+        "hung_threads": 0,
+        "increase": 819261440,
+        "item": "B3-i-cache",
+        "item_seconds": 64.8,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1012113408,
+        "searches": 8000,
+        "seconds": 48.7,
+        "threads": 16,
+        "writer_errors": []
+      }
+    ]
+  },
+  "swap_seconds_p95": 0.0,
+  "swaps_counted": 0,
+  "verdicts": {
+    "B1": "fail",
+    "B2": "fail",
+    "B3": "fail",
+    "B4": "fail",
+    "B4-prime": "fail",
+    "B5": "fail",
+    "B6": "fail",
+    "B7": "fail"
+  }
+}
