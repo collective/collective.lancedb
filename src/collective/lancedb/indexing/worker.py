@@ -646,14 +646,17 @@ class IndexWorker:
                         # Nothing is written to a table found damaged, nor
                         # to a site whose table record is wrong.
                         raise _Abort
-                    if held is not None:
-                        # No work and no build start while a switch waits.
-                        raise _Abort
-                    now_us = int(self.clock() * 1_000_000)
-                    session.begin_tick(now_us)
                     upkeep_settings = session.upkeep_settings()
+                    if held is None:
+                        session.begin_tick(int(self.clock() * 1_000_000))
                     requested = self._take_requests(session, site_id, table)
-                    worked, rows = self._write_site(session, backend, limit)
+                    if held is None:
+                        worked, rows = self._write_site(session, backend, limit)
+                    else:
+                        # No work and no build start while a switch waits
+                        # (spec 02 5.2, 3.1 to 3.8); the requests, the
+                        # commit, the sweep and after_commit still run.
+                        worked, rows = False, 0
             manager.commit()
         except _Abort:
             manager.abort()
@@ -694,7 +697,9 @@ class IndexWorker:
             self._record_interrupted(connection, manager, site_id, requested)
         # Also on ticks without work: rows left unindexed by the last edit
         # are maintained once optimize_max_age passes (spec 03 5.1).
-        if self._lease is not None and not self._halted:
+        if self._lease is not None and not self._halted and held is None:
+            # A held table is not maintained: an optimize asked for meanwhile
+            # waits in the schedule until writing goes on.
             self._after_commit(
                 connection, manager, site_id, backend, table, rows, upkeep_settings
             )
@@ -822,6 +827,15 @@ class IndexWorker:
             if requested:
                 self._record_interrupted(connection, manager, site_id, requested)
             return False
+        except Exception as exc:
+            # A request taken must not vanish without a result: its result
+            # is the error's type (never its message), and the error goes on.
+            manager.abort()
+            if requested:
+                self._record_interrupted(
+                    connection, manager, site_id, requested, detail=type(exc).__name__
+                )
+            raise
         except BaseException:
             manager.abort()
             raise
@@ -842,16 +856,18 @@ class IndexWorker:
         manager: Any,
         site_id: str,
         requested: frozenset[str],
+        *,
+        detail: str = INTERRUPTED,
     ) -> None:
-        """Results for requests handed over but not run: the only write
-        allowed without the lease (a record for the status page; neither
-        LanceDB nor the outbox is touched)."""
+        """Results for requests handed over but not run to the end: the
+        only write allowed without the lease (a record for the status page;
+        neither LanceDB nor the outbox is touched)."""
         for _attempt in range(RESULT_ATTEMPTS):
             manager.begin()
             try:
                 with self.sites.open(connection, site_id) as session:
                     for action in sorted(requested):
-                        session.record_result(action, ok=False, detail=INTERRUPTED)
+                        session.record_result(action, ok=False, detail=detail)
                 manager.commit()
                 return
             except ConflictError:
@@ -859,7 +875,7 @@ class IndexWorker:
             except BaseException:
                 manager.abort()
                 raise
-        logger.warning("the results of interrupted requests could not be written")
+        logger.warning("the results of requests not run could not be written")
 
     def _take_requests(
         self, session: SiteSession, site_id: str, table: TableName

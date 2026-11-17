@@ -89,6 +89,72 @@ def test_held_site_does_not_call_begin_tick(world: World) -> None:  # noqa: F811
     assert a_calls(world).count("begin_tick") == 1
 
 
+def test_held_site_still_runs_after_commit(world: World) -> None:  # noqa: F811
+    seen = given(world)
+    world.save("/a", "u1")
+    mark(world, held="rebuild", requests=("drop_unused",))
+    world.sites.fail.add("/b")
+    world.worker().tick()
+    # The rebuild advances in after_commit, also while writes are held.
+    assert [kwargs["requested"] for kwargs in seen] == [frozenset({"drop_unused"})]
+    assert site(world)["outbox"].stats().pending == 1
+
+
+def test_held_site_takes_requests(world: World) -> None:  # noqa: F811
+    mark(world, held="schema_mismatch", requests=("optimize", "scan_duplicates"))
+    world.worker().tick()
+    assert site(world)["requests"] == ()
+    results = site(world)["results"]
+    assert ("optimize", True, "scheduled") in results
+    assert ("scan_duplicates", True, "scheduled") in results
+
+
+def test_held_site_commits_its_tick(world: World) -> None:  # noqa: F811
+    def edit(session: Any, now_us: int) -> None:
+        raise AssertionError("begin_tick is not called while writes are held")
+
+    mark(world, held="rebuild", requests=("vector_rebuild",))
+    world.sites.begin = edit
+    world.worker().tick()
+    assert ("vector_rebuild", False, "not_in_this_version") in site(world)["results"]
+
+
+def test_held_site_is_swept(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing.outbox import Outbox
+
+    swept: list[Any] = []
+    sweep = Outbox.sweep
+
+    def counting(self: Outbox, **kwargs: Any) -> Any:
+        swept.append(kwargs["keys"])
+        return sweep(self, **kwargs)
+
+    monkeypatch.setattr(Outbox, "sweep", counting)
+    mark(world, held="rebuild")
+    world.sites.fail.add("/b")
+    world.worker().tick()
+    assert swept == [None]  # a step of the round, as on a tick without work
+
+
+def test_held_table_is_maintained_only_after_the_switch(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=3600))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()
+    mark(world, held="rebuild", requests=("optimize",))
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) > 0  # asked for, kept for later
+    mark(world, held=None)
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) == 0
+
+
 # -- the reset-only tick ---------------------------------------------------------
 
 
@@ -108,6 +174,31 @@ def test_table_reset_runs_before_claim_and_after_writes_held(
     worker.tick()  # the work comes in the next tick
     assert backend.applied == [TABLE]
     assert backend.dropped == [TABLE]
+
+
+def test_table_reset_waits_when_little_of_the_lease_is_left(
+    world: World,  # noqa: F811
+    backend: Recording,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.unit.test_worker import Session
+    from tests.unit.test_worker_upkeep import take_lease
+
+    worker = world.worker()
+    worker.tick()  # holds the lease
+    mark(world, fresh_pending=True)
+    needs_reset = Session.table_needs_reset
+
+    def late(self: Session) -> bool:
+        # The lease runs short and another process takes it over.
+        world.clock.now += worker.worker_settings.lease_ttl - 1
+        take_lease(world)
+        return needs_reset(self)
+
+    monkeypatch.setattr(Session, "table_needs_reset", late)
+    worker.tick()
+    assert backend.dropped == []
+    assert site(world)["fresh_pending"] is True
 
 
 def test_table_reset_runs_even_while_writes_are_held(
@@ -326,6 +417,33 @@ def test_restart_between_reset_and_work_waits_for_the_new_table(
     assert backend.applied == []  # nothing to the old target
     worker.tick()
     assert backend.applied == [NEW]
+
+
+def test_restart_before_the_reset_commit_resets_the_new_target(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    world.save("/a", "u1")
+    mark(world, fresh_pending=True)
+    worker = world.worker()
+    restarted: list[bool] = []
+    drop = backend.drop_table
+
+    def restart_meanwhile(table: TableName) -> None:
+        drop(table)
+        if not restarted:
+            # Another build_restart commits before the reset tick does.
+            restarted.append(True)
+            mark(world, table=NEW, fresh_pending=True)
+
+    backend.drop_table = restart_meanwhile  # type: ignore[method-assign]
+    worker.tick()  # the reset of the old target fails to commit
+    assert site(world)["table"] == NEW and site(world)["fresh_pending"] is True
+    worker.tick()  # the new target is reset
+    assert backend.dropped == [TABLE, NEW]
+    assert backend.applied == []
+    worker.tick()
+    assert backend.applied == [NEW]  # never a row to the old target
 
 
 def test_work_tick_rereads_table_and_build_record(
@@ -555,6 +673,62 @@ def test_conflict_in_after_commit_is_aborted_by_the_worker_and_returns_false(
     assert "advanced" not in site(world)
 
 
+def conflicting_results(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    times: int,
+) -> list[int]:
+    """The first ``times`` writes of an interrupted result meet another
+    transaction; returns the attempts made."""
+    from tests.unit.test_worker import Session
+
+    attempts: list[int] = []
+    record = Session.record_result
+
+    def meeting(self: Session, action: str, *, ok: bool, detail: str) -> None:
+        if detail == "interrupted":
+            attempts.append(len(attempts) + 1)
+            if len(attempts) <= times:
+                mark(world, edited=len(attempts))
+        record(self, action, ok=ok, detail=detail)
+
+    monkeypatch.setattr(Session, "record_result", meeting)
+    return attempts
+
+
+def stop_before_after_commit(world: World) -> None:  # noqa: F811
+    given(world)
+    world.save("/a", "u1")
+    mark(world, requests=("drop_unused",))
+    world.sites.fail.add("/b")
+    worker = world.worker()
+    world.sites.hook = lambda work: worker.request_stop()
+    worker.tick()
+
+
+def test_interrupted_result_is_written_again_after_conflicts(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = conflicting_results(world, monkeypatch, times=2)
+    stop_before_after_commit(world)
+    assert attempts == [1, 2, 3]
+    assert ("drop_unused", False, "interrupted") in site(world)["results"]
+
+
+def test_interrupted_result_is_given_up_after_three_conflicts(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    attempts = conflicting_results(world, monkeypatch, times=3)
+    stop_before_after_commit(world)
+    assert attempts == [1, 2, 3]
+    assert "results" not in site(world)  # the status shows what it showed
+    warnings = [r for r in caplog.records if "requests not run" in r.getMessage()]
+    assert len(warnings) == 1
+
+
 def test_conflict_in_after_commit_records_interrupted_for_requested(
     world: World,  # noqa: F811
 ) -> None:
@@ -570,6 +744,24 @@ def test_conflict_in_after_commit_records_interrupted_for_requested(
     results = site(world)["results"]
     assert ("drop_unused", True, "done") not in results  # aborted with it
     assert ("drop_unused", False, "interrupted") in results
+
+
+def test_error_in_after_commit_records_its_type_for_requested(
+    world: World,  # noqa: F811
+) -> None:
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        session.record_result("drop_unused", ok=True, detail="done")
+        raise ValueError("a message that may hold paths")
+
+    world.sites.after = after
+    mark(world, requests=("drop_unused",))
+    worker = world.worker()
+    worker.tick()
+    results = site(world)["results"]
+    assert ("drop_unused", True, "done") not in results  # aborted with it
+    assert ("drop_unused", False, "ValueError") in results
+    assert site(world)["requests"] == ()
+    assert worker.status().last_error == "ValueError"
 
 
 def test_drop_then_failed_commit_leaves_tables_dropped_and_result_interrupted(
