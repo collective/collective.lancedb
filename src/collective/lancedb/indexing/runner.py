@@ -45,7 +45,9 @@ def on_process_starting(event: Any) -> None:
     if current_settings().role is not Role.WRITER:
         return
     atexit.register(stop_worker)
-    install_sigterm(stop_worker)
+    # SIGTERM only asks the worker to stop and waits for its thread to give
+    # the lease back after the current tick; then the process exits.
+    install_sigterm(request_stop_worker, wait=wait_worker_stopped)
 
 
 def on_pub_start(event: Any) -> None:
@@ -82,6 +84,20 @@ def current_worker() -> IndexWorker | None:
     if forked_after_open():
         return None
     return _worker
+
+
+def request_stop_worker() -> None:
+    """For the SIGTERM handler: no lock (the interrupted thread may hold
+    it), no database."""
+    worker = _worker
+    if worker is not None:
+        worker.request_stop()
+
+
+def wait_worker_stopped(timeout: float) -> bool:
+    """For the SIGTERM handler: wait only (no lock, no database)."""
+    worker = _worker
+    return worker is None or worker.stopped.wait(timeout)
 
 
 def stop_worker() -> None:

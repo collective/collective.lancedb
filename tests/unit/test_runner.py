@@ -103,17 +103,20 @@ def test_stop_worker_stops_it() -> None:
     assert runner.current_worker() is None
 
 
-def test_sigterm_handler_stops_then_exits() -> None:
+def test_sigterm_handler_requests_stop_then_exits() -> None:
     previous = signal.getsignal(signal.SIGTERM)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     calls: list[str] = []
     try:
-        assert signals.install_sigterm(lambda: calls.append("stop"))
+        assert signals.install_sigterm(
+            lambda: calls.append("stop"),
+            wait=lambda timeout: calls.append(f"wait {timeout}"),
+        )
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler)
         with pytest.raises(SystemExit):
             handler(signal.SIGTERM, None)
-        assert calls == ["stop"]
+        assert calls == ["stop", "wait 30.0"]
         # Another handler is in place now: not replaced.
         assert not signals.install_sigterm(lambda: None)
     finally:
@@ -130,3 +133,17 @@ def test_sigterm_handler_needs_the_main_thread() -> None:
     thread.start()
     thread.join()
     assert result == [False]
+
+
+def test_sigterm_handler_without_wait_only_requests_stop() -> None:
+    previous = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    calls: list[str] = []
+    try:
+        assert signals.install_sigterm(lambda: calls.append("stop"))
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler)
+        handler(signal.SIGTERM, None)  # returns: the loop ends by itself
+        assert calls == ["stop"]
+    finally:
+        signal.signal(signal.SIGTERM, previous)

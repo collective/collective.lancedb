@@ -844,3 +844,59 @@ def test_aborted_flush_keeps_retry_uids(
         worker.tick()
     assert set(world.rows("/a", "d000", "d001", "d002")) == {"d000", "d001", "d002"}
     assert world.read("/a")["outbox"].build_progress() is None
+
+
+def test_loop_releases_lease_after_the_current_tick(
+    world: World,
+) -> None:
+    import os
+    import signal
+
+    from collective.lancedb.indexing.signals import install_sigterm
+
+    world.save("/a", "u1")
+    worker = world.worker()
+    previous = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    seen_at_release: list[int] = []
+    original_release = lease.release
+
+    def release(db: Any, owner: str) -> bool:
+        # What the lease's release sees: the tick's work already committed.
+        seen_at_release.append(world.read("/a")["outbox"].stats().pending)
+        return original_release(db, owner)
+
+    def signal_mid_tick(work: Work) -> None:
+        world.sites.hook = None
+        os.kill(os.getpid(), signal.SIGTERM)  # inside the tick's transaction
+
+    try:
+        assert install_sigterm(worker.request_stop)
+        world.sites.hook = signal_mid_tick
+        import collective.lancedb.indexing.worker as worker_module
+
+        worker_module.lease.release = release  # type: ignore[assignment]
+        worker.run()  # returns once the tick that got the signal is done
+    finally:
+        lease.release = original_release  # type: ignore[assignment]
+        signal.signal(signal.SIGTERM, previous)
+    assert set(world.rows("/a", "u1")) == {"u1"}
+    assert seen_at_release == [0]
+    assert worker.stopped.is_set()
+    assert lease.read(world.db) is None or lease.read(world.db).owner != (
+        worker.writer_id
+    )
+
+
+def test_request_stop_only_sets_the_flag(world: World) -> None:
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()  # holds the lease
+    connections_before = len(world.db.connectionDebugInfo())
+    worker.request_stop()
+    # Nothing was given back yet: that is the loop's job, after its tick.
+    held = lease.read(world.db)
+    assert held is not None and held.owner == worker.writer_id
+    assert worker.status().holds_lease
+    assert not worker.stopped.is_set()
+    assert len(world.db.connectionDebugInfo()) == connections_before

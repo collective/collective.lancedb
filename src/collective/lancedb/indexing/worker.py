@@ -235,6 +235,8 @@ class IndexWorker:
         self._counters = _Counters()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        #: Set once the loop gave the lease back and ended.
+        self.stopped = threading.Event()
         self._tick_lock = threading.Lock()
 
     # -- the thread -------------------------------------------------------------
@@ -243,12 +245,34 @@ class IndexWorker:
         if self._thread is not None and self._thread.is_alive():
             raise WorkerAlreadyRunning("the worker is already running")
         self._stop.clear()
+        self.stopped.clear()
         self._thread = threading.Thread(
             target=self._run, name="collective.lancedb-worker", daemon=True
         )
         self._thread.start()
 
+    def run(self) -> None:
+        """Run the loop in this thread until ``request_stop``; the lease is
+        given back after the last tick. For scripts; servers use ``start``."""
+        self._stop.clear()
+        self.stopped.clear()
+        self._run()
+
+    def request_stop(self) -> None:
+        """Ask the loop to stop after its current tick. Safe in a signal
+        handler: it neither touches the database nor takes a lock."""
+        self._stop.set()
+
     def _run(self) -> None:
+        try:
+            self._loop()
+        finally:
+            # In the loop's own thread, after its last tick: never in the
+            # middle of a transaction of this thread.
+            self._release()
+            self.stopped.set()
+
+    def _loop(self) -> None:
         wait = self.worker_settings.poll_interval
         while not self._stop.is_set():
             try:
@@ -264,15 +288,20 @@ class IndexWorker:
             wait = min(wait * 2, self.worker_settings.poll_max_interval)
 
     def stop(self, timeout: float = 30.0) -> None:
-        """Wait for the running tick, then give the lease back."""
-        self._stop.set()
+        """Ask the loop to stop and wait up to ``timeout`` for it to give the
+        lease back. Not from the loop's own thread (use ``request_stop``)."""
+        self.request_stop()
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
             if thread.is_alive():
+                # Still in a tick: releasing from here could meet its
+                # commit. The lease expires instead.
                 logger.warning("the worker did not stop within %s seconds", timeout)
+                return
         self._thread = None
-        self._release()
+        self._release()  # a worker that ticked without a loop
+        self.stopped.set()
 
     # -- the lease -------------------------------------------------------------------
 
@@ -746,7 +775,12 @@ class IndexWorker:
             policy = MaintenancePolicy(
                 retention_seconds=self.upkeep.settings.retention_seconds
             )
-            report = backend.maintain(table, policy, should_continue=keep.may_continue)
+            report = backend.maintain(
+                table,
+                policy,
+                # A stop request also ends maintenance between steps.
+                should_continue=lambda: keep.may_continue() and not self._stop.is_set(),
+            )
         if keep.exceeded:
             self._counters.keepalive_exceeded += 1
         if keep.lost:

@@ -1,11 +1,13 @@
 """A writer process for the ZEO tests: connects to a ZEO server and runs
 the worker against a real LanceDB directory until SIGTERM.
 
-    python writer_process.py <host:port> <lancedb dir> <ttl> <log file>
+    python writer_process.py <host:port> <lancedb dir> <ttl> <log file> [main]
 
-The worker ticks in its own thread; every 0.1 s the main thread appends
-one JSON line: the time, whether the worker holds the lease, and how many
-rows it wrote so far. The SIGTERM handler is the one the product installs.
+By default the worker ticks in its own thread, as in Zope; with ``main``
+the loop runs on the main thread, as in a script. Every 0.1 s a reporter
+thread appends one JSON line: the time, whether the worker holds the lease,
+and how many rows it wrote so far. The SIGTERM handler is the one the
+product installs.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import faulthandler
 import json
 import signal
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -89,8 +92,22 @@ class Sites:
         )
 
 
+def slow_commits() -> None:
+    """Hold the ZEO client's commit lock longer: wait before tpc_finish."""
+    from ZEO.ClientStorage import ClientStorage
+
+    original = ClientStorage.tpc_finish
+
+    def tpc_finish(self: Any, *args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.3)
+        return original(self, *args, **kwargs)
+
+    ClientStorage.tpc_finish = tpc_finish  # type: ignore[method-assign]
+
+
 def main() -> int:
     address, directory, ttl, log = sys.argv[1:5]
+    mode = sys.argv[5] if len(sys.argv) > 5 else "thread"
     host, port = address.split(":")
     db = ZEO.DB((host, int(port)))
     backend = EmbeddedBackend(Path(directory))
@@ -108,39 +125,45 @@ def main() -> int:
             poll_max_interval=0.3,
         ),
     )
-    stopping = {"now": False}
-
-    def stop() -> None:
-        stopping["now"] = True
-        worker.stop()
-
-    install_sigterm(stop)
     # The test asks for the stacks (SIGUSR1) when this process does not end.
     stacks = open(f"{log}.stacks", "w", encoding="utf-8")  # noqa: SIM115
     faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
-    with open(log, "a", encoding="utf-8") as out:
-        out.write(json.dumps({"t": time.time(), "event": "start"}) + "\n")
+    out = open(log, "a", encoding="utf-8")  # noqa: SIM115
+
+    def write(line: dict[str, Any]) -> None:
+        out.write(json.dumps({"t": time.time(), **line}) + "\n")
         out.flush()
-        # As in a Zope process: the worker ticks in its own thread and the
-        # main thread only gets the signal. A SIGTERM handler that releases
-        # the lease while the same thread is inside a ZEO commit deadlocks
-        # on the client's commit lock.
-        worker.start()
-        while not stopping["now"]:
+
+    def report() -> None:
+        while not worker.stopped.is_set():
             status = worker.status()
-            out.write(
-                json.dumps(
-                    {
-                        "t": time.time(),
-                        "holds": status.holds_lease,
-                        "rows": status.rows_written,
-                        "id": worker.writer_id,
-                    }
-                )
-                + "\n"
+            write(
+                {
+                    "holds": status.holds_lease,
+                    "rows": status.rows_written,
+                    "id": worker.writer_id,
+                }
             )
-            out.flush()
             time.sleep(0.1)
+
+    write({"event": "start", "mode": mode})
+    reporter = threading.Thread(target=report, daemon=True)
+    if mode == "main":
+        # A script: the loop runs on the main thread, which also gets the
+        # signal. Commits are slowed, so SIGTERM usually lands inside one.
+        slow_commits()
+        install_sigterm(worker.request_stop)
+        reporter.start()
+        worker.run()  # returns after the tick that got the signal
+    else:
+        # As in a Zope process: the worker ticks in its own thread; the
+        # handler waits for it to give the lease back, then exits.
+        install_sigterm(worker.request_stop, wait=worker.stopped.wait)
+        worker.start()
+        reporter.start()
+        while not worker.stopped.is_set():
+            time.sleep(0.1)
+    write({"event": "stopped"})
     return 0
 
 

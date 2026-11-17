@@ -257,3 +257,18 @@ def test_duplicate_scan_runs_inside_keepalive(
     assert slow.scans == 1
     # The keepalive saw the lease go: the worker stops writing.
     assert not worker.status().holds_lease
+
+
+def test_stop_request_ends_maintenance_between_steps(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    worker, table = due_now(world, slow)
+    slow.during_step = worker.request_stop  # SIGTERM during the first step
+    worker.tick()
+    assert slow.steps_asked == 2  # asked before step 2, answered no
+    assert worker.upkeep.due(table, now=world.clock())
+    # The done step is published; the lease is still held until the loop
+    # gives it back.
+    assert world.read("/a")["state"].published().version == slow.version(table)
+    assert worker.status().holds_lease

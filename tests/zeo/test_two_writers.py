@@ -33,7 +33,7 @@ class Cluster:
     processes: dict[str, subprocess.Popen[bytes]]
     ttl: float
 
-    def start(self, name: str) -> None:
+    def start(self, name: str, mode: str = "thread") -> None:
         log = self.logs / f"{name}.jsonl"
         self.processes[name] = subprocess.Popen(
             [
@@ -43,8 +43,15 @@ class Cluster:
                 str(self.directory),
                 str(self.ttl),
                 str(log),
+                mode,
             ]
         )
+
+    def stacks(self, name: str) -> str:
+        """Ask a process that does not end for its stacks."""
+        self.processes[name].send_signal(signal.SIGUSR1)
+        time.sleep(1)
+        return (self.logs / f"{name}.jsonl.stacks").read_text()
 
     def lines(self, name: str) -> list[dict[str, Any]]:
         log = self.logs / f"{name}.jsonl"
@@ -245,9 +252,7 @@ def test_all_jobs_written_once_no_duplicates(short_lease: Cluster) -> None:
     try:
         cluster.processes[holder].wait(15)
     except subprocess.TimeoutExpired:
-        cluster.processes[holder].send_signal(signal.SIGUSR1)
-        time.sleep(1)
-        stacks = (cluster.logs / f"{holder}.jsonl.stacks").read_text()
+        stacks = cluster.stacks(holder)
         pytest.fail(f"{holder} did not end after SIGTERM; its stacks:\n{stacks}")
     for start in range(100, 200, 10):
         add_jobs(cluster.address, uids[start : start + 10])
@@ -268,3 +273,118 @@ def test_all_jobs_written_once_no_duplicates(short_lease: Cluster) -> None:
         )
     assert backend.find_duplicate_uids(table, limit=10).uids == ()
     assert backend.count_rows(table) == len(uids)
+
+
+def test_sigterm_during_commit_in_main_thread_loop_does_not_hang(
+    long_lease: Cluster,
+) -> None:
+    import threading
+
+    cluster = long_lease
+    cluster.start("a", mode="main")  # commits slowed, loop on the main thread
+    assert cluster.wait_until(lambda: cluster.holding("a"), 30)
+    cluster.start("b")
+    done = threading.Event()
+
+    def keep_editing() -> None:
+        # Work for every tick of a: its commits are what SIGTERM interrupts.
+        number = 0
+        while not done.is_set():
+            add_jobs(cluster.address, [f"e{number:05d}"])
+            number += 1
+            time.sleep(0.05)
+
+    editor = threading.Thread(target=keep_editing, daemon=True)
+    editor.start()
+    try:
+        time.sleep(2)
+        stopped = time.time()
+        cluster.processes["a"].send_signal(signal.SIGTERM)
+        try:
+            returncode = cluster.processes["a"].wait(15)
+        except subprocess.TimeoutExpired:
+            pytest.fail("a hung after SIGTERM; its stacks:\n" + cluster.stacks("a"))
+        assert returncode == 0
+        assert cluster.lines("a")[-1].get("event") == "stopped"
+        # The lease was given back: b takes it long before the 60 s TTL.
+        assert cluster.wait_until(lambda: cluster.holding("b"), 15)
+        assert cluster.holding("b")[0] - stopped < 15
+    finally:
+        done.set()
+        editor.join(10)
+
+
+def test_sigterm_handler_does_not_touch_zodb(long_lease: Cluster) -> None:
+    import threading
+
+    import transaction
+    from tests.zeo.writer_process import Sites
+    from ZODB.DB import DB
+
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.indexing import lease
+    from collective.lancedb.indexing.signals import install_sigterm
+    from collective.lancedb.indexing.worker import IndexWorker
+    from collective.lancedb.indexing.worker import WorkerSettings
+
+    cluster = long_lease
+    db = connect(cluster.address)
+    settings = Settings(
+        role=Role.WRITER, uri=cluster.directory, client_home=cluster.directory
+    )
+    from collective.lancedb.backend.embedded import EmbeddedBackend
+
+    backend = EmbeddedBackend(cluster.directory)
+    worker = IndexWorker(
+        db,
+        Sites(),  # type: ignore[arg-type]
+        settings,
+        backend_for=lambda root: backend,
+        worker_settings=WorkerSettings(
+            lease_ttl=60, write_margin=20, poll_interval=0.1, poll_max_interval=0.3
+        ),
+    )
+    previous = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    main = threading.main_thread()
+    in_handler = threading.Event()
+    touched: list[str] = []
+    original_open, original_commit = DB.open, transaction.TransactionManager.commit
+
+    def guard(name: str, original: Any) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if in_handler.is_set() and threading.current_thread() is main:
+                touched.append(name)
+                raise AssertionError(f"the handler called {name}")
+            return original(*args, **kwargs)
+
+        return call
+
+    def request_stop() -> None:
+        in_handler.set()
+        worker.request_stop()
+
+    try:
+        DB.open = guard("DB.open", original_open)  # type: ignore[method-assign]
+        transaction.TransactionManager.commit = guard(  # type: ignore[method-assign]
+            "commit", original_commit
+        )
+        assert install_sigterm(request_stop, wait=worker.stopped.wait)
+        worker.start()
+        assert cluster.wait_until(lambda: worker.status().holds_lease, 30)
+        with pytest.raises(SystemExit):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)  # the handler runs here and exits
+        in_handler.clear()
+        assert touched == []
+        assert worker.stopped.is_set()  # the loop gave the lease back
+        assert lease.read(db) is None or lease.read(db).owner != worker.writer_id
+    finally:
+        in_handler.clear()
+        DB.open = original_open  # type: ignore[method-assign]
+        transaction.TransactionManager.commit = original_commit  # type: ignore[method-assign]
+        signal.signal(signal.SIGTERM, previous)
+        worker.stop(5)
+        db.close()
+        backend.close()
