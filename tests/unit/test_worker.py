@@ -800,3 +800,14 @@ def test_released_lease_does_not_open_the_window(world: World) -> None:
     worker = world.worker()
     assert security_kind_after(world, worker) == "security_update"
 
+
+def test_backend_is_asked_every_tick(world: World) -> None:
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    first = world.backend
+    world.backend = FakeBackend()  # the shared backend was replaced
+    world.save("/a", "u2")
+    worker.tick()
+    assert set(world.rows("/a", "u2")) == {"u2"}
+    assert world.backend is not first

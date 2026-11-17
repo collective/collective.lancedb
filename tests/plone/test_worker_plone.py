@@ -272,3 +272,34 @@ def test_session_restores_the_previous_security_manager(
         assert getSecurityManager().getUser().getId() == before
     finally:
         connection.close()
+
+
+def test_resolve_checks_the_uid_of_the_object_at_the_path(portal: Any) -> None:
+    from plone.uuid.interfaces import IMutableUUID
+    from Products.CMFCore.indexing import processQueue
+
+    document = api.content.create(container=portal, type="Document", id="doc")
+    old = document.UID()
+    processQueue()  # the catalog knows the old uid at this path
+    # Another object now stands at the cataloged path (the catalog was not
+    # told): the path alone must not resolve the old uid to it.
+    IMutableUUID(document).set("another-uid")
+    assert resolve_object(portal, old) is None
+
+
+def test_filter_extraction_does_not_run_the_text_indexer(
+    portal: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.indexing import plone as module
+
+    document = api.content.create(container=portal, type="Document", id="doc")
+    read: list[str] = []
+    original = module._value
+
+    def recording(wrapper: Any, name: str) -> Any:
+        read.append(name)
+        return original(wrapper, name)
+
+    monkeypatch.setattr(module, "_value", recording)
+    module.extract_filter_columns(document, portal.portal_catalog)
+    assert read and "SearchableText" not in read

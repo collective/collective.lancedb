@@ -103,3 +103,14 @@ def test_reader_that_progresses_gets_a_new_target() -> None:
     result = tracker.ensure_fresh(backend, TABLE, published(5, T0 + 200), now=T0 + 201)
     assert (result.opened, result.state) == (4, "catching_up")
     assert result.behind_since == T0 + 200
+
+
+def test_behind_since_resets_on_epoch_change() -> None:
+    backend, tracker = Stub(3, 3), FreshnessTracker()
+    tracker.ensure_fresh(backend, TABLE, published(5, T0), now=T0)  # behind
+    # The writer lost versions and wrote again from version 4: the old
+    # target says nothing about how long this reader has been behind.
+    result = tracker.ensure_fresh(
+        backend, TABLE, published(4, T0 + 90, epoch=2), now=T0 + 130
+    )
+    assert (result.state, result.behind_since) == ("catching_up", T0 + 90)

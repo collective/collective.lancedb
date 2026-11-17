@@ -39,6 +39,8 @@ class SlowBackend(FakeBackend):
         self.during_ensure: Callable[[], None] | None = None
         self.during_step: Callable[[], None] | None = None
         self.applied = 0
+        self.during_scan: Callable[[], None] | None = None
+        self.scans = 0
         self.steps_asked = 0
         self.version_before_maintain: int | None = None
 
@@ -46,6 +48,12 @@ class SlowBackend(FakeBackend):
         if self.during_ensure is not None:
             self.during_ensure()
         return super().ensure_table(table)
+
+    def find_duplicate_uids(self, table: TableName, *, limit: int) -> Any:
+        self.scans += 1
+        if self.during_scan is not None:
+            self.during_scan()
+        return super().find_duplicate_uids(table, limit=limit)
 
     def apply(self, table: TableName, batch: Any) -> Any:
         self.applied += 1
@@ -222,3 +230,30 @@ def test_all_steps_run_while_lease_is_extended(
     assert not worker.upkeep.due(table, now=world.clock())
     assert worker.status().keepalive_exceeded == 0
     assert worker.status().holds_lease
+
+
+# -- the duplicate scan after a takeover (spec 02) ----------------------------------
+
+
+def test_duplicate_scan_runs_inside_keepalive(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    lease.acquire(world.db, "earlier-process", now=T0 - 120, ttl=60)  # expired
+    world.save("/a", "u1")
+    worker = worker_of(world)
+    worker.tick()  # takes the expired lease over; the scan waits 2 TTL
+
+    def lose() -> None:
+        take_lease(world)
+        wait_keepalive()
+
+    slow.during_scan = lose
+    for _ in range(3):
+        world.clock.now += TTL
+        worker.tick()
+        if slow.scans:
+            break
+    assert slow.scans == 1
+    # The keepalive saw the lease go: the worker stops writing.
+    assert not worker.status().holds_lease
