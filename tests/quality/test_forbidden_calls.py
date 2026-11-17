@@ -28,14 +28,32 @@ _MAINTENANCE = {"collective.lancedb.backend.maintenance"}
 RESTRICTED: dict[str, set[str]] = {
     # Not filtering on the ACL or the dates must be said by name, and only
     # where it is allowed.
+    # In the search paths, read_tokens alone says "not filtered" (no ACL key
+    # in the query) and the two predicate functions alone skip the dates.
     "UNRESTRICTED": {
         "collective.lancedb.backend.predicate",
         "collective.lancedb.backend.fake",
+        "collective.lancedb.security.acl",
     },
     "ANY_TIME": {
         "collective.lancedb.backend.predicate",
         "collective.lancedb.backend.fake",
+        "collective.lancedb.security.acl",
     },
+    # Empty tokens stop before the backend, in these places only.
+    "NO_TOKENS": {
+        "collective.lancedb.security.acl",
+        "collective.lancedb.catalog.index",
+    },
+    # The one module that touches Plone's private token API, and builds the
+    # tokens from the security manager.
+    "_listAllowedRolesAndUsers": {"collective.lancedb.security.tokens"},
+    "getSecurityManager": {"collective.lancedb.security.tokens"},
+    # Skipping the publication dates, and Plone's rule for who may, in one
+    # place; the date index is queried there too.
+    "show_inactive": {"collective.lancedb.security.restricted"},
+    "allow_inactive": {"collective.lancedb.security.restricted"},
+    "_apply_index": {"collective.lancedb.security.restricted"},
     # The maintenance steps run in one module, which refreshes the cached
     # handles afterwards.
     "optimize": _MAINTENANCE,
@@ -62,6 +80,16 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.backend.readonly",
         "collective.lancedb.backend.fake",
     },
+}
+
+# name -> module prefixes allowed to call it (other modules may use the name,
+# for example as a type)
+CALL_RESTRICTED: dict[str, tuple[str, ...]] = {
+    # The search paths build their filters in one place.
+    "Predicate": (
+        "collective.lancedb.backend.",
+        "collective.lancedb.security.acl",
+    ),
 }
 
 # imported package -> modules allowed to import it
@@ -172,3 +200,37 @@ def test_filters_come_from_compile_predicate(module: str, path: Path) -> None:
         ):
             problems.append(f"{path.name}:{node.lineno}: a filter string built here")
     assert not problems, "\n".join(problems)
+
+
+def called_names(tree: ast.AST) -> Iterator[tuple[str, int]]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name):
+                yield func.id, node.lineno
+            elif isinstance(func, ast.Attribute):
+                yield func.attr, node.lineno
+
+
+@pytest.mark.parametrize(
+    ("module", "path"),
+    list(modules()),
+    ids=lambda v: v if isinstance(v, str) else v.name,
+)
+def test_restricted_calls(module: str, path: Path) -> None:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    problems = [
+        f"{path.name}:{line}: {name}() is reserved for {CALL_RESTRICTED[name]}"
+        for name, line in called_names(tree)
+        if name in CALL_RESTRICTED
+        and not any(
+            module == prefix or module.startswith(prefix)
+            for prefix in CALL_RESTRICTED[name]
+        )
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def test_the_call_gate_sees_a_call() -> None:
+    tree = ast.parse("x = Predicate(1)\ny = m.Predicate(2)\nz: Predicate")
+    assert [name for name, _ in called_names(tree)] == ["Predicate", "Predicate"]
