@@ -1,0 +1,149 @@
+"""The filter of every search, built in one place.
+
+``Predicate`` has no defaults for the site, the ACL and the publication
+dates: a search that does not restrict one of them says so by name
+(``UNRESTRICTED``, ``ANY_TIME``), so a forgotten filter cannot be written.
+Which modules may use those two names is a quality gate.
+
+``compile_predicate`` is the only place that builds a LanceDB filter string.
+``predicate_matches`` evaluates the same predicate in Python (for the fake
+backend); the contract tests check that both give the same answer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
+from typing import Final
+
+from collective.lancedb.backend.records import require_aware
+
+
+@dataclass(frozen=True)
+class Tokens:
+    """Rows must carry at least one of these ACL tokens."""
+
+    values: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.values, tuple):
+            raise TypeError("Tokens.values must be a tuple")
+        # A search without tokens would match no row through the ACL; asking
+        # for it is a mistake in the caller.
+        if not self.values:
+            raise ValueError("Tokens needs at least one token")
+
+
+class _Unrestricted:
+    """Do not filter on the ACL."""
+
+    def __repr__(self) -> str:
+        return "UNRESTRICTED"
+
+
+UNRESTRICTED: Final = _Unrestricted()
+
+Acl = Tokens | _Unrestricted
+
+
+@dataclass(frozen=True)
+class ActiveAt:
+    """Rows must be published at ``now``."""
+
+    now: datetime
+
+    def __post_init__(self) -> None:
+        if self.now is None:
+            raise ValueError("ActiveAt.now is required")
+        require_aware("now", self.now)
+
+
+class _AnyTime:
+    """Do not filter on the publication dates."""
+
+    def __repr__(self) -> str:
+        return "ANY_TIME"
+
+
+ANY_TIME: Final = _AnyTime()
+
+DateCheck = ActiveAt | _AnyTime
+
+
+@dataclass(frozen=True)
+class Predicate:
+    site_id: str
+    acl: Acl
+    dates: DateCheck
+    #: None: any uid. An empty tuple matches nothing.
+    uids: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if not self.site_id:
+            raise ValueError("Predicate.site_id must not be empty")
+        if not isinstance(self.acl, Tokens | _Unrestricted):
+            raise TypeError("Predicate.acl must be Tokens or UNRESTRICTED")
+        if not isinstance(self.dates, ActiveAt | _AnyTime):
+            raise TypeError("Predicate.dates must be ActiveAt or ANY_TIME")
+        if self.uids is not None and not isinstance(self.uids, tuple):
+            raise TypeError("Predicate.uids must be a tuple or None")
+
+
+def quote_literal(value: str) -> str:
+    """Quote a string for a LanceDB filter: single quotes, doubled inside."""
+    if not isinstance(value, str):
+        raise TypeError(f"only strings are quoted, not {type(value).__name__}")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _timestamp(value: datetime) -> str:
+    # The filter only resolves timestamps written as timestamp '...'.
+    return f"timestamp {quote_literal(value.astimezone(UTC).isoformat())}"
+
+
+def compile_predicate(predicate: Predicate) -> str:
+    """The LanceDB filter for ``predicate``."""
+    clauses = [
+        f"site_id = {quote_literal(predicate.site_id)}",
+        "is_deleted = false",
+    ]
+    if isinstance(predicate.acl, Tokens):
+        tokens = ", ".join(quote_literal(token) for token in predicate.acl.values)
+        clauses.append(f"array_has_any(allowed_roles_and_users, [{tokens}])")
+    if isinstance(predicate.dates, ActiveAt):
+        now = _timestamp(predicate.dates.now)
+        clauses.append(f"(effective IS NULL OR effective <= {now})")
+        clauses.append(f"(expires IS NULL OR expires > {now})")
+    if predicate.uids is not None:
+        if predicate.uids:
+            uids = ", ".join(quote_literal(uid) for uid in predicate.uids)
+            clauses.append(f"uid IN ({uids})")
+        else:
+            # Leaving the clause out would match every uid.
+            clauses.append("false")
+    return " AND ".join(clauses)
+
+
+def predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> bool:
+    """Whether ``row`` matches ``predicate``, with the same meaning as
+    ``compile_predicate``."""
+    if row["site_id"] != predicate.site_id or row["is_deleted"]:
+        return False
+    if isinstance(predicate.acl, Tokens):
+        tokens = row["allowed_roles_and_users"]
+        assert isinstance(tokens, list | tuple)
+        if not set(tokens) & set(predicate.acl.values):
+            return False
+    if isinstance(predicate.dates, ActiveAt):
+        now = predicate.dates.now
+        effective = row["effective"]
+        expires = row["expires"]
+        assert effective is None or isinstance(effective, datetime)
+        assert expires is None or isinstance(expires, datetime)
+        if effective is not None and not effective <= now:
+            return False
+        if expires is not None and not expires > now:
+            return False
+    return predicate.uids is None or row["uid"] in predicate.uids

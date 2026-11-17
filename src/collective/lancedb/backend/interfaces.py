@@ -1,0 +1,138 @@
+"""The backend contract.
+
+A ``typing.Protocol`` rather than a zope interface, so that mypy checks
+every implementation and every caller.
+
+Rules for every search method (added by the full-text and vector search):
+
+1. take a ``Predicate`` as a required positional argument;
+2. take the table as a ``TableName`` (the caller chooses the table);
+3. never return text: uids, generations and scores only (text comes from
+   ``fetch_texts``, after the final authorization);
+4. say whether the results are exhausted, instead of leaving it to a count;
+5. never return tombstones;
+6. raise when the table cannot be read, rather than returning nothing;
+7. retry once after a refresh when the open version's files vanished.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+from typing import NewType
+from typing import Protocol
+from typing import runtime_checkable
+
+if TYPE_CHECKING:
+    from collective.lancedb.backend.predicate import Predicate
+    from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import DocumentText
+    from collective.lancedb.backend.records import DuplicateReport
+    from collective.lancedb.backend.records import MaintenancePolicy
+    from collective.lancedb.backend.records import MaintenanceReport
+    from collective.lancedb.backend.records import RowState
+    from collective.lancedb.backend.records import UidPage
+    from collective.lancedb.backend.records import WriteBatch
+
+#: The name of a table. Only ``backend.schema`` builds one.
+TableName = NewType("TableName", str)
+
+
+@runtime_checkable
+class LanceBackend(Protocol):
+    @property
+    def read_only(self) -> bool: ...
+
+    # -- tables ---------------------------------------------------------------
+
+    def table_exists(self, table: TableName) -> bool:
+        """Whether the table exists. Never creates it."""
+        ...
+
+    def ensure_table(self, table: TableName) -> None:
+        """Create the table and its indexes; idempotent.
+
+        Raises ``SchemaMismatch`` if the table exists with other columns.
+        """
+        ...
+
+    def list_tables(self) -> list[TableName]:
+        """The tables of the directory, in name order."""
+        ...
+
+    def drop_table(self, table: TableName) -> None:
+        """Remove the table; nothing happens if it does not exist."""
+        ...
+
+    # -- writes ---------------------------------------------------------------
+
+    def apply(self, table: TableName, batch: WriteBatch) -> BatchResult:
+        """Write a batch in at most one commit (two if duplicates are repaired).
+
+        A row is replaced unless its generation is newer than the item's.
+        """
+        ...
+
+    def delete_rows(self, table: TableName, uids: Sequence[str]) -> int:
+        """Remove every row of these uids, tombstones included.
+
+        Only for repairing duplicates and cleaning up a rebuild.
+        """
+        ...
+
+    # -- reads: search --------------------------------------------------------
+
+    def list_uids(
+        self, table: TableName, predicate: Predicate, *, limit: int
+    ) -> UidPage:
+        """uids of the rows that match ``predicate``, in uid order."""
+        ...
+
+    # -- reads: maintenance (no text) -----------------------------------------
+
+    def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
+        """The bookkeeping of these uids; uids without a row are left out."""
+        ...
+
+    def count_rows(self, table: TableName) -> int:
+        """Number of rows, tombstones included."""
+        ...
+
+    def unindexed_rows(self, table: TableName) -> int:
+        """Rows not yet in an index (the largest count over the indexes)."""
+        ...
+
+    def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
+        """uids that have more than one row."""
+        ...
+
+    # -- reads: text after authorization --------------------------------------
+
+    def fetch_texts(
+        self, table: TableName, site_id: str, uids: Sequence[str]
+    ) -> dict[str, DocumentText]:
+        """The text of these uids. Only pass uids that passed authorization.
+
+        Tombstones and rows of other sites are left out.
+        """
+        ...
+
+    # -- versions -------------------------------------------------------------
+
+    def version(self, table: TableName) -> int:
+        """The version the cached handle has open (no I/O)."""
+        ...
+
+    def refresh(self, table: TableName) -> int:
+        """Move the cached handle to the latest version and return it."""
+        ...
+
+    # -- maintenance ----------------------------------------------------------
+
+    def maintain(
+        self, table: TableName, policy: MaintenancePolicy
+    ) -> MaintenanceReport:
+        """Index new rows, merge index segments, compact, remove old versions."""
+        ...
+
+    def close(self) -> None: ...
