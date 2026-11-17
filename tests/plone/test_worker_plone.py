@@ -479,3 +479,62 @@ def test_saved_settings_reach_the_worker(functional: Any, portal: Any) -> None:
     with stack:
         settings = session.upkeep_settings()
     assert (settings.optimize_rows, settings.retention_seconds) == (250, 1200)
+
+
+# -- the mark that a table exists (spec 02 3.6, spec 06a) ---------------------
+
+
+@contextmanager
+def plone_session_of(portal: Any) -> Iterator[Any]:
+    with PloneSiteSource().open(portal._p_jar, site_id_of(portal)) as session:
+        yield session
+
+
+def test_mark_table_created_writes_nothing_when_already_true(
+    portal: Any, worker: IndexWorker
+) -> None:
+    from collective.lancedb.catalog import build
+    from collective.lancedb.catalog import build_store
+
+    api.content.create(container=portal, type="Document", id="doc", title="T")
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    marker = build_store.load(portal)
+    assert marker is not None and marker.table_created
+    build.mark_table_created(portal)
+    # Called in every writing tick: nothing to commit, nothing to conflict.
+    assert portal._p_jar._registered_objects == []
+
+
+def test_on_table_created_writes_nothing_when_the_mark_is_already_set(
+    portal: Any, worker: IndexWorker
+) -> None:
+    api.content.create(container=portal, type="Document", id="doc", title="T")
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    with plone_session_of(portal) as session:
+        session.on_table_created()
+        assert portal._p_jar._registered_objects == []
+
+
+def test_recreated_mark_is_set_again_on_the_next_tick(
+    portal: Any, worker: IndexWorker
+) -> None:
+    from collective.lancedb.catalog import build_state
+    from collective.lancedb.catalog import build_store
+
+    document = api.content.create(container=portal, type="Document", id="doc")
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    # The add-on installed again: a new marker, the table still there.
+    build_store.save(portal, build_state.initial())
+    document.title = "Edited"
+    document.reindexObject()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()
+    marker = build_store.load(portal)
+    assert marker is not None and marker.table_created

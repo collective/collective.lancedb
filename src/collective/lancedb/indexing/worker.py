@@ -303,11 +303,6 @@ class IndexWorker:
         self._duplicate_scan_left: set[str] | None = None
         #: Sites whose administrator asked for a duplicate scan.
         self._scan_requested: set[str] = set()
-        #: Tables whose on_table_created was called in a tick that
-        #: committed: not called for them again (spec 02 3.6).
-        self._tables_marked: set[TableName] = set()
-        #: The table marked in the running tick, remembered once it commits.
-        self._marking: TableName | None = None
         #: Sites whose administrator asked for maintenance. The table is
         #: chosen when it can run: after a switch, the new active table.
         self._optimize_requested: set[str] = set()
@@ -634,7 +629,6 @@ class IndexWorker:
             backend = self.backend_for(connection.root())
             with self.sites.open(connection, site_id) as session:
                 self._sweep_keys = []
-                self._marking = None
                 table = session.table
                 # Read again in every tick: nothing of an earlier tick is
                 # carried over (spec 02 15).
@@ -682,8 +676,6 @@ class IndexWorker:
         except BaseException:
             manager.abort()
             raise
-        if self._marking is not None:
-            self._tables_marked.add(self._marking)
         counters.site_conflicts.pop(site_id, None)
         counters.site_batch.pop(site_id, None)
         if reset:
@@ -931,17 +923,7 @@ class IndexWorker:
         backend.drop_table(table)
         self._ensure_table(backend, table)
         session.on_table_reset()
-        # A table made again is marked again.
-        self._tables_marked.discard(table)
-        self._mark_table_created(session, table)
-
-    def _mark_table_created(self, session: SiteSession, table: TableName) -> None:
-        """Tell the session the table exists, in every tick until one such
-        tick committed: an aborted tick takes the mark back with it, while
-        the table it made stays."""
-        if table not in self._tables_marked:
-            session.on_table_created()
-            self._marking = table
+        session.on_table_created()
 
     def _ensure_table(self, backend: LanceBackend, table: TableName) -> None:
         """Create the table inside the lease keepalive; _Abort when the
@@ -1008,7 +990,10 @@ class IndexWorker:
         table = session.table
         if not backend.table_exists(table):
             self._ensure_table(backend, table)
-        self._mark_table_created(session, table)
+        # Every tick that writes says so: an aborted tick takes the mark back
+        # while the table it made stays, and a mark made again (the add-on
+        # installed again) is set again. The mark writes nothing when set.
+        session.on_table_created()
         # Checked right before the write: a check made before a long step
         # does not cover the write after it.
         now = self.clock()

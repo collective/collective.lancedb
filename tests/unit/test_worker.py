@@ -1080,16 +1080,12 @@ def test_on_table_created_is_called_until_its_commit_succeeds(world: World) -> N
     assert len(table_marks(world)) == 3
 
 
-def test_on_table_created_stops_after_a_committed_tick(world: World) -> None:
+def test_on_table_created_is_called_in_every_writing_tick(world: World) -> None:
     worker = world.worker()
-    world.save("/a", "u1")
-    worker.tick()
-    assert len(table_marks(world)) == 1
-    for uid in ("u2", "u3"):
+    for uid in ("u1", "u2", "u3"):
         world.save("/a", uid)
         worker.tick()
-    assert len(table_marks(world)) == 1
-    assert set(world.rows("/a", "u2", "u3")) == {"u2", "u3"}
+    assert len(table_marks(world)) == 3
 
 
 def test_aborted_commit_undoes_finish_and_notifies_again(world: World) -> None:
