@@ -62,3 +62,36 @@ def test_provider_imports_no_embedding_library_at_module_level() -> None:
             names = [node.module or ""]
         for name in names:
             assert name.split(".")[0] not in FORBIDDEN, name
+
+
+SRC = PACKAGE.parents[1]
+PROVIDER = PACKAGE / "embedding" / "provider.py"
+LIBRARY = ("fastembed", "onnxruntime", "tokenizers")
+
+
+def _sources() -> list[Path]:
+    paths = sorted(SRC.rglob("*.py"))
+    assert PROVIDER in paths
+    return paths
+
+
+def test_only_the_provider_imports_the_embedding_library() -> None:
+    for path in _sources():
+        if path == PROVIDER:
+            continue
+        for module in imported_modules(path):
+            assert module.split(".")[0] not in LIBRARY, (path.name, module)
+
+
+def test_only_the_provider_registers_models() -> None:
+    for path in _sources():
+        if path != PROVIDER:
+            assert "add_custom_model" not in path.read_text("utf-8"), path.name
+
+
+def test_no_cache_directory_is_passed_to_the_library() -> None:
+    # The library reads FASTEMBED_CACHE_PATH only when it is given none.
+    for path in _sources():
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.keyword):
+                assert node.arg != "cache_dir", path.name
