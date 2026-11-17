@@ -231,6 +231,30 @@ ci-container: ## Run ci and cooldown-check in the CI image, from scratch, on the
 				| (cd /src && tar --null -T - -cf -) | tar -xf - -C /work; \
 			cd /work && make ci cooldown-check'
 
+# --- Version probes (docs/compat) ----------------------------------------------
+
+PROBE ?=
+PAIR ?= 0.41
+
+.PHONY: probe-container
+probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); results go to docs/compat/raw/
+	@test -n "$(PROBE)" || { echo "PROBE=<name> is required" >&2; exit 2; }
+	@mkdir -p docs/compat/raw
+	@docker run --rm \
+		-v "$(CURDIR):/src:ro" \
+		-v "$(CURDIR)/docs/compat/raw:/out" \
+		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" \
+		$(CI_IMAGE) \
+		bash -euo pipefail -c '\
+			git config --global --add safe.directory /src; \
+			git config --global --add safe.directory /src/.git; \
+			git clone --quiet /src /work; \
+			git -C /src ls-files -z --cached --others --exclude-standard \
+				| (cd /src && tar --null -T - -cf -) | tar -xf - -C /work; \
+			cd /work && make --no-print-directory tools > /dev/null; \
+			trap "chown -R $$HOST_IDS /out" EXIT; \
+			bash probes/run.sh $(PROBE) $(PAIR)'
+
 .PHONY: clean
 clean: ## Remove environments, build output and caches
 	@rm -rf .venv .series build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt

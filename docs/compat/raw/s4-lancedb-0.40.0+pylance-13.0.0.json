@@ -1,0 +1,79 @@
+{
+  "crates": {
+    "lance": {
+      "object_store": [
+        "0.13.2",
+        "0.14.1"
+      ]
+    },
+    "lancedb": {
+      "lance": [
+        "13.0.0"
+      ],
+      "lance-arrow": [
+        "13.0.0"
+      ],
+      "lance-bitpacking": [
+        "13.0.0"
+      ],
+      "lance-core": [
+        "13.0.0"
+      ],
+      "lance-datafusion": [
+        "13.0.0"
+      ],
+      "lance-encoding": [
+        "13.0.0"
+      ],
+      "lance-file": [
+        "13.0.0"
+      ],
+      "lance-index": [
+        "13.0.0"
+      ],
+      "lance-index-core": [
+        "13.0.0"
+      ],
+      "lance-io": [
+        "13.0.0"
+      ],
+      "lance-linalg": [
+        "13.0.0"
+      ],
+      "lance-namespace": [
+        "13.0.0"
+      ],
+      "lance-namespace-impls": [
+        "13.0.0"
+      ],
+      "lance-select": [
+        "13.0.0"
+      ],
+      "lance-table": [
+        "13.0.0"
+      ],
+      "lance-tokenizer": [
+        "13.0.0"
+      ],
+      "object_store": [
+        "0.13.2",
+        "0.14.1"
+      ]
+    }
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.11.1",
+      "lancedb": "0.40.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "13.0.0"
+    },
+    "python": "3.13.5"
+  },
+  "manifest_publish_calls": {
+    "linkat:ok": 2
+  },
+  "probe": "s4"
+}
