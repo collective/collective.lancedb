@@ -126,7 +126,32 @@ class PathAndHistoryTests(RepoTestCase):
         self.assertEqual(self.hits(words=SAMPLE), [])
         hits = self.hits(words=SAMPLE, history=True)
         self.assertTrue(hits)
-        self.assertTrue(all(h.location == cf.HISTORY_PATH for h in hits))
+        self.assertEqual({h.location for h in hits}, {f"{cf.HISTORY_PATH}/a.txt"})
+
+    def test_history_diff_matches_can_be_allowed_by_file(self) -> None:
+        self.write("lock.txt", SAMPLE + "\n")
+        self.commit()
+        allow = f"lock.txt\t{SAMPLE}\tgenerated\n"
+        self.assertEqual(len(self.hits(words=SAMPLE, allow=allow, history=True)), 1)
+        allow += f"{cf.HISTORY_PATH}/lock.txt\t{SAMPLE}\tgenerated\n"
+        self.assertEqual(self.hits(words=SAMPLE, allow=allow, history=True), [])
+
+    def test_commit_message_is_reported_without_a_file(self) -> None:
+        self.write("a.txt", "clean\n")
+        git(self.root, "add", "-A")
+        git(
+            self.root,
+            "-c",
+            "user.name=M",
+            "-c",
+            "user.email=m@example.org",
+            "commit",
+            "-q",
+            "-m",
+            f"mention {SAMPLE}",
+        )
+        hits = self.hits(words=SAMPLE, history=True)
+        self.assertEqual([h.location for h in hits], [cf.HISTORY_PATH])
 
     def test_author_mail_is_checked(self) -> None:
         self.write("a.txt", "clean\n")

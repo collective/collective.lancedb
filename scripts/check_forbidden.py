@@ -29,7 +29,8 @@ Allow list format (tab-separated, one entry per line)::
 
 ``<rule>`` is a word list entry exactly as written (without the flags) or a
 built-in rule name (``abs-path``, ``non-ascii``). The path glob is matched
-against repository paths; history entries use the pseudo path ``<history>``.
+against repository paths. In the history, diff lines use the pseudo path
+``<history>/<path>`` and everything else uses ``<history>``.
 
 The output contains the matched text, so keep it out of public places (CI
 logs, pull requests, commit messages).
@@ -201,6 +202,12 @@ def scan_worktree(root: Path, rules: list[Rule]) -> list[Hit]:
 
 
 def scan_history(root: Path, rules: list[Rule]) -> list[Hit]:
+    """Check the whole history.
+
+    Lines of a diff are reported as ``<history>/<path of the changed file>``
+    so that the allow list can name the file; everything else (messages,
+    identities, ref names) is reported as ``<history>``.
+    """
     log = git(
         root,
         "log",
@@ -209,8 +216,18 @@ def scan_history(root: Path, rules: list[Rule]) -> list[Hit]:
         "--no-color",
         "--format=commit %H%nauthor %an <%ae>%ncommitter %cn <%ce>%n%n%B",
     )
+    hits: list[Hit] = []
+    location = HISTORY_PATH
+    for number, line in enumerate(log.splitlines(), start=1):
+        if line.startswith("commit "):
+            location = HISTORY_PATH
+        elif line.startswith("diff --git "):
+            path = line.rsplit(" b/", 1)[-1]
+            location = f"{HISTORY_PATH}/{path}"
+        for hit in scan_text(location, line, rules):
+            hits.append(Hit(hit.location, number, hit.rule, hit.text))
     refs = git(root, "for-each-ref", "--format=%(refname)")
-    return scan_text(HISTORY_PATH, log, rules) + scan_text(HISTORY_PATH, refs, rules)
+    return hits + scan_text(HISTORY_PATH, refs, rules)
 
 
 def run(
