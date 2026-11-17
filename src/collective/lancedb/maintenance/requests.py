@@ -19,6 +19,19 @@ PENDING = "pending"
 RESULTS = "results"
 LAST = "last"
 
+#: The ``detail`` of a result, written by the worker in the tick that takes
+#: the request: received and scheduled, not run by this version, or a name
+#: it does not know. A result says the request was received, not that the
+#: action succeeded.
+SCHEDULED = "scheduled"
+NOT_IN_THIS_VERSION = "not_in_this_version"
+UNKNOWN_ACTION = "unknown_action"
+#: Written by ``after_commit`` for the actions it runs (``drop_unused``):
+#: done, or not run (the lease was short, the keepalive gave up, the
+#: transaction conflicted). A failure records the exception's type name.
+DONE = "done"
+INTERRUPTED = "interrupted"
+
 
 def _mapping(site: Any) -> Any:
     from zope.annotation.interfaces import IAnnotations

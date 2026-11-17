@@ -393,7 +393,248 @@ def test_request_of_a_later_version_is_recorded_not_run(
     worker = world.worker()
     world.save("/a", "u1")
     worker.tick()
-    mark(world, requests=("drop_unused",))
+    mark(world, requests=("vector_rebuild",))
     worker.tick()
     assert backend.dropped == []
-    assert ("drop_unused", False, "not_in_this_version") in site(world)["results"]
+    assert ("vector_rebuild", False, "not_in_this_version") in site(world)["results"]
+
+
+def test_unknown_request_is_recorded_and_dropped(world: World) -> None:  # noqa: F811
+    worker = world.worker()
+    mark(world, requests=("from_a_newer_screen",))
+    worker.tick()
+    assert ("from_a_newer_screen", False, "unknown_action") in site(world)["results"]
+    assert site(world)["requests"] == ()
+
+
+def test_result_details_match_the_requests_module() -> None:
+    from collective.lancedb.indexing import worker
+    from collective.lancedb.maintenance import requests
+
+    assert (worker.SCHEDULED, worker.NOT_IN_THIS_VERSION, worker.UNKNOWN_ACTION) == (
+        requests.SCHEDULED,
+        requests.NOT_IN_THIS_VERSION,
+        requests.UNKNOWN_ACTION,
+    )
+
+
+# -- after_commit and the requests it runs (spec 02 15) -------------------------
+
+
+def given(world: World) -> list[dict[str, Any]]:  # noqa: F811
+    """Record what each after_commit got; return False (no work)."""
+    seen: list[dict[str, Any]] = []
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        seen.append(kwargs)
+        return False
+
+    world.sites.after = after
+    return seen
+
+
+def test_after_commit_runs_in_a_transaction_owned_by_the_worker(
+    world: World,  # noqa: F811
+) -> None:
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        session.site["advanced"] = True  # no commit here
+        return False
+
+    world.sites.after = after
+    world.save("/a", "u1")
+    world.worker().tick()
+    assert site(world)["advanced"] is True  # committed by the worker
+
+
+def test_after_commit_runs_only_with_lease(world: World) -> None:  # noqa: F811
+    from collective.lancedb.indexing import lease
+
+    lease.acquire(world.db, "another-process", now=world.clock(), ttl=60)
+    world.worker().tick()
+    assert "after_commit" not in world.sites.calls
+
+
+def test_after_commit_true_skips_the_wait(world: World) -> None:  # noqa: F811
+    world.sites.after = lambda session, backend, state, **kwargs: True
+    worker = world.worker()
+    worker.tick()  # takes the lease
+    assert worker.tick() is True  # no work, but after_commit did some
+
+
+def test_drop_unused_is_passed_to_after_commit_as_requested(
+    world: World,  # noqa: F811
+) -> None:
+    seen = given(world)
+    mark(world, requests=("drop_unused", "optimize"))
+    world.sites.fail.add("/b")
+    world.worker().tick()
+    assert [kwargs["requested"] for kwargs in seen] == [frozenset({"drop_unused"})]
+
+
+def test_tick_does_not_record_result_for_after_commit_requests(
+    world: World,  # noqa: F811
+) -> None:
+    given(world)  # an after_commit that records nothing
+    mark(world, requests=("drop_unused",))
+    world.worker().tick()
+    assert "drop_unused" not in {r[0] for r in site(world).get("results", ())}
+    assert site(world)["requests"] == ()
+
+
+def test_requested_is_not_passed_when_the_tick_aborts(
+    world: World,  # noqa: F811
+) -> None:
+    seen = given(world)
+    world.save("/a", "u1")
+    mark(world, requests=("drop_unused",))
+
+    def conflict_once(work: Work) -> None:
+        world.sites.hook = None
+        with world.edit() as sites:
+            sites["/a"]["state"].bump_epoch()
+
+    world.sites.hook = conflict_once
+    world.sites.fail.add("/b")
+    worker = world.worker()
+    worker.tick()  # the tick conflicts: the request is back in the ZODB
+    assert seen == []
+    assert site(world)["requests"] == ("drop_unused",)
+    worker.tick()
+    assert [kwargs["requested"] for kwargs in seen] == [frozenset({"drop_unused"})]
+
+
+def test_lost_lease_before_after_commit_records_interrupted(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = given(world)
+    mark(world, requests=("drop_unused",))
+    world.sites.fail.add("/b")
+    worker = world.worker()
+    original = worker._sweep
+
+    def sweep_then_lose(*args: Any) -> None:
+        original(*args)
+        worker._lease = None  # as if lost between the commit and after_commit
+
+    monkeypatch.setattr(worker, "_sweep", sweep_then_lose)
+    worker.tick()
+    assert seen == []
+    assert ("drop_unused", False, "interrupted") in site(world)["results"]
+
+
+def test_stop_before_after_commit_records_interrupted(
+    world: World,  # noqa: F811
+) -> None:
+    seen = given(world)
+    world.save("/a", "u1")
+    mark(world, requests=("drop_unused",))
+    world.sites.fail.add("/b")
+    worker = world.worker()
+    world.sites.hook = lambda work: worker.request_stop()  # SIGTERM mid-tick
+    worker.tick()
+    assert seen == []
+    assert set(world.rows("/a", "u1")) == {"u1"}  # the tick itself finished
+    assert ("drop_unused", False, "interrupted") in site(world)["results"]
+
+
+def test_conflict_in_after_commit_is_aborted_by_the_worker_and_returns_false(
+    world: World,  # noqa: F811
+) -> None:
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        session.site["advanced"] = True
+        mark(world, requests=("optimize",))  # another transaction, same object
+        return True
+
+    world.sites.after = after
+    world.sites.fail.add("/b")
+    worker = world.worker()
+    assert worker.tick() is False
+    assert worker.status().after_commit_conflicts == 1
+    assert worker.status().conflicts == 0  # the tick's own count
+    assert "advanced" not in site(world)
+
+
+def test_conflict_in_after_commit_records_interrupted_for_requested(
+    world: World,  # noqa: F811
+) -> None:
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        session.record_result("drop_unused", ok=True, detail="done")
+        mark(world, held=None)  # another transaction changes the site
+        return True
+
+    world.sites.after = after
+    world.sites.fail.add("/b")
+    mark(world, requests=("drop_unused",))
+    world.worker().tick()
+    results = site(world)["results"]
+    assert ("drop_unused", True, "done") not in results  # aborted with it
+    assert ("drop_unused", False, "interrupted") in results
+
+
+def test_drop_then_failed_commit_leaves_tables_dropped_and_result_interrupted(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    old = TableName(f"{TABLE}__t9")
+    backend.ensure_table(old)
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        backend.drop_table(old)  # LanceDB: not undone by an abort
+        session.record_result("drop_unused", ok=True, detail="done")
+        mark(world, held=None)
+        return True
+
+    world.sites.after = after
+    world.sites.fail.add("/b")
+    mark(world, requests=("drop_unused",))
+    world.worker().tick()
+    assert not backend.table_exists(old)
+    assert ("drop_unused", False, "interrupted") in site(world)["results"]
+
+
+def test_no_write_after_after_commit_lost_the_lease(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    import threading
+
+    from tests.unit.test_worker_upkeep import take_lease
+
+    from collective.lancedb.indexing.worker import WorkerSettings
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> bool:
+        if session.site_id != "/a":
+            return False
+        with kwargs["keepalive"]() as keep:
+            take_lease(world)  # another process takes the lease meanwhile
+            threading.Event().wait(0.25)  # the keepalive notices
+            assert not keep.may_continue()
+        return False
+
+    worker = world.worker(
+        worker_settings=WorkerSettings(lease_ttl=0.3, write_margin=0.09)
+    )
+    world.save("/b", "b0")
+    worker.tick()  # /b's table exists: its next write needs no new table
+    backend.applied.clear()
+    world.sites.after = after
+    world.save("/b", "b1")
+    worker.tick()
+    assert not worker.status().holds_lease
+    assert backend.applied == []  # /b, after /a, is not written
+    assert "b1" not in world.rows("/b", "b1")
+
+
+def test_upkeep_settings_are_read_every_tick(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    assert backend.unindexed_rows(TABLE) > 0  # 1 row < 1000
+    mark(world, upkeep=UpkeepSettings(optimize_rows=1))
+    world.save("/a", "u2")
+    worker.tick()  # the saved setting is read in this tick
+    assert backend.unindexed_rows(TABLE) == 0

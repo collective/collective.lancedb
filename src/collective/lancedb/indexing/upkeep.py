@@ -60,16 +60,21 @@ class UpkeepSchedule:
         """An administrator asked for maintenance: due until it ran."""
         self._requested.add(table)
 
-    def due(self, table: TableName, *, now: float) -> bool:
+    def due(
+        self, table: TableName, *, now: float, settings: UpkeepSettings | None = None
+    ) -> bool:
+        """``settings`` are the site's (read on every tick); the schedule's
+        own when not given."""
+        settings = settings or self.settings
         if table in self._requested:
             return True
         count = self._counts.get(table)
         if count is None or count.rows <= 0:
             return False
-        if count.rows >= self.settings.optimize_rows:
+        if count.rows >= settings.optimize_rows:
             return True
         return count.since is not None and now - count.since >= (
-            self.settings.optimize_max_age
+            settings.optimize_max_age
         )
 
     def done(self, table: TableName, report: MaintenanceReport, *, now: float) -> None:

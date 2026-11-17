@@ -21,8 +21,10 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
@@ -51,6 +53,7 @@ from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.outbox import merge_build_page
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
+from collective.lancedb.indexing.upkeep import UpkeepSettings
 from collective.lancedb.store import StoreCheck
 from collective.lancedb.store import StoreReport
 
@@ -153,6 +156,27 @@ class SiteSession(Protocol):
 
     def record_result(self, action: str, *, ok: bool, detail: str) -> None: ...
 
+    def upkeep_settings(self) -> UpkeepSettings:
+        """The site's maintenance settings, read on every tick."""
+        ...
+
+    def after_commit(
+        self,
+        backend: LanceBackend,
+        state: WriterState,
+        *,
+        now: float,
+        lease_ok: Callable[[], bool],
+        keepalive: Callable[[], AbstractContextManager[lease.KeepAlive]],
+        requested: frozenset[str] = frozenset(),
+    ) -> bool:
+        """After the tick's commit, while the lease is held, inside a
+        transaction the worker begins and commits; it neither commits nor
+        aborts, and lets a ConflictError through. Runs the ``requested``
+        actions taken in the tick and records their results. True when it
+        did work: the worker does not wait before the next tick."""
+        ...
+
 
 class SiteSource(Protocol):
     def site_ids(self, connection: Any) -> list[str]: ...
@@ -193,6 +217,8 @@ class WorkerStatus:
     last_error: str | None
     duplicates_repaired: int
     keepalive_exceeded: int
+    #: ConflictErrors of after_commit's transaction (apart from the tick's).
+    after_commit_conflicts: int
     last_duplicate_scan: DuplicateScan | None
 
 
@@ -205,6 +231,7 @@ class _Counters:
     skipped_missing: int = 0
     duplicates_repaired: int = 0
     keepalive_exceeded: int = 0
+    after_commit_conflicts: int = 0
     sweep_conflicts: int = 0
     last_error: str | None = None
     last_tick_at: float | None = None
@@ -212,6 +239,21 @@ class _Counters:
     site_conflicts: dict[str, int] = field(default_factory=dict)
     site_batch: dict[str, int] = field(default_factory=dict)
 
+
+#: The ``detail`` of a request's result, written in the tick that takes it
+#: (the same strings as ``maintenance.requests``, which this module does not
+#: import). A result says the request was received, not that it ran.
+SCHEDULED = "scheduled"
+NOT_IN_THIS_VERSION = "not_in_this_version"
+UNKNOWN_ACTION = "unknown_action"
+#: Written for a request handed to ``after_commit`` that could not run.
+INTERRUPTED = "interrupted"
+#: Requests run by the session's ``after_commit``; it records their results.
+AFTER_COMMIT_REQUESTS = frozenset({"drop_unused"})
+#: Requests a later version runs; this one records them and drops them.
+LATER_REQUESTS = frozenset({"vector_rebuild"})
+#: Attempts at writing an ``interrupted`` result when its commit conflicts.
+RESULT_ATTEMPTS = 3
 
 #: The ``site_blocked`` reason when the table to reset is the previous one.
 RESET_TARGET_IS_PREVIOUS = "reset_target_is_previous"
@@ -256,6 +298,9 @@ class IndexWorker:
         self._duplicate_scan_at: float | None = None
         #: Sites whose administrator asked for a duplicate scan.
         self._scan_requested: set[str] = set()
+        #: Set when a keepalive given to after_commit was lost or exceeded:
+        #: the rest of the tick writes nothing.
+        self._halted = False
         self._last_duplicate_scan: DuplicateScan | None = None
         #: Keys to sweep after the commit of the site's tick.
         self._sweep_keys: list[tuple[int, int, str]] = []
@@ -420,6 +465,7 @@ class IndexWorker:
             if not self._hold_lease(now):
                 return False
             worked = False
+            self._halted = False
             manager = transaction.TransactionManager(explicit=True)
             connection = self.db.open(transaction_manager=manager)
             try:
@@ -441,7 +487,7 @@ class IndexWorker:
                         self._counters.last_error = type(exc).__name__
                         if self._in_transaction(manager):
                             manager.abort()
-                    if self._lease is None:
+                    if self._lease is None or self._halted:
                         break
                 if (
                     self._lease is not None
@@ -558,6 +604,8 @@ class IndexWorker:
                 table = session.table
                 # Read again in every tick: nothing of an earlier tick is
                 # carried over (spec 02 15).
+                requested: frozenset[str] = frozenset()
+                upkeep_settings = self.upkeep.settings
                 held = session.writes_held()
                 reset = session.table_needs_reset()
                 if reset:
@@ -578,7 +626,8 @@ class IndexWorker:
                         raise _Abort
                     now_us = int(self.clock() * 1_000_000)
                     session.begin_tick(now_us)
-                    self._take_requests(session, site_id, table)
+                    upkeep_settings = session.upkeep_settings()
+                    requested = self._take_requests(session, site_id, table)
                     worked, rows = self._write_site(session, backend, limit)
             manager.commit()
         except _Abort:
@@ -608,10 +657,22 @@ class IndexWorker:
         # The sweep runs in its own short transaction: the tick itself never
         # removes keys of the queue's trees.
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
+        # The session's own work after the commit (spec 02 5.2, 3.9). The
+        # requests taken in the tick are handed over from memory; when it
+        # cannot run, their results say so.
+        if self._lease is not None and not self._stop.is_set():
+            did = self._session_after_commit(
+                connection, manager, site_id, backend, requested
+            )
+            worked = did or worked
+        elif requested:
+            self._record_interrupted(connection, manager, site_id, requested)
         # Also on ticks without work: rows left unindexed by the last edit
         # are maintained once optimize_max_age passes (spec 03 5.1).
-        if self._lease is not None:
-            self._after_commit(connection, manager, site_id, backend, table, rows)
+        if self._lease is not None and not self._halted:
+            self._after_commit(
+                connection, manager, site_id, backend, table, rows, upkeep_settings
+            )
         return worked
 
     def _write_site(
@@ -686,20 +747,119 @@ class IndexWorker:
                     self._site_blocked.pop(session.site_id, None)
         return True, rows
 
+    def _session_after_commit(
+        self,
+        connection: Any,
+        manager: Any,
+        site_id: str,
+        backend: LanceBackend,
+        requested: frozenset[str],
+    ) -> bool:
+        settings = self.worker_settings
+        keeps: list[lease.KeepAlive] = []
+
+        @contextmanager
+        def keepalive() -> Iterator[lease.KeepAlive]:
+            with lease.lease_keepalive(
+                self.db,
+                self.writer_id,
+                ttl=settings.lease_ttl,
+                max_seconds=settings.keepalive_max_seconds,
+                clock=self.clock,
+            ) as keep:
+                keeps.append(keep)
+                yield keep
+
+        def lease_ok() -> bool:
+            try:
+                self._check_write_time(self.clock())
+            except _Abort:
+                return False
+            return True
+
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                did = session.after_commit(
+                    backend,
+                    session.state,
+                    now=self.clock(),
+                    lease_ok=lease_ok,
+                    keepalive=keepalive,
+                    requested=requested,
+                )
+            manager.commit()
+        except ConflictError:
+            # The worker owns this transaction: abort it, and say so for the
+            # requests it carried (tables already dropped stay dropped).
+            manager.abort()
+            self._counters.after_commit_conflicts += 1
+            if requested:
+                self._record_interrupted(connection, manager, site_id, requested)
+            return False
+        except BaseException:
+            manager.abort()
+            raise
+        for keep in keeps:
+            if keep.exceeded:
+                self._counters.keepalive_exceeded += 1
+            if keep.lost:
+                self._lease = None
+            if not keep.may_continue():
+                # As with a lost or exceeded keepalive anywhere else: this
+                # tick writes nothing more.
+                self._halted = True
+        return bool(did)
+
+    def _record_interrupted(
+        self,
+        connection: Any,
+        manager: Any,
+        site_id: str,
+        requested: frozenset[str],
+    ) -> None:
+        """Results for requests handed over but not run: the only write
+        allowed without the lease (a record for the status page; neither
+        LanceDB nor the outbox is touched)."""
+        for _attempt in range(RESULT_ATTEMPTS):
+            manager.begin()
+            try:
+                with self.sites.open(connection, site_id) as session:
+                    for action in sorted(requested):
+                        session.record_result(action, ok=False, detail=INTERRUPTED)
+                manager.commit()
+                return
+            except ConflictError:
+                manager.abort()
+            except BaseException:
+                manager.abort()
+                raise
+        logger.warning("the results of interrupted requests could not be written")
+
     def _take_requests(
         self, session: SiteSession, site_id: str, table: TableName
-    ) -> None:
+    ) -> frozenset[str]:
         """The administrator's requests, at the start of a tick that takes
-        work (never in a reset tick: taking them removes them)."""
+        work (never in a reset tick: taking them removes them). Returns
+        those that ``after_commit`` runs; their results are written there."""
+        requested: set[str] = set()
         for action in session.take_requests():
+            if action in AFTER_COMMIT_REQUESTS:
+                requested.add(action)
+                continue
             if action == "optimize":
                 self.upkeep.request(table)
             elif action == "scan_duplicates":
                 self._scan_requested.add(site_id)
             else:
-                session.record_result(action, ok=False, detail="not_in_this_version")
+                # Not run, and not kept: taken again on every tick otherwise.
+                detail = (
+                    NOT_IN_THIS_VERSION if action in LATER_REQUESTS else UNKNOWN_ACTION
+                )
+                session.record_result(action, ok=False, detail=detail)
                 continue
-            session.record_result(action, ok=True, detail="scheduled")
+            session.record_result(action, ok=True, detail=SCHEDULED)
+        return frozenset(requested)
 
     def _reset_table(self, session: SiteSession, backend: LanceBackend) -> None:
         """Make the active table again from empty: drop it, create it, and
@@ -861,14 +1021,15 @@ class IndexWorker:
         backend: LanceBackend,
         table: TableName,
         rows: int,
+        upkeep: UpkeepSettings,
     ) -> None:
         now = self.clock()
         if not self.upkeep.seeded(table) and backend.table_exists(table):
             self.upkeep.seed(table, backend.unindexed_rows(table), now=now)
         else:
             self.upkeep.note_written(table, rows, now=now)
-        if self._lease is not None and self.upkeep.due(table, now=now):
-            self._maintain(connection, manager, site_id, backend, table)
+        if self._lease is not None and self.upkeep.due(table, now=now, settings=upkeep):
+            self._maintain(connection, manager, site_id, backend, table, upkeep)
 
     def _maintain(
         self,
@@ -877,6 +1038,7 @@ class IndexWorker:
         site_id: str,
         backend: LanceBackend,
         table: TableName,
+        upkeep: UpkeepSettings,
     ) -> None:
         settings = self.worker_settings
         with lease.lease_keepalive(
@@ -886,9 +1048,7 @@ class IndexWorker:
             max_seconds=settings.keepalive_max_seconds,
             clock=self.clock,
         ) as keep:
-            policy = MaintenancePolicy(
-                retention_seconds=self.upkeep.settings.retention_seconds
-            )
+            policy = MaintenancePolicy(retention_seconds=upkeep.retention_seconds)
             report = backend.maintain(
                 table,
                 policy,
@@ -939,4 +1099,5 @@ class IndexWorker:
             last_error=counters.last_error,
             duplicates_repaired=counters.duplicates_repaired,
             keepalive_exceeded=counters.keepalive_exceeded,
+            after_commit_conflicts=counters.after_commit_conflicts,
         )

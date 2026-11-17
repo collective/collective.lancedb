@@ -79,6 +79,21 @@ class Session:
     #: they follow the tick's transaction like the manifest does.
     site: Any = None
     on_previous: Callable[[], None] | None = None
+    after: Callable[..., bool] | None = None
+    #: The settings a test gave the worker's schedule: the site's default.
+    upkeep: UpkeepSettings | None = None
+
+    def upkeep_settings(self) -> UpkeepSettings:
+        settings: UpkeepSettings = (
+            self.site.get("upkeep") or self.upkeep or UpkeepSettings()
+        )
+        return settings
+
+    def after_commit(self, backend: Any, state: Any, **kwargs: Any) -> bool:
+        self.calls.append("after_commit")
+        if self.after is None:
+            return False
+        return self.after(self, backend, state, **kwargs)
 
     def writes_held(self) -> str | None:
         held: str | None = self.site.get("held")
@@ -141,6 +156,8 @@ class Sites:
         self.uid_index = True
         self.begin: Callable[[Any, int], None] | None = None
         self.on_previous: Callable[[], None] | None = None
+        self.after: Callable[..., bool] | None = None
+        self.upkeep: UpkeepSettings | None = None
 
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
@@ -162,6 +179,8 @@ class Sites:
             self.begin,
             site,
             self.on_previous,
+            self.after,
+            self.upkeep,
         )
 
 
@@ -174,6 +193,8 @@ class World:
     settings: Settings
 
     def worker(self, **kwargs: Any) -> IndexWorker:
+        if "upkeep" in kwargs:
+            self.sites.upkeep = kwargs["upkeep"].settings
         return IndexWorker(
             self.db,
             self.sites,  # type: ignore[arg-type]

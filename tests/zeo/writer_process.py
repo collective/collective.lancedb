@@ -95,6 +95,14 @@ class Session:
     def record_result(self, action: str, *, ok: bool, detail: str) -> None:
         return None
 
+    def upkeep_settings(self) -> Any:
+        from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+        return UpkeepSettings()
+
+    def after_commit(self, backend: Any, state: Any, **kwargs: Any) -> bool:
+        return False
+
 
 class Sites:
     def site_ids(self, connection: Any) -> list[str]:
