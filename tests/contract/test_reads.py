@@ -21,8 +21,8 @@ def test_fetch_texts_skips_tombstones_and_other_sites(harness: Any) -> None:
     harness.write(
         harness.record("u1", title="T1", description=None, body="B1"),
         harness.tombstone("u2"),
-        harness.record("u3", site_id="/sites/Other"),
     )
+    harness.write(harness.record("u3", site_id="/sites/Other"))
     texts = harness.backend.fetch_texts(
         harness.table, harness.site_id, ["u1", "u2", "u3", "nope"]
     )

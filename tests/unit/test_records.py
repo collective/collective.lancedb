@@ -38,8 +38,12 @@ def test_batch_needs_indexed_at() -> None:
             deletes=(Tombstone("/s", "u", GEN), Tombstone("/s", "u", GEN)),
             indexed_at=NOW,
         ),
+        WriteBatch(
+            deletes=(Tombstone("/s", "u1", GEN), Tombstone("/t", "u2", GEN)),
+            indexed_at=NOW,
+        ),
     ],
-    ids=["naive", "empty-site", "bad-generation", "repeated-uid"],
+    ids=["naive", "empty-site", "bad-generation", "repeated-uid", "two-sites"],
 )
 def test_invalid_batches_are_rejected(batch: WriteBatch) -> None:
     with pytest.raises(ValueError):

@@ -98,9 +98,16 @@ def quote_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _timestamp(value: datetime) -> str:
-    # The filter only resolves timestamps written as timestamp '...'.
-    return f"timestamp {quote_literal(value.astimezone(UTC).isoformat())}"
+#: How a point in time is written in a filter: UTC, microseconds, an
+#: explicit offset (the form the version spike checked, plus microseconds).
+TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%f+00:00"
+
+
+def timestamp_literal(value: datetime) -> str:
+    """``value`` as a filter literal; the filter only resolves timestamps
+    written as ``timestamp '...'``."""
+    require_aware("value", value)
+    return f"timestamp '{value.astimezone(UTC).strftime(TIMESTAMP_FORMAT)}'"
 
 
 def compile_predicate(predicate: Predicate) -> str:
@@ -113,7 +120,7 @@ def compile_predicate(predicate: Predicate) -> str:
         tokens = ", ".join(quote_literal(token) for token in predicate.acl.values)
         clauses.append(f"array_has_any(allowed_roles_and_users, [{tokens}])")
     if isinstance(predicate.dates, ActiveAt):
-        now = _timestamp(predicate.dates.now)
+        now = timestamp_literal(predicate.dates.now)
         clauses.append(f"(effective IS NULL OR effective <= {now})")
         clauses.append(f"(expires IS NULL OR expires > {now})")
     if predicate.uids is not None:

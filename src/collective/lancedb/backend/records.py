@@ -102,15 +102,21 @@ class WriteBatch:
 def validate_batch(batch: WriteBatch) -> None:
     """Check a batch before anything is read or written.
 
-    Each uid appears at most once (folding work for the same uid is the
-    outbox's job); every item has a site id and a well-formed generation;
-    ``indexed_at`` is timezone-aware.
+    Every item belongs to the same site; each uid appears at most once
+    (folding work for the same uid is the outbox's job); every item has a
+    site id and a well-formed generation; ``indexed_at`` is timezone-aware.
     """
     require_aware("indexed_at", batch.indexed_at)
     seen: set[str] = set()
+    sites: set[str] = set()
     for item in batch.items():
         if not item.site_id:
             raise ValueError("an item of the batch has an empty site id")
+        # A table holds one site; rows are matched by uid alone, so a batch
+        # mixing sites could replace another site's row.
+        sites.add(item.site_id)
+        if len(sites) > 1:
+            raise ValueError("the items of a batch belong to more than one site")
         if not item.uid:
             raise ValueError("an item of the batch has an empty uid")
         validate_generation(item.generation)

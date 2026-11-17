@@ -114,18 +114,21 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
     for item in batch.items():
         existing = list(current.get(item.uid, ()))
         if len(existing) > 1:
-            # A duplicated uid: its rows are removed first and this work is
-            # written without comparing generations, since the copies do not
-            # agree on one.
+            # A duplicated uid: its rows are removed first and one row is
+            # written back. The generation rule applies to the newest copy;
+            # when that copy wins, it is the row written back.
             repair.append(item.uid)
+            keep = newest(existing)
+            if str(keep["generation"]) > item.generation:
+                rows.append(dict(keep))
+                outcomes[item.uid] = Outcome.SKIPPED_STALE
+                continue
             if isinstance(item, FilterUpdate):
-                keep = newest(existing)
                 if keep["is_deleted"]:
                     rows.append(dict(keep))
                     outcomes[item.uid] = Outcome.SKIPPED_MISSING
                     continue
-                generation = max(str(keep["generation"]), item.generation)
-                rows.append(filtered_row(keep, item, generation, when))
+                rows.append(filtered_row(keep, item, item.generation, when))
             elif isinstance(item, Tombstone):
                 rows.append(tombstone_row(item, when))
             else:

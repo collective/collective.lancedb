@@ -51,10 +51,9 @@ def test_date_window_bounds(harness: Any) -> None:
 
 
 def test_other_site_rows_never_match(harness: Any) -> None:
-    harness.write(
-        harness.record("mine"),
-        harness.record("theirs", site_id="/sites/Other"),
-    )
+    # A batch names one site, so the other site's row comes separately.
+    harness.write(harness.record("mine"))
+    harness.write(harness.record("theirs", site_id="/sites/Other"))
     assert uids(harness, predicate(harness)) == {"mine"}
 
 

@@ -83,7 +83,7 @@ def test_any_time_omits_only_the_date_clauses() -> None:
     untimed = compile_predicate(
         Predicate(site_id=SITE, acl=Tokens(("a",)), dates=ANY_TIME)
     )
-    stamp = "timestamp '2026-04-11T00:00:00+00:00'"
+    stamp = "timestamp '2026-04-11T00:00:00.000000+00:00'"
     dates = (
         f" AND (effective IS NULL OR effective <= {stamp})"
         f" AND (expires IS NULL OR expires > {stamp})"
@@ -116,3 +116,16 @@ def test_matches_evaluates_every_clause() -> None:
     assert not predicate_matches(predicate, _row(uid="u2"))
     assert predicate_matches(predicate, _row(effective=NOW))
     assert not predicate_matches(predicate, _row(expires=NOW))
+
+
+def test_timestamp_literal_is_utc_with_microseconds() -> None:
+    from datetime import timedelta
+    from datetime import timezone
+
+    from collective.lancedb.backend.predicate import timestamp_literal
+
+    tokyo = timezone(timedelta(hours=9))
+    value = datetime(2026, 4, 11, 9, 0, 0, 123, tzinfo=tokyo)
+    assert timestamp_literal(value) == "timestamp '2026-04-11T00:00:00.000123+00:00'"
+    with pytest.raises(ValueError):
+        timestamp_literal(datetime(2026, 4, 11))
