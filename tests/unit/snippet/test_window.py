@@ -130,7 +130,7 @@ def test_substring_inside_longer_word_is_highlighted() -> None:
     assert snippet.highlights == ((4, 7), (15, 18))
 
 
-def test_overlapping_matches_are_kept() -> None:
+def test_overlapping_ranges_are_kept() -> None:
     snippet = build_snippet({"body": "aaa"}, ["aa"])
     assert snippet.highlights == ((0, 2), (1, 3))
 
@@ -148,7 +148,7 @@ def test_omitted_and_truncated_are_distinguished() -> None:
     assert snippet.omitted_highlights == 1
 
 
-def test_match_crossing_the_window_edge_is_omitted() -> None:
+def test_match_across_the_window_edge_is_omitted_not_cut() -> None:
     body = "cat cat " + "x" * 3 + "cat"
     snippet = build_snippet({"body": body}, ["cat"], length=13)
     assert snippet.text.startswith("cat cat xxxca")
@@ -195,3 +195,31 @@ def test_ranges_are_within_text_and_ordered() -> None:
             assert 0 <= start < end <= len(snippet.text)
             piece = normalize_for_match(snippet.text[start:end])
             assert any(term in piece for term in terms), (body, terms)
+
+
+def test_length_excludes_the_ellipsis() -> None:
+    body = "x" * 50 + " cat " + "y" * 50
+    snippet = build_snippet({"body": body}, ["cat"], length=20)
+    assert snippet.text.startswith(ELLIPSIS)
+    assert snippet.text.endswith(ELLIPSIS)
+    assert len(snippet.text) == 20 + 2 * len(ELLIPSIS)
+    head = build_snippet({"body": "z" * 30}, ["cat"], length=20)
+    assert head.text == "z" * 20 + ELLIPSIS
+
+
+def test_no_match_uses_first_non_empty_field() -> None:
+    assert build_snippet(
+        {"body": "", "title": "", "description": "d"}, ["x"]
+    ).source == ("description")
+    assert build_snippet({"body": "b", "title": "t"}, ["x"]).source == "body"
+    assert build_snippet({"title": "t", "description": "d"}, ["x"]).source == "title"
+    empty = build_snippet({"body": "", "title": ""}, ["x"])
+    assert (empty.source, empty.text) == ("body", "")
+
+
+def test_same_range_from_two_terms_is_one() -> None:
+    snippet = build_snippet({"body": "a cat"}, ["cat", "cat", "cat"])
+    assert snippet.highlights == ((2, 5),)
+    # Two terms that normalize the same way mark the same range once.
+    snippet = build_snippet({"body": "a CAT"}, ["cat", normalize_for_match("CAT")])
+    assert snippet.highlights == ((2, 5),)

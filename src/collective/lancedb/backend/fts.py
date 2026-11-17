@@ -29,9 +29,10 @@ def _lq() -> Any:
     return lancedb.query
 
 
-#: ICU columns and the boost of a match in each. Phrase queries have no
-#: boost in LanceDB, so the weights apply to single-token leaves only.
-ICU_COLUMNS: tuple[tuple[str, float], ...] = (
+#: ICU columns and the boost of a match in each. Fixed here, not read from
+#: the registry. Phrase queries have no boost in LanceDB, so the weights
+#: apply to single-token leaves only.
+ICU_COLUMN_BOOSTS: tuple[tuple[str, float], ...] = (
     ("title_icu", 3.0),
     ("description_icu", 2.0),
     ("body_icu", 1.0),
@@ -56,7 +57,7 @@ def icu_query(leaf: Leaf, tokens: int) -> Any:
         return None
     lq = _lq()
     clauses = []
-    for column, boost in ICU_COLUMNS:
+    for column, boost in ICU_COLUMN_BOOSTS:
         if tokens == 1 and not isinstance(leaf, Phrase):
             query = lq.MatchQuery(
                 leaf.text, column, boost=boost, operator=lq.FullTextOperator.AND
