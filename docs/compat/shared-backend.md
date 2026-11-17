@@ -45,6 +45,7 @@ that and its B4 (a') counts as a trial only).
 | B1 sharing across threads | 16 threads x 500 searches under the writer load: no exception, every result matches, done within 15 minutes | pass: 8,000 searches, 0 errors, 36 s |
 | B2 taking in new versions | (a) a row written in the process is visible after the swap, 200 of 200; (b) a row written by another process is visible after the swap and the version matches, 200 of 200; swap p95 at most 200 ms | pass: (a) 200/200; (b) 200/200, version 200/200 (before the swap: 0/200, recorded only); swap p95 1 ms over 400 swaps |
 | B3 memory | shared form (i): increase at most 512 MiB; growth from search 2,000 to 8,000 at most 64 MiB; not more than the control (ii) that reopens per search; at most 2 live read handles | **fail**: (i) increase 667, 764, 755 MiB; growth 275, 375, 378 MiB. (ii) 890, 900, 994 MiB, so (i) stays below the control. One live read handle at the end. (iii) 4 threads: 594 to 640 MiB (recorded only) |
+| B3 read again under the revised budget (decided by the maintainers after the runs above; no new run) | shared form (i): increase at most 900 MiB; growth from search 2,000 to 8,000 (200 new versions) at most 512 MiB; not more than the control (ii); at most 2 live read handles | pass, reading the first run's values: increase 764 MiB at most, growth 275 to 378 MiB, control 994 MiB, 1 live read handle. Under the original budget it failed (row above) |
 | B3 again, caches limited (index 128 MiB, metadata 64 MiB) | as B3 | **fail**: increase 724, 825, 781 MiB; growth 334, 407, 413 MiB |
 | B3 again, form (q): the shared read handle is advanced in place, a search runs again once if its version moved | as B3 | **fail**: increase 745, 841, 755 MiB; growth 355, 451, 358 MiB; 2,466 to 2,918 searches ran again per run |
 | B4 (a) fork after opening, child reopens (original criterion) | child and parent 100 of 100 searches, child done within 60 s | **fail**: the child hung. In a trial before the run (3,000 rows, outside the container, not recorded), 3 of 10 forked children hung or ended without a result |
@@ -58,13 +59,16 @@ that and its B4 (a') counts as a trial only).
 
 - Sharing one connection across threads, swapping read handles, and pinning
   one version per search work as planned (B1, B2, B5, B6, B7).
-- Memory is the open item. Every form grows by several hundred MiB while
-  the writer adds 200 versions, beyond the budget: the shared form, the
-  shared form with limited caches, and form (q) alike. Reopening per search
-  (the control) grows more. The pre-registered steps are used up; the
-  budget goes back to the maintainers with these values. Where the growth
-  comes from (state kept per table version, or memory the allocator does
-  not return) was not determined.
+- Memory: every form grows by several hundred MiB while the writer adds
+  200 versions: the shared form, the shared form with limited caches, and
+  form (q) alike; reopening per search (the control) grows more. The
+  original budget was not met; the maintainers kept the shared form (p)
+  without cache limits and raised the budget to the measured values. Where
+  the growth comes from (state kept per table version, or memory the
+  allocator does not return) was not determined.
+- In operation: the memory of a searching process grows while the writer
+  adds versions. Processes that run for a long time should be restarted
+  from time to time.
 - LanceDB must not be used in a process forked after it was opened: the
   child hung or failed (B4 (a)), most likely because LanceDB's runtime does
   not carry over a fork (not verified). Forking after opening LanceDB is not
