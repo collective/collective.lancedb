@@ -152,3 +152,70 @@ def test_security_update_of_deleted_object_becomes_tombstone(
     state = backend.row_states(active_table(portal), [uid])[uid]
     assert state.is_deleted
     assert get_outbox(portal).count_states()["pending"] == 0
+
+
+def test_effective_change_alone_is_a_filter_update(
+    functional: Any, portal: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from DateTime import DateTime
+
+    from collective.lancedb.indexing import plone as indexing_plone
+
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    settle(worker, portal)
+    assert row_of(backend, portal, uid)["effective"] is None
+
+    def text_read(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("an effective date change must not read the text")
+
+    monkeypatch.setattr(indexing_plone, "extract_document", text_read)
+    document.setEffectiveDate(DateTime("2030/01/02 03:04:05 UTC"))
+    document.reindexObject(idxs=["effective", "effectiveRange"])
+    transaction.commit()
+    outbox = get_outbox(portal)
+    assert [
+        job["kind"] for job in outbox.jobs.values() if job["state"] == "pending"
+    ] == ["security_update"]
+    worker.tick()
+    transaction.begin()
+    effective = row_of(backend, portal, uid)["effective"]
+    assert effective is not None and effective.year == 2030
+    assert get_outbox(portal).count_states()["pending"] == 0
+
+
+def test_folder_security_change_enqueues_children_as_security_updates(
+    functional: Any, portal: Any, tmp_path: Path
+) -> None:
+    backend = FakeBackend()
+    worker = writer(functional, tmp_path, backend)
+    folder = api.content.create(container=portal, type="Folder", id="folder")
+    children = [
+        api.content.create(container=folder, type="Document", id=f"doc{n}")
+        for n in range(3)
+    ]
+    transaction.commit()
+    settle(worker, portal)
+    roles = dict(folder.__ac_local_roles__ or {})
+    roles["bob"] = ["Reader"]
+    folder.__ac_local_roles__ = roles
+    folder.reindexObjectSecurity()
+    transaction.commit()
+    outbox = get_outbox(portal)
+    queued = {
+        job["uid"]: job["kind"]
+        for job in outbox.jobs.values()
+        if job["state"] == "pending"
+    }
+    for child in children:
+        assert queued[child.UID()] == "security_update"
+    assert set(queued.values()) == {"security_update"}
+    settle(worker, portal)
+    for child in children:
+        assert (
+            "user:bob"
+            in row_of(backend, portal, child.UID())["allowed_roles_and_users"]
+        )
