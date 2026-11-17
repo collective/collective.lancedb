@@ -68,7 +68,14 @@ that and its B4 (a') counts as a trial only).
   alike; reopening per search (the control) grows more. The original
   budget was not met. The maintainers kept the shared form (p) without
   cache limits and revised the budget; the formal run under the revised
-  budget passes (largest increase 864 MiB, growth up to 443 MiB). Where the growth comes from (state kept per table
+  budget passes (largest increase 864 MiB, growth up to 443 MiB). The
+  margin is small: 35.5 MiB below the budget (864.5 of 900 MiB), less than
+  the spread between runs of the same form (about 150 MiB, from 714.2 to
+  864.5 MiB). Another run may exceed it.
+- The raw result of the formal run (`raw/shared-backend-B3-formal-*.json`)
+  says `"B3": "fail"` in its `verdicts`: the probe's summary applies the
+  original budget (512 MiB). The pass above reads the same values against
+  the revised budget. Where the growth comes from (state kept per table
   version, or memory the allocator does not return) was not determined.
 - In operation: the memory of a searching process grows while the writer
   adds versions. Processes that run for a long time should be restarted
