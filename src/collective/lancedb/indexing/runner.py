@@ -1,0 +1,94 @@
+"""Start and stop the process's worker.
+
+The worker starts with the first request a writer process publishes: start
+events are the same for servers and for scripts (``zconsole run``), and
+scripts must not compete for the lease. The database opened event only
+reads the settings (a misspelt role stops the start-up there) and keeps the
+database for later.
+
+A process forked from one that had opened LanceDB runs no worker: LanceDB
+is not used after such a fork.
+"""
+
+from __future__ import annotations
+
+import atexit
+import logging
+import threading
+from typing import Any
+
+from collective.lancedb.backend.shared import forked_after_open
+from collective.lancedb.config import Role
+from collective.lancedb.config import current_settings
+from collective.lancedb.indexing.worker import IndexWorker
+
+logger = logging.getLogger(__name__)
+
+_db: Any = None
+_worker: IndexWorker | None = None
+_lock = threading.Lock()
+_warned_fork = False
+
+
+def on_database_opened(event: Any) -> None:
+    """``IDatabaseOpenedWithRoot``: check the settings, keep the database."""
+    global _db
+    current_settings()  # ConfigurationError stops the start-up here
+    _db = event.database
+
+
+def on_process_starting(event: Any) -> None:
+    """``IProcessStarting``: writers give the lease back on exit and on
+    SIGTERM."""
+    from collective.lancedb.indexing.signals import install_sigterm
+
+    if current_settings().role is not Role.WRITER:
+        return
+    atexit.register(stop_worker)
+    install_sigterm(stop_worker)
+
+
+def on_pub_start(event: Any) -> None:
+    """``IPubStart``: a writer starts its worker with its first request."""
+    if _worker is not None:  # one read without the lock on every request
+        return
+    if _db is None or current_settings().role is not Role.WRITER:
+        return
+    start_worker(_db)
+
+
+def start_worker(db: Any) -> IndexWorker | None:
+    global _worker, _warned_fork
+    if forked_after_open():
+        if not _warned_fork:
+            logger.warning(
+                "this process was forked after LanceDB was opened: no worker"
+            )
+            _warned_fork = True
+        return None
+    with _lock:
+        if _worker is None:
+            from collective.lancedb.indexing.plone import PloneSiteSource
+
+            worker = IndexWorker(db, PloneSiteSource(), current_settings())
+            worker.start()
+            _worker = worker
+        return _worker
+
+
+def current_worker() -> IndexWorker | None:
+    """The running worker; None in a process forked after opening LanceDB
+    (the parent's thread does not exist there)."""
+    if forked_after_open():
+        return None
+    return _worker
+
+
+def stop_worker() -> None:
+    global _worker
+    if forked_after_open():
+        return
+    with _lock:
+        worker, _worker = _worker, None
+    if worker is not None:
+        worker.stop()

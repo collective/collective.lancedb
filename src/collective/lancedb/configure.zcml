@@ -29,6 +29,21 @@
       name="collective.lancedb"
       />
 
+  <!-- The worker: settings checked when the database opens, started with
+       a writer's first request, stopped on exit and SIGTERM. -->
+  <subscriber
+      for="zope.processlifetime.IDatabaseOpenedWithRoot"
+      handler=".indexing.runner.on_database_opened"
+      />
+  <subscriber
+      for="zope.processlifetime.IProcessStarting"
+      handler=".indexing.runner.on_process_starting"
+      />
+  <subscriber
+      for="ZPublisher.interfaces.IPubStart"
+      handler=".indexing.runner.on_pub_start"
+      />
+
   <utility
       factory=".setuphandlers.HiddenProfiles"
       name="collective.lancedb-hiddenprofiles"
