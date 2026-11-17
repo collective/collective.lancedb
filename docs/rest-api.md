@@ -1,0 +1,91 @@
+# REST API: `@lancedb-search`
+
+A full-text search service with snippets, next to plone.restapi's `@search`
+(which keeps working through the replaced index, see
+[reasons.md](reasons.md)). It answers the same results as
+`portal_catalog(SearchableText=...)` for the same user: authorization,
+publication dates and filters are the catalog's.
+
+```
+GET /plone/@lancedb-search?q=harbor&b_size=10
+Accept: application/json
+```
+
+The service is available on any content object; without `path`, it
+searches below that object.
+
+## Arguments
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `q` | (required) | The query, in the syntax of [search-behaviour.md](search-behaviour.md); at most 1,000 characters. |
+| `mode` | `keyword` | `keyword`. `vector` and `hybrid` answer `501` in this version. |
+| `b_start` | 0 | The first result, from 0 to 1,000. |
+| `b_size` | 25 | Results per page, from 1 to 100. |
+| `snippet` | `1` | `0` or `false` leaves the snippets out. |
+| `path` | the object's path | A path below the navigation root, starting with `/`. |
+| `path.depth` | (none) | The depth below `path`, as in the catalog. |
+| `portal_type`, `review_state`, `Language`, `Subject` | (none) | Catalog filters; may be given more than once. |
+
+Any other argument is refused with `400`: sorting, dates and roles cannot
+be set by a request.
+
+## Response
+
+```json
+{
+  "@id": "http://localhost:8080/plone/@lancedb-search?q=harbor&b_size=10",
+  "mode": "keyword",
+  "b_start": 0,
+  "b_size": 10,
+  "has_more": false,
+  "items_total": 1,
+  "truncated": false,
+  "items": [
+    {
+      "@id": "http://localhost:8080/plone/news/harbor-day",
+      "@type": "News Item",
+      "UID": "4f1a...",
+      "title": "Harbor day",
+      "description": "",
+      "review_state": "published",
+      "snippet": {
+        "text": "... the harbor opens at nine ...",
+        "source": "body",
+        "highlights": [[8, 14]],
+        "matched": true,
+        "omitted_highlights": 0,
+        "truncated_highlights": false
+      },
+      "snippet_unavailable": null
+    }
+  ]
+}
+```
+
+- `items_total` counts the results the user may see, after authorization
+  and filters.
+- `snippet.text` is plain text, not HTML: escape it before showing it.
+  `highlights` are `[start, end)` ranges on it, in Unicode code points.
+  `source` names the field the snippet comes from (`title`, `description`
+  or `body`).
+- `snippet` is `null` when it was not asked for (`snippet_unavailable` is
+  `not_requested`), or when the stored text of the document may be older
+  than the document (its latest version is not written yet) or cannot be
+  read (`display_unavailable`).
+- Responses carry `Cache-Control: no-store`: results depend on the user.
+
+## Errors
+
+```json
+{"error": {"type": "ServiceUnavailable", "message": "Full-text search is not available.", "reason": "not_built"}}
+```
+
+| Status | When | `reason` |
+|---|---|---|
+| `400` | An argument is missing, unknown or out of range | `invalid_request` |
+| `400` | The query cannot be used | `parse_error`, `unsupported_syntax` |
+| `501` | The mode is not offered | `vector_not_installed`, `vector_disabled` |
+| `503` | The search could not run | the reasons of the kind *availability* in [reasons.md](reasons.md) |
+
+The error body never holds the query, uids or counts.

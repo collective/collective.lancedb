@@ -1,0 +1,52 @@
+# Configuration
+
+There are two kinds of settings: environment variables, read once by each
+Zope process when it starts, and registry records, changed in Site Setup
+(**LanceDB search**, `@@lancedb-controlpanel`) and read while the site
+runs.
+
+| Name | Kind | Type | Default | Where it is needed |
+|---|---|---|---|---|
+| `COLLECTIVE_LANCEDB_ROLE` | environment | `writer`, `reader` or `none` | `writer` | every Zope process |
+| `COLLECTIVE_LANCEDB_URI` | environment | absolute local path | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
+| `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer (see the note below) |
+| `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer (see the note below) |
+
+The two registry records are stored and checked, but in this version the
+indexing worker still uses its built-in values, which are the same as the
+defaults. A later version passes the saved values to the worker.
+
+## `COLLECTIVE_LANCEDB_ROLE`
+
+- `writer`: the process takes part in writing. Several processes may have
+  this role; one of them at a time holds the lease and writes (see
+  [zeo.md](zeo.md)). The process also answers searches.
+- `reader`: the process answers searches from the tables and never writes.
+- `none`: the process neither searches nor writes. Every full-text search
+  in it answers nothing with the reason `role_none`. Use it for processes
+  that must not touch LanceDB, for example scripts that do not search.
+
+A value that is not one of the three stops the process at start-up, rather
+than falling back to a role it was not given.
+
+## `COLLECTIVE_LANCEDB_URI`
+
+The directory of the LanceDB tables. Only local, absolute paths are
+accepted; URLs and object stores (`s3://...`) stop the process at
+start-up. When the variable is not set, the directory recorded in the ZODB
+by the first writer is used, so processes on the same host share one
+directory without naming it.
+
+## `collective.lancedb.retention_seconds`
+
+How long the files of old table versions are kept after a maintenance run.
+A process that reads the tables may still be reading an older version; the
+value cannot be lower than 300 seconds, nor lower than the time a reader
+may keep an old version (its refresh interval plus its grace, plus 60
+seconds; 210 seconds with the default values). A lower value is refused
+when the form is saved.
+
+## `collective.lancedb.optimize_rows`
+
+The table is optimized after this many rows were written. The lowest
+accepted value is 100.

@@ -1,0 +1,127 @@
+"""The documentation matches the code: pages, links, names and versions."""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from collective.lancedb import config
+from collective.lancedb import reasons
+from collective.lancedb.interfaces import ILanceDBSettings
+from collective.lancedb.maintenance.status import WARNINGS
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def table_names(path: Path) -> set[str]:
+    """The names in the first column of the page's tables."""
+    text = path.read_text(encoding="utf-8")
+    return set(re.findall(r"^\| `([^`]+)` \|", text, flags=re.MULTILINE))
+
+
+def pages() -> list[Path]:
+    return sorted(DOCS.rglob("*.md"))
+
+
+def test_docs_index_lists_every_page() -> None:
+    listed = {
+        (DOCS / target).resolve()
+        for target in LINK.findall((DOCS / "index.md").read_text(encoding="utf-8"))
+    }
+    for page in pages():
+        if page.name == "index.md" or "raw" in page.parts:
+            continue
+        assert page.resolve() in listed, page.relative_to(ROOT)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [ROOT / "README.md", *pages()],
+    ids=lambda p: str(p.relative_to(ROOT)),
+)
+def test_local_links_resolve(page: Path) -> None:
+    for target in LINK.findall(page.read_text(encoding="utf-8")):
+        if "://" in target or target.startswith("#"):
+            continue
+        assert (page.parent / target.split("#")[0]).exists(), target
+
+
+def documented_reasons() -> set[str]:
+    return table_names(DOCS / "reasons.md")
+
+
+def test_every_reason_is_documented() -> None:
+    code = (
+        reasons.AVAILABILITY
+        | reasons.CALLER
+        | reasons.SYNTAX
+        | reasons.NOTICE
+        | reasons.NOT_OFFERED
+    )
+    assert documented_reasons() == code
+
+
+def test_every_setting_is_documented() -> None:
+    names = table_names(DOCS / "configuration.md")
+    for field in ILanceDBSettings.names():
+        assert f"collective.lancedb.{field}" in names
+    variables = {
+        value
+        for name, value in vars(config).items()
+        if name.endswith("_ENV") and isinstance(value, str)
+    }
+    assert variables
+    source = "\n".join(
+        path.read_text(encoding="utf-8") for path in (ROOT / "src").rglob("*.py")
+    )
+    variables |= set(re.findall(r"COLLECTIVE_LANCEDB_[A-Z_]+", source))
+    for variable in variables:
+        assert variable in names, variable
+    documented = {name for name in names if name.startswith("COLLECTIVE_LANCEDB_")}
+    assert documented <= variables
+
+
+def test_every_status_warning_is_documented() -> None:
+    assert table_names(DOCS / "operations.md") >= WARNINGS
+
+
+def makefile_combinations() -> set[tuple[str, str]]:
+    text = (ROOT / "Makefile").read_text(encoding="utf-8")
+    found = re.search(r"^SUPPORTED_COMBINATIONS := (.+)$", text, flags=re.MULTILINE)
+    assert found is not None
+    return {tuple(item.split("/")) for item in found.group(1).split()}  # type: ignore[misc]
+
+
+def test_readme_combinations_match_makefile() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    table = text.split("## Supported versions", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| (6\.\d) \| ([0-9., ]+) \|$", table, flags=re.MULTILINE)
+    readme = {
+        (plone, python.strip())
+        for plone, pythons in rows
+        for python in pythons.split(",")
+    }
+    assert readme == makefile_combinations()
+
+
+def test_classifiers_match_combinations() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    classifiers = set(project["project"]["classifiers"])
+    combinations = makefile_combinations()
+    plone = {
+        c.rsplit(" :: ", 1)[1]
+        for c in classifiers
+        if c.startswith("Framework :: Plone :: 6")
+    }
+    python = {
+        c.rsplit(" :: ", 1)[1]
+        for c in classifiers
+        if re.fullmatch(r"Programming Language :: Python :: 3\.\d+", c)
+    }
+    assert plone == {series for series, _ in combinations}
+    assert python == {version for _, version in combinations}
