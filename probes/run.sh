@@ -60,6 +60,18 @@ case "$probe" in
     done
     "${run[@]}" probes/b_shared_backend.py summarize "$work"
     ;;
+  b_shared_backend_b3cache)
+    # B3 again with cache limits on the connection, three runs (path (1) of
+    # the pre-registered handling of a B3 failure).
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B3-i-cache B3-i-cache B3-i-cache; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    SUMMARY_NAME="shared-backend-B3-cache" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
   b_shared_backend_one)
     # One item of the shared-backend spike on a fresh data set (ITEM=...),
     # recorded under its own name.

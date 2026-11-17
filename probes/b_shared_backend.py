@@ -66,6 +66,11 @@ EN_WORDS = [
 WRITER_ROUNDS = 200
 WRITER_ROWS = 50
 ITEM_BUDGET = 15 * 60
+#: Cache limits of the connection for the B3 rerun ("i-cache").
+CACHE_LIMITS = {
+    "index_cache_size_bytes": 128 * 2**20,
+    "metadata_cache_size_bytes": 64 * 2**20,
+}
 
 
 def body_word(q: int) -> str:
@@ -100,7 +105,7 @@ class Shared:
         self.read_handles: weakref.WeakSet[Any] = weakref.WeakSet()
         self.swap_seconds: list[float] = []
 
-    def open(self, path: Path) -> None:
+    def open(self, path: Path, cache_limits: dict[str, int] | None = None) -> None:
         import lancedb
 
         if self.pid is not None and self.pid != os.getpid():
@@ -109,7 +114,11 @@ class Shared:
             # did not copy.
             self.conn = self.write = self.read = None
         if self.conn is None:
-            self.conn = lancedb.connect(str(path))
+            if cache_limits:
+                session = lancedb.Session(**cache_limits)
+                self.conn = lancedb.connect(str(path), session=session)
+            else:
+                self.conn = lancedb.connect(str(path))
             self.write = self.conn.open_table(NAME)
             self.read = self.conn.open_table(NAME)
             self.read_handles.add(self.read)
@@ -622,7 +631,9 @@ def item_b3(work: Path, form: str) -> dict[str, Any]:
 
     expected = expected_sets(work)
     path = copy_base(work, f"b3{form}")
-    SHARED.open(path)
+    # Path (1) of the pre-registered handling of a B3 failure: the shared
+    # form with limits on the connection's caches.
+    SHARED.open(path, CACHE_LIMITS if form == "i-cache" else None)
     search(SHARED.read, 0)
     baseline = settle()
     threads = 4 if form == "iii" else 16
@@ -670,6 +681,7 @@ def item_b3(work: Path, form: str) -> dict[str, Any]:
     live_handles = len(SHARED.read_handles)
     return {
         "form": form,
+        "cache_limits": CACHE_LIMITS if form == "i-cache" else None,
         "threads": threads,
         "searches": counter["n"],
         "baseline": baseline,
@@ -1078,6 +1090,7 @@ ITEMS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "B3-i": lambda work: item_b3(work, "i"),
     "B3-ii": lambda work: item_b3(work, "ii"),
     "B3-iii": lambda work: item_b3(work, "iii"),
+    "B3-i-cache": lambda work: item_b3(work, "i-cache"),
     "B4": item_b4,
     "B4-prime": item_b4_prime,
     "B5a": lambda work: item_b5(work, "a"),
@@ -1141,7 +1154,9 @@ def summarize(work: Path) -> None:
         and swap_p95 <= 0.2
         else "fail"
     )
-    forms = {form: results.get(f"B3-{form}", []) for form in ("i", "ii", "iii")}
+    forms = {
+        form: results.get(f"B3-{form}", []) for form in ("i", "ii", "iii", "i-cache")
+    }
     value = {
         form: max((r.get("increase", 0) for r in runs), default=None)
         for form, runs in forms.items()
