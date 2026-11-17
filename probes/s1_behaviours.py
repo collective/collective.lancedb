@@ -10,7 +10,8 @@ S1b  timestamp literal in a filter
 S1c  ICU full-text index on the body, one Japanese word
 S1d  n-gram full-text index on the title, one substring
 S1e  label-list scalar index shows up in the plan of an array_has_any filter
-S1f  incremental index update through pylance leaves no unindexed rows
+S1f  pylance maintenance steps: incremental index, merge of index segments,
+     compaction; no unindexed rows and the expected rows afterwards
 S1g  cleanup with a retention period removes only the older versions
 S2   the same table opened from lancedb and pylance: same version, a pylance
      maintenance step is visible to a later lancedb search
@@ -233,43 +234,128 @@ def run(directory: Path) -> dict[str, Any]:
 
     check("S1e", results, s1e)
 
+    # S1f writes two batches of copies of existing rows under new uids:
+    # batch 1 copies rows 0-999, batch 2 copies rows 1000-1499.
+    batches = [("new", 0, 1000), ("new2", 1000, 500)]
+
+    def copies_of(planted: set[str]) -> set[str]:
+        out = set()
+        for prefix, first, count in batches:
+            for i in range(count):
+                if f"uid-{first + i:05d}" in planted:
+                    out.add(f"{prefix}-{i:04d}")
+        return out
+
+    def index_shape(ds: Any) -> dict[str, dict[str, int]]:
+        shape: dict[str, dict[str, int]] = {}
+        for entry in ds.list_indices():
+            name = entry["name"]
+            item = shape.setdefault(name, {"segments": 0})
+            item["segments"] += 1
+            item["unindexed"] = ds.stats.index_stats(name)["num_unindexed_rows"]
+        return shape
+
     def s1f() -> dict[str, Any]:
-        more = data.slice(0, 1000)
-        more = more.set_column(
-            0, "uid", pa.array([f"new-{i:04d}" for i in range(1000)])
-        )
-        (
-            table.merge_insert("uid")
-            .when_matched_update_all()
-            .when_not_matched_insert_all()
-            .execute(more)
+        # The maintenance steps the package calls through pylance, in its
+        # order: incremental index (after each write), merge of index
+        # segments, compaction. Two writes make two delta segments, so the
+        # merge has something to merge.
+        shapes = {}
+        for prefix, first, count in batches:
+            batch = data.slice(first, count)
+            batch = batch.set_column(
+                0, "uid", pa.array([f"{prefix}-{i:04d}" for i in range(count)])
+            )
+            (
+                table.merge_insert("uid")
+                .when_matched_update_all()
+                .when_not_matched_insert_all()
+                .execute(batch)
+            )
+            shapes[f"after_write_{prefix}"] = index_shape(lance.dataset(table.uri))
+            lance.dataset(table.uri).optimize.optimize_indices(num_indices_to_merge=0)
+        ds = lance.dataset(table.uri)
+        shapes["after_incremental"] = index_shape(ds)
+        fragments_before = len(ds.get_fragments())
+        for name in sorted(shapes["after_incremental"]):
+            lance.dataset(table.uri).optimize.optimize_indices(
+                num_indices_to_merge=2, index_names=[name]
+            )
+        shapes["after_merge"] = index_shape(lance.dataset(table.uri))
+        metrics = lance.dataset(table.uri).optimize.compact_files(
+            defer_index_remap=False
         )
         ds = lance.dataset(table.uri)
-        before = {
-            i["name"]: ds.stats.index_stats(i["name"])["num_unindexed_rows"]
-            for i in ds.list_indices()
+        shapes["after_compaction"] = index_shape(ds)
+        fragments_after = len(ds.get_fragments())
+        table.checkout_latest()
+        searches = {
+            "icu": compare(
+                uids_of(
+                    table.search(MatchQuery(ICU_WORD, "body"), query_type="fts").limit(
+                        limit
+                    )
+                ),
+                expected["icu"] | copies_of(expected["icu"]),
+            ),
+            "ngram": compare(
+                uids_of(
+                    table.search(
+                        MatchQuery(NGRAM_QUERY, "title"), query_type="fts"
+                    ).limit(limit)
+                ),
+                expected["ngram"] | copies_of(expected["ngram"]),
+            ),
+            "acl": compare(
+                uids_of(
+                    table.search()
+                    .where(f"array_has_any(allowed_roles_and_users, ['{GROUP}'])")
+                    .limit(limit)
+                ),
+                expected["group"] | copies_of(expected["group"]),
+            ),
         }
-        ds.optimize.optimize_indices(num_indices_to_merge=0)
-        ds = lance.dataset(table.uri)
-        after = {
-            i["name"]: ds.stats.index_stats(i["name"])["num_unindexed_rows"]
-            for i in ds.list_indices()
+        incremental = shapes["after_incremental"]
+        merged = shapes["after_merge"]
+        written = shapes["after_write_new"]
+        checks = {
+            "rows_were_unindexed_after_a_write": all(
+                v["unindexed"] > 0 for v in written.values()
+            ),
+            "incremental_leaves_no_unindexed_rows": all(
+                v["unindexed"] == 0 for v in incremental.values()
+            ),
+            "merge_reduced_segments": all(
+                merged[n]["segments"] < incremental[n]["segments"] for n in incremental
+            ),
+            "compaction_rewrote_fragments": metrics.fragments_removed > 0
+            and fragments_after < fragments_before,
+            "no_unindexed_rows_at_the_end": all(
+                v["unindexed"] == 0 for v in shapes["after_compaction"].values()
+            ),
+            "searches_return_the_expected_rows": all(
+                r["pass"] for r in searches.values()
+            ),
         }
         return {
-            "pass": all(v == 0 for v in after.values()) and any(before.values()),
-            "unindexed_before": before,
-            "unindexed_after": after,
+            "pass": all(checks.values()),
+            "checks": checks,
+            "index_shapes": shapes,
+            "fragments_before_compaction": fragments_before,
+            "fragments_after_compaction": fragments_after,
+            "compaction": {
+                "fragments_removed": metrics.fragments_removed,
+                "fragments_added": metrics.fragments_added,
+            },
+            "searches": searches,
         }
 
     check("S1f", results, s1f)
 
     def s2() -> dict[str, Any]:
-        # S1f inserted copies of the first 1,000 rows under new uids, so the
-        # copies of planted rows hold the planted word as well.
-        copies = {
-            f"new-{i:04d}" for i in range(1000) if f"uid-{i:05d}" in expected["icu"]
-        }
-        expected_now = expected["icu"] | copies
+        # S1f inserted copies of existing rows under new uids, so the copies
+        # of planted rows hold the planted word as well.
+        expected_now = expected["icu"] | copies_of(expected["icu"])
         ds = lance.dataset(table.uri)
         lance_version = ds.version
         table.checkout_latest()
