@@ -165,3 +165,46 @@ def test_list_tables_reads_every_page(backend: EmbeddedBackend) -> None:
     for name in names:
         backend.ensure_table(name)
     assert backend.list_tables() == sorted([TABLE, *names])
+
+
+def test_readonly_does_not_create_the_directory(tmp_path: Path) -> None:
+    from collective.lancedb.backend.errors import BackendUnavailable
+    from collective.lancedb.backend.readonly import ReadOnlyBackend
+
+    missing = tmp_path / "not-mounted"
+    reader = ReadOnlyBackend(missing)
+    with pytest.raises(BackendUnavailable):
+        reader.count_rows(TABLE)
+    with pytest.raises(BackendUnavailable):
+        reader.list_tables()
+    assert not missing.exists()
+
+
+def test_readonly_proxy_rejects_names_outside_the_allowlist(
+    backend: EmbeddedBackend, uri: Path
+) -> None:
+    from collective.lancedb.backend.errors import ReadOnlyError
+    from collective.lancedb.backend.readonly import ReadOnlyBackend
+
+    write(backend, record("u1", 1))
+    reader = ReadOnlyBackend(uri)
+    reader.count_rows(TABLE)
+    handle = reader._handles[TABLE]
+    for name in ("add", "merge_insert", "delete", "update", "optimize", "to_lance"):
+        with pytest.raises(ReadOnlyError):
+            getattr(handle, name)
+    with pytest.raises(ReadOnlyError):
+        handle.version = 1
+    connection = reader._connect()
+    for name in ("create_table", "drop_table", "drop_all_tables", "rename_table"):
+        with pytest.raises(ReadOnlyError):
+            getattr(connection, name)
+
+
+def test_search_builders_used_by_reads_have_no_write_names(
+    backend: EmbeddedBackend,
+) -> None:
+    write(backend, record("u1", 1))
+    builder = backend._handles[TABLE].search().where("true").select(["uid"]).limit(1)
+    for name in ("add", "merge_insert", "delete", "update", "optimize", "to_lance"):
+        assert not hasattr(builder, name), name

@@ -45,6 +45,12 @@ class Harness:
     now: datetime = NOW
     _raw: Any = field(default=None, repr=False)
     _foreign: Any = field(default=None, repr=False)
+    _reader: Any = field(default=None, repr=False)
+
+    def reader(self) -> LanceBackend:
+        """A read-only backend on the same tables (another process)."""
+        reader: LanceBackend = self._reader()
+        return reader
 
     @staticmethod
     def gen(number: int) -> str:
@@ -123,6 +129,7 @@ def _fake(tmp_path: Any) -> Iterator[Harness]:
         table=table,
         _raw=backend._add_raw_row,
         _foreign=backend._create_foreign_table,
+        _reader=lambda: FakeBackend(read_only=True, source=backend),
     )
 
 
@@ -131,6 +138,7 @@ def _embedded(tmp_path: Any) -> Iterator[Harness]:
 
     import lancedb
     from collective.lancedb.backend.embedded import EmbeddedBackend
+    from collective.lancedb.backend.readonly import ReadOnlyBackend
     from collective.lancedb.backend.schema import table_schema
 
     uri = tmp_path / "lancedb"
@@ -148,7 +156,13 @@ def _embedded(tmp_path: Any) -> Iterator[Harness]:
             name, schema=pa.schema([("other", pa.int64())])
         )
 
-    yield Harness(backend=backend, table=table, _raw=add_raw, _foreign=foreign)
+    yield Harness(
+        backend=backend,
+        table=table,
+        _raw=add_raw,
+        _foreign=foreign,
+        _reader=lambda: ReadOnlyBackend(uri),
+    )
     backend.close()
 
 
