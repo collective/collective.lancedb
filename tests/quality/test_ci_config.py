@@ -46,3 +46,13 @@ def test_workflow_steps_only_call_make() -> None:
     runs = re.findall(r"^\s+(?:- )?run: (.*)$", WORKFLOW, re.MULTILINE)
     assert runs
     assert all(re.fullmatch(r"make [a-z-]+", run) for run in runs), runs
+
+
+def test_artifact_uploads_include_hidden_files() -> None:
+    # upload-artifact leaves out hidden directories by default, and the
+    # resolved versions live under .series/.
+    steps = re.split(r"^\s+- (?=name:|uses:|run:)", WORKFLOW, flags=re.MULTILINE)
+    uploads = [step for step in steps if "uses: actions/upload-artifact@" in step]
+    assert uploads
+    for step in uploads:
+        assert re.search(r"^\s+include-hidden-files: true$", step, re.MULTILINE), step
