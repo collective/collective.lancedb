@@ -1,0 +1,167 @@
+"""Behaviour of the real backend that the contract tests cannot show."""
+
+from __future__ import annotations
+
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+import pytest
+
+import lancedb
+from collective.lancedb.backend.embedded import EmbeddedBackend
+from collective.lancedb.backend.embedded import is_file_vanished
+from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.errors import BackendReadError
+from collective.lancedb.backend.predicate import ANY_TIME
+from collective.lancedb.backend.predicate import UNRESTRICTED
+from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.records import Outcome
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.backend.rows import document_row
+from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.backend.schema import table_schema
+
+pytestmark = pytest.mark.lancedb
+
+SITE = "/sites/My-Site"
+TABLE = documents_table_name(SITE)
+NOW = datetime(2026, 4, 11, tzinfo=UTC)
+
+
+def record(uid: str, generation: int, title: str = "T") -> DocumentRecord:
+    return DocumentRecord(
+        SITE,
+        uid,
+        f"{generation:016x}",
+        title,
+        None,
+        "B",
+        FilterColumns(("a",), None, None),
+    )
+
+
+def write(backend: EmbeddedBackend, *records: DocumentRecord) -> Any:
+    return backend.apply(TABLE, WriteBatch(upserts=records, indexed_at=NOW))
+
+
+@pytest.fixture
+def uri(tmp_path: Path) -> Path:
+    return tmp_path / "lancedb"
+
+
+@pytest.fixture
+def backend(uri: Path) -> Any:
+    backend = EmbeddedBackend(uri)
+    backend.ensure_table(TABLE)
+    yield backend
+    backend.close()
+
+
+def test_handle_is_refreshed_before_write(backend: EmbeddedBackend, uri: Path) -> None:
+    write(backend, record("u0", 1))  # the cached handle is now open
+    other = EmbeddedBackend(uri)  # another process
+    write(other, record("u1", 5, "Newer"))
+    result = write(backend, record("u1", 4, "Older"))
+    assert result.outcomes == {"u1": Outcome.SKIPPED_STALE}
+    backend.refresh(TABLE)
+    assert backend.row_states(TABLE, ["u1"])["u1"].copies == 1
+    assert backend.fetch_texts(TABLE, SITE, ["u1"])["u1"].title == "Newer"
+
+
+def test_reads_keep_the_open_version_until_refresh(
+    backend: EmbeddedBackend, uri: Path
+) -> None:
+    write(backend, record("u0", 1))
+    EmbeddedBackend(uri).apply(
+        TABLE, WriteBatch(upserts=(record("u1", 1),), indexed_at=NOW)
+    )
+    assert "u1" not in backend.row_states(TABLE, ["u1"])
+    backend.refresh(TABLE)
+    assert "u1" in backend.row_states(TABLE, ["u1"])
+
+
+def _vanish_open_version(uri: Path) -> None:
+    """Make the files of every older version disappear, as a cleanup in
+    another process does."""
+    table = lancedb.connect(str(uri)).open_table(TABLE)
+    for number in range(20):
+        row = document_row(record(f"w{number}", 1), NOW)
+        table.add(pa.Table.from_pylist([row], schema=table_schema()))
+    dataset = table.to_lance()
+    dataset.optimize.compact_files(defer_index_remap=False)
+    table.checkout_latest()
+    from datetime import timedelta
+
+    table.to_lance().cleanup_old_versions(
+        older_than=timedelta(0), delete_unverified=True
+    )
+
+
+def test_vanished_version_is_retried_once(backend: EmbeddedBackend, uri: Path) -> None:
+    write(backend, record("u0", 1))
+    for number in range(5):
+        write(backend, record(f"u{number + 1}", 1))
+    version = backend.version(TABLE)
+    _vanish_open_version(uri)
+    predicate = Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME)
+    page = backend.list_uids(TABLE, predicate, limit=100)
+    assert {f"u{n}" for n in range(6)} <= set(page.uids)
+    assert backend.version(TABLE) > version
+
+
+class _AlwaysVanished:
+    """A table handle whose files are always gone."""
+
+    version = 3
+    refreshed = 0
+
+    def search(self) -> Any:
+        raise OSError("LanceError(IO): No such file or directory (os error 2)")
+
+    def checkout_latest(self) -> None:
+        self.refreshed += 1
+
+
+def test_second_failure_raises_backend_read_error(backend: EmbeddedBackend) -> None:
+    handle = _AlwaysVanished()
+    backend._handles[TABLE] = handle
+    with pytest.raises(BackendReadError):
+        backend.row_states(TABLE, ["u1"])
+    assert handle.refreshed == 1
+
+
+def test_errors_do_not_carry_row_values(
+    backend: EmbeddedBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "uid-secret-1234"
+    write(backend, record("u0", 1))
+    handle = backend._handles[TABLE]
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(f"cannot merge {secret} with group:secret")
+
+    monkeypatch.setattr(handle, "merge_insert", fail)
+    with pytest.raises(BackendError) as info:
+        write(backend, record(secret, 1))
+    assert secret not in str(info.value)
+    assert "group:secret" not in str(info.value)
+    assert isinstance(info.value.__cause__, RuntimeError)
+
+
+def test_is_file_vanished() -> None:
+    assert is_file_vanished(OSError("No such file or directory (os error 2)"))
+    assert is_file_vanished(OSError("Stale file handle (os error 116)"))
+    assert not is_file_vanished(RuntimeError("Retryable commit conflict"))
+    assert not is_file_vanished(KeyError("not found"))
+
+
+def test_list_tables_reads_every_page(backend: EmbeddedBackend) -> None:
+    names = [documents_table_name(f"/sites/s{n:02d}") for n in range(13)]
+    for name in names:
+        backend.ensure_table(name)
+    assert backend.list_tables() == sorted([TABLE, *names])

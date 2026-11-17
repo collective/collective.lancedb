@@ -101,8 +101,13 @@ class Harness:
         )
 
     def add_raw_duplicate(self, record: DocumentRecord) -> None:
-        """Add a row for ``record`` beside any row of the same uid."""
+        """Add a row for ``record`` beside any row of the same uid.
+
+        The row is written as another process would write it, so the backend
+        sees it after a refresh, like any reader.
+        """
         self._raw(self.table, document_row(record, NOW))
+        self.backend.refresh(self.table)
 
     def create_foreign_table(self, table: TableName) -> None:
         """Create ``table`` with columns other than the documents schema."""
@@ -121,9 +126,40 @@ def _fake(tmp_path: Any) -> Iterator[Harness]:
     )
 
 
-BACKENDS = {"fake": _fake}
+def _embedded(tmp_path: Any) -> Iterator[Harness]:
+    import pyarrow as pa
+
+    import lancedb
+    from collective.lancedb.backend.embedded import EmbeddedBackend
+    from collective.lancedb.backend.schema import table_schema
+
+    uri = tmp_path / "lancedb"
+    backend = EmbeddedBackend(uri)
+    table = documents_table_name(SITE)
+    backend.ensure_table(table)
+
+    def add_raw(name: TableName, row: dict[str, Any]) -> None:
+        # Another connection, as another process would write.
+        other = lancedb.connect(str(uri)).open_table(name)
+        other.add(pa.Table.from_pylist([row], schema=table_schema()))
+
+    def foreign(name: TableName) -> None:
+        lancedb.connect(str(uri)).create_table(
+            name, schema=pa.schema([("other", pa.int64())])
+        )
+
+    yield Harness(backend=backend, table=table, _raw=add_raw, _foreign=foreign)
+    backend.close()
 
 
-@pytest.fixture(params=sorted(BACKENDS))
+BACKENDS = {"fake": _fake, "embedded": _embedded}
+
+
+@pytest.fixture(
+    params=[
+        pytest.param("fake"),
+        pytest.param("embedded", marks=pytest.mark.lancedb),
+    ]
+)
 def harness(request: pytest.FixtureRequest, tmp_path: Any) -> Iterator[Harness]:
     yield from BACKENDS[request.param](tmp_path)

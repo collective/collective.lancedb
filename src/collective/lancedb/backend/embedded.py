@@ -1,0 +1,461 @@
+"""The real backend: an embedded LanceDB directory.
+
+One connection per directory and one cached handle per table, shared by
+every thread of the process. Writes are serialized by one lock; reads use
+the cached handles without it.
+
+A cached handle stays at the version it opened until it is refreshed.
+Every write refreshes it first: otherwise rows written by another process
+are invisible, the generation comparison does not see them and the write
+adds a second row for the uid.
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+from collections.abc import Callable
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from typing import TypeVar
+
+import pyarrow as pa
+
+from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.errors import BackendReadError
+from collective.lancedb.backend.errors import BackendUnavailable
+from collective.lancedb.backend.errors import SchemaMismatch
+from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.predicate import compile_predicate
+from collective.lancedb.backend.predicate import quote_literal
+from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import DocumentText
+from collective.lancedb.backend.records import DuplicateReport
+from collective.lancedb.backend.records import MaintenancePolicy
+from collective.lancedb.backend.records import MaintenanceReport
+from collective.lancedb.backend.records import RowState
+from collective.lancedb.backend.records import UidPage
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.backend.records import validate_batch
+from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import document_text
+from collective.lancedb.backend.rows import newest
+from collective.lancedb.backend.rows import plan_batch
+from collective.lancedb.backend.rows import row_state
+from collective.lancedb.backend.schema import INDEX_PLAN
+from collective.lancedb.backend.schema import IndexSpec
+from collective.lancedb.backend.schema import table_schema
+
+_T = TypeVar("_T")
+
+#: Commit conflicts that lance reports as retryable (several processes
+#: creating the same table or index) are retried this many times.
+_RETRIES = 12
+_RETRY_WAIT = 0.02
+_RETRY_MAX_WAIT = 0.5
+
+#: Parts of the messages lance uses when a file of the open version is gone
+#: (removed by a cleanup in another process, or a stale NFS handle). lance
+#: has no exception type for it.
+_VANISHED_MARKERS = (
+    "no such file or directory",
+    "not found",
+    "stale file handle",
+    "os error 2)",
+    "os error 116)",
+)
+
+_STATE_COLUMNS = ["uid", "generation", "is_deleted", "indexed_at"]
+_TEXT_COLUMNS = [
+    "uid",
+    "site_id",
+    "generation",
+    "is_deleted",
+    "title",
+    "description",
+    "body",
+]
+
+
+def is_file_vanished(exc: BaseException) -> bool:
+    """Whether ``exc`` says a file of the open table version is gone."""
+    message = str(exc).lower()
+    return isinstance(exc, OSError | RuntimeError | ValueError) and any(
+        marker in message for marker in _VANISHED_MARKERS
+    )
+
+
+def _with_commit_retry(
+    attempt: Callable[[], _T], *, after_conflict: Callable[[], object] | None = None
+) -> _T:
+    # Only RuntimeError carries lance's commit conflicts; a ValueError is a
+    # mistake in the request and waiting does not fix it.
+    last: RuntimeError | None = None
+    for number in range(_RETRIES):
+        try:
+            return attempt()
+        except RuntimeError as exc:
+            last = exc
+            wait = min(_RETRY_WAIT * 2**number, _RETRY_MAX_WAIT)
+            time.sleep(wait * (0.5 + random.random()))
+            if after_conflict is not None:
+                after_conflict()
+    assert last is not None
+    raise last
+
+
+def _index_config(spec: IndexSpec) -> Any:
+    from lancedb.index import FTS
+    from lancedb.index import BTree
+    from lancedb.index import LabelList
+
+    if spec.kind == "BTREE":
+        return BTree()
+    if spec.kind == "LABEL_LIST":
+        return LabelList()
+    if spec.kind == "FTS":
+        options: dict[str, Any] = dict(spec.options)
+        return FTS(**options)
+    raise ValueError(f"unknown index kind {spec.kind}")
+
+
+def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
+    return [(field.name, field.type) for field in schema]
+
+
+def _uid_clause(uids: Sequence[str]) -> str:
+    return f"uid IN ({', '.join(quote_literal(uid) for uid in uids)})"
+
+
+class EmbeddedBackend:
+    """``LanceBackend`` on a local LanceDB directory."""
+
+    def __init__(self, uri: Path) -> None:
+        self._uri = Path(uri)
+        self._connection: Any = None
+        self._handles: dict[TableName, Any] = {}
+        #: Opening the connection and the handle cache.
+        self._open_lock = threading.Lock()
+        #: Every write of this process, one at a time.
+        self._write_lock = threading.RLock()
+
+    @property
+    def read_only(self) -> bool:
+        return False
+
+    @property
+    def uri(self) -> Path:
+        return self._uri
+
+    # -- connection and handles -----------------------------------------------
+
+    def _connect(self) -> Any:
+        with self._open_lock:
+            if self._connection is None:
+                try:
+                    import lancedb
+
+                    self._connection = lancedb.connect(str(self._uri))
+                except Exception as exc:
+                    raise BackendUnavailable(
+                        f"cannot open the LanceDB directory ({type(exc).__name__})"
+                    ) from exc
+            return self._connection
+
+    def _open(self, table: TableName) -> Any:
+        connection = self._connect()
+        try:
+            return connection.open_table(table)
+        except ValueError as exc:
+            # lance says "Table '...' was not found" with a ValueError.
+            raise TableMissing(f"table {table} does not exist") from exc
+        except Exception as exc:
+            raise BackendError(
+                f"cannot open table {table} ({type(exc).__name__})"
+            ) from exc
+
+    def _handle(self, table: TableName) -> Any:
+        with self._open_lock:
+            handle = self._handles.get(table)
+        if handle is not None:
+            return handle
+        opened = self._open(table)
+        with self._open_lock:
+            return self._handles.setdefault(table, opened)
+
+    def _forget(self, table: TableName) -> None:
+        with self._open_lock:
+            self._handles.pop(table, None)
+
+    def _read(self, table: TableName, read: Callable[[Any], _T]) -> _T:
+        """Run ``read`` on the cached handle, retrying once after a refresh
+        if the files of the open version vanished."""
+        handle = self._handle(table)
+        try:
+            return read(handle)
+        except BackendError:
+            raise
+        except Exception as exc:
+            if not is_file_vanished(exc):
+                raise BackendError(
+                    f"read of {table} failed ({type(exc).__name__})"
+                ) from exc
+        try:
+            handle.checkout_latest()
+            return read(handle)
+        except Exception as exc:
+            raise BackendReadError(
+                f"read of {table} failed after a refresh ({type(exc).__name__})"
+            ) from exc
+
+    @staticmethod
+    def _rows(handle: Any, where: str, columns: list[str] | None = None) -> list[Row]:
+        query = handle.search().where(where)
+        if columns is not None:
+            query = query.select(columns)
+        rows: list[Row] = query.limit(None).to_list()
+        return rows
+
+    # -- tables ---------------------------------------------------------------
+
+    def table_exists(self, table: TableName) -> bool:
+        try:
+            self._open(table)
+        except TableMissing:
+            self._forget(table)
+            return False
+        return True
+
+    def ensure_table(self, table: TableName) -> None:
+        schema = table_schema()
+        with self._write_lock:
+            connection = self._connect()
+            try:
+                _with_commit_retry(
+                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
+                )
+            except ValueError as exc:
+                # create_table refuses an existing table with another schema.
+                raise SchemaMismatch(f"table {table} has other columns") from exc
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot create table {table} ({type(exc).__name__})"
+                ) from exc
+            handle = self._handle(table)
+            handle.checkout_latest()
+            if _shape(handle.schema) != _shape(schema):
+                raise SchemaMismatch(f"table {table} has other columns")
+            for spec in INDEX_PLAN:
+                self._ensure_index(handle, spec)
+
+    @staticmethod
+    def _ensure_index(handle: Any, spec: IndexSpec) -> None:
+        def has_index() -> bool:
+            return any(
+                spec.column in (config.columns or [])
+                for config in handle.list_indices()
+            )
+
+        def attempt() -> None:
+            # Checked on every attempt: another process may have created the
+            # index while this one waited.
+            if not has_index():
+                handle.create_index(spec.column, config=_index_config(spec))
+
+        try:
+            _with_commit_retry(attempt, after_conflict=handle.checkout_latest)
+        except RuntimeError as exc:
+            if not has_index():
+                raise BackendError(
+                    f"cannot create the index on {spec.column} ({type(exc).__name__})"
+                ) from exc
+
+    def list_tables(self) -> list[TableName]:
+        connection = self._connect()
+        names: list[str] = []
+        token: str | None = None
+        while True:
+            listing = connection.list_tables(page_token=token)
+            names.extend(listing.tables)
+            token = listing.page_token
+            if not token:
+                break
+        return sorted(TableName(name) for name in set(names))
+
+    def drop_table(self, table: TableName) -> None:
+        with self._write_lock:
+            self._forget(table)
+            try:
+                self._connect().drop_table(table, ignore_missing=True)
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot drop table {table} ({type(exc).__name__})"
+                ) from exc
+
+    # -- writes ---------------------------------------------------------------
+
+    def apply(self, table: TableName, batch: WriteBatch) -> BatchResult:
+        validate_batch(batch)
+        with self._write_lock:
+            handle = self._handle(table)
+            try:
+                handle.checkout_latest()
+                uids = [item.uid for item in batch.items()]
+                current: dict[str, list[Row]] = {}
+                if uids:
+                    for row in self._rows(handle, _uid_clause(uids)):
+                        current.setdefault(row["uid"], []).append(row)
+                plan = plan_batch(batch, current)
+                if plan.repair:
+                    handle.delete(_uid_clause(plan.repair))
+                if plan.rows:
+                    data = pa.Table.from_pylist(plan.rows, schema=table_schema())
+                    (
+                        handle.merge_insert("uid")
+                        .when_matched_update_all()
+                        .when_not_matched_insert_all()
+                        .execute(data)
+                    )
+                version = int(handle.version)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return BatchResult(
+            outcomes=plan.outcomes,
+            version=version,
+            rows_written=len(plan.rows),
+            repaired_duplicates=plan.repair,
+        )
+
+    def delete_rows(self, table: TableName, uids: Sequence[str]) -> int:
+        if not uids:
+            return 0
+        with self._write_lock:
+            handle = self._handle(table)
+            try:
+                handle.checkout_latest()
+                result = handle.delete(_uid_clause(uids))
+            except Exception as exc:
+                raise BackendError(
+                    f"delete in {table} failed ({type(exc).__name__})"
+                ) from exc
+        return int(result.num_deleted_rows)
+
+    # -- reads ----------------------------------------------------------------
+
+    def list_uids(
+        self, table: TableName, predicate: Predicate, *, limit: int
+    ) -> UidPage:
+        where = compile_predicate(predicate)
+        rows = self._read(table, lambda handle: self._rows(handle, where, ["uid"]))
+        uids = sorted({row["uid"] for row in rows})
+        return UidPage(uids=tuple(uids[:limit]), exhausted=len(uids) <= limit)
+
+    def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
+        if not uids:
+            self._handle(table)
+            return {}
+        where = _uid_clause(uids)
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _STATE_COLUMNS)
+        )
+        found: dict[str, list[Row]] = {}
+        for row in rows:
+            found.setdefault(row["uid"], []).append(row)
+        return {uid: row_state(group) for uid, group in found.items()}
+
+    def count_rows(self, table: TableName) -> int:
+        return self._read(table, lambda handle: int(handle.count_rows()))
+
+    def unindexed_rows(self, table: TableName) -> int:
+        def read(handle: Any) -> int:
+            return max(
+                (
+                    int(handle.index_stats(config.name).num_unindexed_rows)
+                    for config in handle.list_indices()
+                ),
+                default=0,
+            )
+
+        return self._read(table, read)
+
+    def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
+        def read(handle: Any) -> list[str]:
+            column = handle.search().select(["uid"]).limit(None).to_arrow()["uid"]
+            return [str(uid) for uid in column.to_pylist()]
+
+        uids = self._read(table, read)
+        counts: dict[str, int] = {}
+        for uid in uids:
+            counts[uid] = counts.get(uid, 0) + 1
+        duplicated = sorted(uid for uid, count in counts.items() if count > 1)
+        return DuplicateReport(
+            uids=tuple(duplicated[:limit]),
+            truncated=len(duplicated) > limit,
+            scanned_rows=len(uids),
+        )
+
+    def fetch_texts(
+        self, table: TableName, site_id: str, uids: Sequence[str]
+    ) -> dict[str, DocumentText]:
+        if not uids:
+            self._handle(table)
+            return {}
+        where = _uid_clause(uids)
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _TEXT_COLUMNS)
+        )
+        found: dict[str, list[Row]] = {}
+        for row in rows:
+            found.setdefault(row["uid"], []).append(row)
+        texts = {}
+        for uid, group in found.items():
+            row = newest(group)
+            if row["site_id"] == site_id and not row["is_deleted"]:
+                texts[uid] = document_text(row)
+        return texts
+
+    # -- versions -------------------------------------------------------------
+
+    def version(self, table: TableName) -> int:
+        return int(self._handle(table).version)
+
+    def refresh(self, table: TableName) -> int:
+        handle = self._handle(table)
+        try:
+            handle.checkout_latest()
+        except Exception as exc:
+            raise BackendError(
+                f"cannot refresh {table} ({type(exc).__name__})"
+            ) from exc
+        return int(handle.version)
+
+    # -- maintenance ----------------------------------------------------------
+
+    def maintain(
+        self, table: TableName, policy: MaintenancePolicy
+    ) -> MaintenanceReport:
+        from collective.lancedb.backend.maintenance import maintain_table
+
+        with self._write_lock:
+            handle = self._handle(table)
+            handle.checkout_latest()
+            try:
+                return maintain_table(handle, table, policy)
+            finally:
+                # The steps run through another handle (a pylance dataset);
+                # without this the cached handle keeps reading the version
+                # before them.
+                handle.checkout_latest()
+
+    def close(self) -> None:
+        with self._open_lock:
+            self._handles.clear()
+            self._connection = None
