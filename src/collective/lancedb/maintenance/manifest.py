@@ -43,6 +43,7 @@ from collective.lancedb.backend.schema import SCHEMA_VERSION
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.indexing.plone import EXTRACTOR_VERSION
 from collective.lancedb.site import site_id_of
 from collective.lancedb.text.normalize import NORMALIZE_VERSION
 from collective.lancedb.text.normalize import unicode_version
@@ -150,10 +151,8 @@ def _code_versions() -> tuple[str, str, str, str]:
 
 
 def extractor_version() -> str:
-    """The version of the text extraction (``EXTRACTOR_VERSION``)."""
-    # The constant is added by the indexing module; until then no default
-    # is taken, so that a missing version cannot hide a drift.
-    raise NotImplementedError("EXTRACTOR_VERSION is not available yet")
+    """The version of the text extraction."""
+    return EXTRACTOR_VERSION
 
 
 def current_versions() -> TableVersions:

@@ -473,3 +473,13 @@ def test_create_mappings_keeps_what_is_there(site: Any) -> None:
     assert {key: dict(IAnnotations(site)[key]) for key in manifest.KEYS} == before
     manifest.remove_mappings(site)
     assert all(key not in IAnnotations(site) for key in manifest.KEYS)
+
+
+def test_extractor_version_is_the_extraction_constant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing.plone import EXTRACTOR_VERSION
+
+    monkeypatch.undo()  # the fixture's stand-in value
+    assert manifest.extractor_version() == EXTRACTOR_VERSION
+    assert manifest.current_versions().extractor == EXTRACTOR_VERSION

@@ -121,3 +121,28 @@ def test_broken_manifest_does_not_stop_ready(
     marker = build_store.load(portal)
     assert isinstance(marker, Marker) and marker.state == READY
     assert "manifest" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "key,reason",
+    [
+        ("schema", reasons.MANIFEST_MISMATCH),
+        ("columns", reasons.MANIFEST_MISMATCH),
+        ("index_config", None),
+        ("normalizer", None),
+        ("extractor", None),
+    ],
+)
+def test_drift_in_gate(
+    portal: Any, entrance: Entrance, search_role: None, key: str, reason: str | None
+) -> None:
+    set_marker(portal, READY, table_created=True)
+    entrance.backend.ensure_table(active_table(portal))
+    manifest.record_first_build(portal)
+    stored = IAnnotations(portal)[MANIFEST_KEY]
+    stored["versions"] = dict(stored["versions"], **{key: "old"})
+    entrance.calls.clear()
+    found = search_gate(portal)
+    assert found.reason == reason
+    # The old table is not opened when its columns differ.
+    assert (entrance.calls == []) == (reason is not None)

@@ -74,6 +74,9 @@ def search_gate(site: Any | None) -> Gate:
         # even if the marker was set ready by hand.
         if fresh_pending(site):
             return Gate(None, reasons.NOT_BUILT)
+        # A table whose columns differ from the code's cannot be read.
+        if columns_differ(site):
+            return Gate(None, reasons.MANIFEST_MISMATCH)
     except ConflictError:
         raise
     except Exception as exc:
@@ -113,6 +116,16 @@ def fresh_pending(site: Any) -> bool:
     """Whether the site's manifest says the table is being rebuilt from
     empty. A site without a manifest is not; a broken one raises."""
     return manifest.fresh_pending(site)
+
+
+def columns_differ(site: Any) -> bool:
+    """Whether the active table's columns or schema differ from the code's.
+
+    The code's versions are computed once per process. A table without a
+    record (installed before the manifest, or never built) is read.
+    """
+    drift = manifest.check_drift(manifest.read(site), manifest.current_versions())
+    return drift.kind in ("columns", "schema")
 
 
 def _open_for_search(site: Any) -> SearchHandle:
