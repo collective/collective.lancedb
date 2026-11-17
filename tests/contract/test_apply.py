@@ -133,11 +133,19 @@ def test_batch_with_nothing_to_write_keeps_version(harness: Any) -> None:
 
 
 def test_invalid_generation_is_rejected_before_any_write(harness: Any) -> None:
+    # An item with a malformed generation cannot even be made, so no batch
+    # carrying it reaches the table.
     version = harness.backend.version(harness.table)
-    good = harness.record("u1", 1)
-    bad = harness.tombstone("u2", 1)
-    bad = type(bad)(bad.site_id, bad.uid, "00000000000000AB")
     with pytest.raises(ValueError):
-        harness.write(good, bad)
+        type(harness.tombstone("u2"))(harness.site_id, "u2", "00000000000000AB")
     assert harness.backend.version(harness.table) == version
-    assert state(harness, "u1") is None
+
+
+def test_batch_with_mixed_site_ids_is_rejected(harness: Any) -> None:
+    version = harness.backend.version(harness.table)
+    with pytest.raises(ValueError):
+        harness.write(
+            harness.record("u1"), harness.record("u2", site_id="/sites/Other")
+        )
+    assert harness.backend.version(harness.table) == version
+    assert harness.backend.row_states(harness.table, ["u1", "u2"]) == {}

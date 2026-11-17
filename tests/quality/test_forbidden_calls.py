@@ -42,6 +42,13 @@ RESTRICTED: dict[str, set[str]] = {
     "compact_files": _MAINTENANCE,
     "cleanup_old_versions": _MAINTENANCE,
     "to_lance": _MAINTENANCE,
+    # Physical deletion leaves no tombstone; ordinary deletes are tombstones.
+    "delete_rows": {
+        "collective.lancedb.backend.interfaces",
+        "collective.lancedb.backend.embedded",
+        "collective.lancedb.backend.readonly",
+        "collective.lancedb.backend.fake",
+    },
 }
 
 # imported package -> modules allowed to import it

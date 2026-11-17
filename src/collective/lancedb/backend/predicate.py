@@ -100,14 +100,14 @@ def quote_literal(value: str) -> str:
 
 #: How a point in time is written in a filter: UTC, microseconds, an
 #: explicit offset (the form the version spike checked, plus microseconds).
-TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%f+00:00"
+TIMESTAMP_LITERAL_FORMAT = "%Y-%m-%dT%H:%M:%S.%f+00:00"
 
 
 def timestamp_literal(value: datetime) -> str:
     """``value`` as a filter literal; the filter only resolves timestamps
     written as ``timestamp '...'``."""
     require_aware("value", value)
-    return f"timestamp '{value.astimezone(UTC).strftime(TIMESTAMP_FORMAT)}'"
+    return f"timestamp '{value.astimezone(UTC).strftime(TIMESTAMP_LITERAL_FORMAT)}'"
 
 
 def compile_predicate(predicate: Predicate) -> str:

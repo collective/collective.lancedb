@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
-from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
@@ -77,8 +76,6 @@ class ReadOnlyBackend(EmbeddedBackend):
         return True
 
     def _connect(self) -> Any:
-        if not self.uri.is_dir():
-            raise BackendUnavailable("the LanceDB directory does not exist")
         connection = super()._connect()
         return _ReadOnlyConnection(connection, CONNECTION_NAMES, "connection")
 

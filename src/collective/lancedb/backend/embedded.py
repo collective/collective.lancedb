@@ -156,6 +156,11 @@ class EmbeddedBackend:
     def _connect(self) -> Any:
         with self._open_lock:
             if self._connection is None:
+                # Only ensure_table creates the directory: a process that
+                # never writes (a reader, a writer without the lease) must
+                # not create an empty directory of its own at a wrong path.
+                if not self._uri.is_dir():
+                    raise BackendUnavailable("the LanceDB directory does not exist")
                 try:
                     import lancedb
 
@@ -223,6 +228,10 @@ class EmbeddedBackend:
     # -- tables ---------------------------------------------------------------
 
     def table_exists(self, table: TableName) -> bool:
+        # Called on every search: an open handle answers without I/O.
+        with self._open_lock:
+            if table in self._handles:
+                return True
         try:
             self._open(table)
         except TableMissing:
@@ -233,6 +242,12 @@ class EmbeddedBackend:
     def ensure_table(self, table: TableName) -> None:
         schema = table_schema()
         with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise BackendUnavailable(
+                    f"cannot create the LanceDB directory ({type(exc).__name__})"
+                ) from exc
             connection = self._connect()
             try:
                 _with_commit_retry(

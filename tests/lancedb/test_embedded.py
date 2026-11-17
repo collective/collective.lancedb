@@ -208,3 +208,30 @@ def test_search_builders_used_by_reads_have_no_write_names(
     builder = backend._handles[TABLE].search().where("true").select(["uid"]).limit(1)
     for name in ("add", "merge_insert", "delete", "update", "optimize", "to_lance"):
         assert not hasattr(builder, name), name
+
+
+def test_writer_that_never_wrote_does_not_create_the_directory(
+    tmp_path: Path,
+) -> None:
+    from collective.lancedb.backend.errors import BackendUnavailable
+
+    missing = tmp_path / "never-written"
+    backend = EmbeddedBackend(missing)
+    for read in (lambda: backend.count_rows(TABLE), backend.list_tables):
+        with pytest.raises(BackendUnavailable):
+            read()
+    assert not missing.exists()
+    backend.ensure_table(TABLE)
+    assert missing.is_dir()
+
+
+def test_table_exists_is_free_when_handle_is_open(
+    backend: EmbeddedBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(backend, record("u1", 1))
+
+    def no_io(name: str) -> Any:
+        raise AssertionError("table_exists opened the table")
+
+    monkeypatch.setattr(backend, "_open", no_io)
+    assert backend.table_exists(TABLE)

@@ -56,7 +56,9 @@ def test_delete_rows_removes_all_copies(harness: Any) -> None:
     assert harness.backend.delete_rows(harness.table, ["nope"]) == 0
 
 
-def test_stale_work_on_duplicated_uid_keeps_the_newest_copy(harness: Any) -> None:
+def test_stale_work_on_duplicated_uid_keeps_newest_row_and_is_skipped(
+    harness: Any,
+) -> None:
     harness.write(harness.record("u1", 5, title="Older"))
     harness.add_raw_duplicate(harness.record("u1", 7, title="Newest"))
     result = harness.write(harness.record("u1", 6, title="Stale"))

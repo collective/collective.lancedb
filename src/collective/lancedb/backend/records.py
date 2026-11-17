@@ -27,6 +27,16 @@ RETENTION_MIN_SECONDS = 300
 RETENTION_DEFAULT_SECONDS = 900
 
 
+def _require_item(site_id: str, uid: str, generation: str) -> None:
+    # Checked when the item is made, so that one bad item fails only the
+    # work that made it, not the whole batch.
+    if not site_id:
+        raise ValueError("site_id must not be empty")
+    if not uid:
+        raise ValueError("uid must not be empty")
+    validate_generation(generation)
+
+
 def require_aware(name: str, value: datetime | None) -> None:
     """Raise ``ValueError`` if ``value`` is a naive datetime."""
     if value is not None and (
@@ -65,6 +75,9 @@ class DocumentRecord:
     body: str
     filters: FilterColumns
 
+    def __post_init__(self) -> None:
+        _require_item(self.site_id, self.uid, self.generation)
+
 
 @dataclass(frozen=True)
 class Tombstone:
@@ -73,6 +86,9 @@ class Tombstone:
     site_id: str
     uid: str
     generation: str
+
+    def __post_init__(self) -> None:
+        _require_item(self.site_id, self.uid, self.generation)
 
 
 @dataclass(frozen=True)
@@ -84,6 +100,9 @@ class FilterUpdate:
     generation: str
     filters: FilterColumns
 
+    def __post_init__(self) -> None:
+        _require_item(self.site_id, self.uid, self.generation)
+
 
 @dataclass(frozen=True, kw_only=True)
 class WriteBatch:
@@ -94,6 +113,9 @@ class WriteBatch:
     filter_updates: tuple[FilterUpdate, ...] = ()
     indexed_at: datetime
 
+    def __post_init__(self) -> None:
+        require_aware("indexed_at", self.indexed_at)
+
     def items(self) -> tuple[DocumentRecord | Tombstone | FilterUpdate, ...]:
         """Every item of the batch, upserts first."""
         return (*self.upserts, *self.deletes, *self.filter_updates)
@@ -102,24 +124,18 @@ class WriteBatch:
 def validate_batch(batch: WriteBatch) -> None:
     """Check a batch before anything is read or written.
 
-    Every item belongs to the same site; each uid appears at most once
-    (folding work for the same uid is the outbox's job); every item has a
-    site id and a well-formed generation; ``indexed_at`` is timezone-aware.
+    Every item belongs to the same site and each uid appears at most once
+    (folding work for the same uid is the outbox's job). The items checked
+    themselves when they were made.
     """
-    require_aware("indexed_at", batch.indexed_at)
     seen: set[str] = set()
     sites: set[str] = set()
     for item in batch.items():
-        if not item.site_id:
-            raise ValueError("an item of the batch has an empty site id")
         # A table holds one site; rows are matched by uid alone, so a batch
         # mixing sites could replace another site's row.
         sites.add(item.site_id)
         if len(sites) > 1:
             raise ValueError("the items of a batch belong to more than one site")
-        if not item.uid:
-            raise ValueError("an item of the batch has an empty uid")
-        validate_generation(item.generation)
         if item.uid in seen:
             raise ValueError("a uid appears more than once in the batch")
         seen.add(item.uid)

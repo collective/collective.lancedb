@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC
 from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -29,11 +30,24 @@ def test_batch_needs_indexed_at() -> None:
 
 
 @pytest.mark.parametrize(
+    "make",
+    [
+        lambda: WriteBatch(indexed_at=datetime(2026, 1, 1)),
+        lambda: Tombstone("", "u", GEN),
+        lambda: Tombstone("/s", "", GEN),
+        lambda: Tombstone("/s", "u", "1"),
+        lambda: Tombstone("/s", "u", GEN.upper().replace("0", "A")),
+    ],
+    ids=["naive", "empty-site", "empty-uid", "short-generation", "uppercase"],
+)
+def test_invalid_items_are_rejected_when_made(make: Any) -> None:
+    with pytest.raises(ValueError):
+        make()
+
+
+@pytest.mark.parametrize(
     "batch",
     [
-        WriteBatch(indexed_at=datetime(2026, 1, 1)),
-        WriteBatch(deletes=(Tombstone("", "u", GEN),), indexed_at=NOW),
-        WriteBatch(deletes=(Tombstone("/s", "u", "1"),), indexed_at=NOW),
         WriteBatch(
             deletes=(Tombstone("/s", "u", GEN), Tombstone("/s", "u", GEN)),
             indexed_at=NOW,
@@ -43,7 +57,7 @@ def test_batch_needs_indexed_at() -> None:
             indexed_at=NOW,
         ),
     ],
-    ids=["naive", "empty-site", "bad-generation", "repeated-uid", "two-sites"],
+    ids=["repeated-uid", "two-sites"],
 )
 def test_invalid_batches_are_rejected(batch: WriteBatch) -> None:
     with pytest.raises(ValueError):
