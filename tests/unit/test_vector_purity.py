@@ -1,4 +1,4 @@
-"""The model-free vector modules import no Plone and no embedding library."""
+"""The model-free modules import no Plone and no embedding library."""
 
 from __future__ import annotations
 
@@ -7,10 +7,15 @@ from pathlib import Path
 
 import pytest
 
-VECTOR = (
-    Path(__file__).resolve().parents[2] / "src" / "collective" / "lancedb" / "vector"
-)
-PURE = ["chunker.py", "embedding.py", "hybrid.py", "interfaces.py", "service.py"]
+PACKAGE = Path(__file__).resolve().parents[2] / "src" / "collective" / "lancedb"
+#: embedding/provider.py is not listed: it is the one module that may import
+#: the embedding library, inside functions.
+PURE = [
+    "embedding/interfaces.py",
+    "vector/chunker.py",
+    "vector/hybrid.py",
+    "vector/service.py",
+]
 FORBIDDEN = (
     "plone",
     "Products",
@@ -38,8 +43,20 @@ def imported_modules(path: Path) -> set[str]:
 
 
 @pytest.mark.parametrize("name", PURE)
-def test_pure_vector_modules_import_no_framework(name: str) -> None:
-    modules = imported_modules(VECTOR / name)
+def test_pure_modules_import_no_framework(name: str) -> None:
+    modules = imported_modules(PACKAGE / name)
     assert modules, name
     for module in modules:
         assert module.split(".")[0] not in FORBIDDEN, (name, module)
+
+
+def test_provider_imports_no_embedding_library_at_module_level() -> None:
+    tree = ast.parse((PACKAGE / "embedding" / "provider.py").read_text("utf-8"))
+    for node in tree.body:
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        for name in names:
+            assert name.split(".")[0] not in FORBIDDEN, name

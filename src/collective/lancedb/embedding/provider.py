@@ -1,4 +1,6 @@
-"""The parts of an embedding provider that need no model.
+"""The embedding provider.
+
+For now only the parts that need no model:
 
 - the number of threads for embedding, read from the environment;
 - the checks and the normalization applied to every vector a model returns.
@@ -7,7 +9,8 @@ The provider normalizes vectors itself (L2) instead of relying on how the
 model happens to be registered, so the stored vectors and the recorded
 contract do not depend on other add-ons in the same process.
 
-This module imports neither Plone nor an embedding library.
+This is the only module that may import the embedding library, and only
+inside functions: importing this module must work without it.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import re
 from collections.abc import Mapping
 
 from collective.lancedb.config import ConfigurationError
-from collective.lancedb.vector.interfaces import Vector
+from collective.lancedb.embedding.interfaces import Vector
 
 #: Threads used for embedding on this host. There is no default: the right
 #: number depends on the host, and without it nothing is embedded.

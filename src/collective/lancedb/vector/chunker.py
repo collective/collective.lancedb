@@ -26,7 +26,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import accumulate
 
-from collective.lancedb.vector.interfaces import TokenBoundaries
+from collective.lancedb.embedding.interfaces import TokenBoundaries
 
 #: Recorded in the embedding contract: chunks made by another method are
 #: not mixed with these.

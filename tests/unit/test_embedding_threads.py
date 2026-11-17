@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from collective.lancedb.config import ConfigurationError
-from collective.lancedb.vector.embedding import THREADS_ENV
-from collective.lancedb.vector.embedding import embedding_threads
+from collective.lancedb.embedding.provider import THREADS_ENV
+from collective.lancedb.embedding.provider import embedding_threads
 
 
 def test_name_of_the_variable() -> None:

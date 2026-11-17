@@ -5,13 +5,13 @@ from array import array
 
 import pytest
 
-from collective.lancedb.vector.embedding import NORMALIZATION
-from collective.lancedb.vector.embedding import EmbeddingDimensionMismatch
-from collective.lancedb.vector.embedding import EmbeddingInputTooLong
-from collective.lancedb.vector.embedding import EmbeddingNotNormalizable
-from collective.lancedb.vector.embedding import check_token_count
-from collective.lancedb.vector.embedding import finish_vector
-from collective.lancedb.vector.embedding import l2_normalize
+from collective.lancedb.embedding.provider import NORMALIZATION
+from collective.lancedb.embedding.provider import EmbeddingDimensionMismatch
+from collective.lancedb.embedding.provider import EmbeddingInputTooLong
+from collective.lancedb.embedding.provider import EmbeddingNotNormalizable
+from collective.lancedb.embedding.provider import check_token_count
+from collective.lancedb.embedding.provider import finish_vector
+from collective.lancedb.embedding.provider import l2_normalize
 
 
 def norm(vector: list[float]) -> float:
