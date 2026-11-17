@@ -753,3 +753,50 @@ def test_restart_of_a_running_build_writes_all_rows_with_the_new_generation(
     assert set(rows) == set(uids)
     assert {row.generation for row in rows.values()} == {second}
     assert world.read("/a")["outbox"].build_progress() is None
+
+
+# -- W3: just after taking over an expired lease (spec 02 3.4, spec 07 5.6) ------
+
+
+def leave_lease(world: World, *, released: bool) -> None:
+    """Another process held the lease and either released it or died."""
+    lease.acquire(world.db, "earlier-process", now=T0 - 120, ttl=60)
+    if released:
+        lease.release(world.db, "earlier-process")
+
+
+def security_kind_after(world: World, worker: IndexWorker) -> str:
+    world.save("/a", "u1")
+    worker.tick()
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add("u1", "security_update", now=int(world.clock() * 1e6))
+    kinds: list[str] = []
+    world.sites.hook = lambda work: kinds.append(work.kind)
+    worker.tick()
+    world.sites.hook = None
+    assert len(kinds) == 1
+    return kinds[0]
+
+
+def test_security_update_after_lease_takeover_is_claimed_as_upsert(
+    world: World,
+) -> None:
+    leave_lease(world, released=False)  # expired at T0 - 60
+    worker = world.worker()
+    assert security_kind_after(world, worker) == "upsert"
+
+
+def test_takeover_window_ends_after_twice_the_ttl(world: World) -> None:
+    leave_lease(world, released=False)
+    worker = world.worker()
+    world.save("/a", "u0")
+    worker.tick()  # takes over at T0
+    world.clock.now = T0 + 2 * WorkerSettings().lease_ttl + 1
+    assert security_kind_after(world, worker) == "security_update"
+
+
+def test_released_lease_does_not_open_the_window(world: World) -> None:
+    leave_lease(world, released=True)
+    worker = world.worker()
+    assert security_kind_after(world, worker) == "security_update"
+
