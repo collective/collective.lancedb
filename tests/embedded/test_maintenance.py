@@ -204,3 +204,44 @@ def test_failed_step_does_not_stop_later_steps(
     assert steps["compact"].ran and steps["compact"].error is None
     assert steps["cleanup"].ran and steps["cleanup"].error is None
     assert not report.interrupted
+
+
+@pytest.mark.parametrize("allowed", [1, 2, 3, 4])
+def test_cached_handle_sees_maintenance(backend: EmbeddedBackend, allowed: int) -> None:
+    _write_batches(backend, 4)
+    asked = 0
+
+    def should_continue() -> bool:
+        nonlocal asked
+        asked += 1
+        return asked <= allowed
+
+    policy = MaintenancePolicy(
+        retention_seconds=300, merge_segments_above=1000, compact_fragments_above=1
+    )
+    report = backend.maintain(TABLE, policy, should_continue=should_continue)
+    # After as many steps as were allowed, the cached read handle is at the
+    # version the last of them made.
+    assert backend.version(TABLE) == report.version_after
+    assert report.version_after == _dataset(backend).version
+
+
+def test_should_continue_is_asked_before_every_step(backend: EmbeddedBackend) -> None:
+    _write_batches(backend, 4)
+    asked: list[int] = []
+
+    def should_continue() -> bool:
+        asked.append(len(asked))
+        return True
+
+    policy = MaintenancePolicy(
+        retention_seconds=300, merge_segments_above=1000, compact_fragments_above=1
+    )
+    report = backend.maintain(TABLE, policy, should_continue=should_continue)
+    assert [step.name for step in report.steps] == [
+        "index",
+        "merge",
+        "compact",
+        "cleanup",
+    ]
+    assert len(asked) == 4  # once before each step (merge had nothing to merge)
