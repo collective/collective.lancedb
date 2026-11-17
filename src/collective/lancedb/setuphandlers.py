@@ -25,16 +25,23 @@ def _site(tool: Any) -> Any:
 
 
 def post_install(context: Any) -> None:
-    """Create the outbox, before any edit records work in it."""
+    """Create the outbox and the writer's state, before any edit records
+    work."""
     from collective.lancedb.indexing.outbox import ensure_outbox
+    from collective.lancedb.indexing.state import ensure_writer_state
 
-    ensure_outbox(_site(context))
+    site = _site(context)
+    ensure_outbox(site)
+    ensure_writer_state(site)
 
 
 def uninstall(context: Any) -> None:
-    """Remove the outbox."""
+    """Remove the outbox and the writer's state."""
     from zope.annotation.interfaces import IAnnotations
 
     from collective.lancedb.indexing.outbox import OUTBOX_KEY
+    from collective.lancedb.indexing.state import WRITER_STATE_KEY
 
-    IAnnotations(_site(context)).pop(OUTBOX_KEY, None)
+    annotations = IAnnotations(_site(context))
+    annotations.pop(OUTBOX_KEY, None)
+    annotations.pop(WRITER_STATE_KEY, None)

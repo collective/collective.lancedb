@@ -1,0 +1,221 @@
+"""The worker's link to Plone: sites, objects and what to write for them.
+
+This is the one module of the indexing code that touches Plone. A site is
+opened for one tick with its site hook, a request and the system user, so
+that private content is read like any other and the result does not depend
+on who triggered the work.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
+from typing import Any
+
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import Tombstone
+from collective.lancedb.indexing.outbox import Outbox
+from collective.lancedb.indexing.outbox import Work
+from collective.lancedb.indexing.outbox import get_outbox
+from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.site import active_table
+from collective.lancedb.site import site_id_of
+
+#: Plone marks "no publication date" and "never expires" with dates far in
+#: the past and the future (besides Dexterity's own markers); they are
+#: stored as no date at all.
+_FLOOR_YEAR = 1001
+_CEILING_YEAR = 2499
+
+
+def resolve_object(site: Any, uid: str) -> Any:
+    """The object with ``uid``, as it is now, or None.
+
+    The path comes from the catalog's UID index; the object is traversed
+    from the application root and must carry the same uid. Traversing the
+    path in one go avoids an acquired namesake (a view with the site's
+    name, for example) standing in for the object.
+    """
+    from plone.app.uuid.utils import uuidToPhysicalPath
+    from plone.uuid.interfaces import IUUID
+
+    path = uuidToPhysicalPath(uid)
+    if not path:
+        return None
+    root = site.getPhysicalRoot()
+    try:
+        obj = root.unrestrictedTraverse(path.lstrip("/"), None)
+    except (KeyError, AttributeError):
+        return None
+    except Exception as exc:
+        if type(exc).__name__ == "NotFound":
+            return None
+        raise
+    if obj is None or IUUID(obj, None) != uid:
+        return None
+    return obj
+
+
+def _value(wrapper: Any, name: str) -> Any:
+    value = getattr(wrapper, name, None)
+    # Indexers hand out methods for some attributes; passing the method on
+    # instead of calling it would silently empty the column.
+    return value() if callable(value) else value
+
+
+def _no_date_markers() -> tuple[Any, ...]:
+    try:
+        from plone.dexterity.content import CEILING_DATE
+        from plone.dexterity.content import FLOOR_DATE
+    except ImportError:  # pragma: no cover
+        return ()
+    return (FLOOR_DATE, CEILING_DATE)
+
+
+def _date(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    # Dexterity's markers are made in the server's time zone when it starts,
+    # so they are compared as they are, not by their year.
+    if any(value == marker for marker in _no_date_markers()):
+        return None
+    if hasattr(value, "asdatetime"):
+        value = value.asdatetime()
+    if not isinstance(value, datetime):
+        return None
+    if value.year <= _FLOOR_YEAR or value.year >= _CEILING_YEAR:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    aware: datetime = value.astimezone(UTC)
+    return aware
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def _indexable(obj: Any, catalog: Any) -> Any:
+    from plone.indexer.interfaces import IIndexableObject
+    from zope.component import queryMultiAdapter
+
+    return queryMultiAdapter((obj, catalog), IIndexableObject) or obj
+
+
+def extract_filter_columns(obj: Any, catalog: Any) -> FilterColumns:
+    """The ACL and the publication dates only; the text indexer is not run."""
+    wrapper = _indexable(obj, catalog)
+    tokens = _value(wrapper, "allowedRolesAndUsers") or ()
+    return FilterColumns(
+        allowed_roles_and_users=tuple(str(token) for token in tokens),
+        effective=_date(_value(wrapper, "effective")),
+        expires=_date(_value(wrapper, "expires")),
+    )
+
+
+def extract_document(
+    obj: Any, catalog: Any, *, site_id: str, generation: str, uid: str
+) -> DocumentRecord:
+    """The document as the catalog would index it."""
+    wrapper = _indexable(obj, catalog)
+    description = _value(wrapper, "Description")
+    return DocumentRecord(
+        site_id=site_id,
+        uid=uid,
+        generation=generation,
+        title=_text(_value(wrapper, "Title")),
+        description=_text(description) if description else None,
+        body=_text(_value(wrapper, "SearchableText")),
+        filters=extract_filter_columns(obj, catalog),
+    )
+
+
+@dataclass
+class PloneSession:
+    """One site during one tick."""
+
+    site: Any
+    site_id: str
+    table: TableName
+    outbox: Outbox
+    state: WriterState
+
+    def build_op(self, work: Work) -> DocumentRecord | Tombstone | FilterUpdate:
+        obj = resolve_object(self.site, work.uid)
+        if obj is None:
+            return Tombstone(self.site_id, work.uid, work.generation)
+        catalog = self.site.portal_catalog
+        if work.kind == "security_update":
+            return FilterUpdate(
+                self.site_id,
+                work.uid,
+                work.generation,
+                extract_filter_columns(obj, catalog),
+            )
+        # A delete whose object exists again is written as the document.
+        return extract_document(
+            obj, catalog, site_id=self.site_id, generation=work.generation, uid=work.uid
+        )
+
+    def on_table_created(self) -> None:
+        return None
+
+
+class PloneSiteSource:
+    """The Plone sites directly in the application root that have an outbox."""
+
+    def site_ids(self, connection: Any) -> list[str]:
+        from Products.CMFCore.interfaces import ISiteRoot
+
+        app = connection.root()["Application"]
+        return sorted(
+            site_id_of(obj)
+            for obj in app.objectValues()
+            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None
+        )
+
+    @contextmanager
+    def open(self, connection: Any, site_id: str) -> Iterator[PloneSession]:
+        from AccessControl.SecurityManagement import getSecurityManager
+        from AccessControl.SecurityManagement import newSecurityManager
+        from AccessControl.SecurityManagement import setSecurityManager
+        from AccessControl.SpecialUsers import system
+        from Testing.makerequest import makerequest
+        from zope.component.hooks import getSite
+        from zope.component.hooks import setSite
+        from zope.globalrequest import getRequest
+        from zope.globalrequest import setRequest
+
+        app = makerequest(connection.root()["Application"])
+        site = app.unrestrictedTraverse(site_id.lstrip("/"))
+        outbox = get_outbox(site)
+        if outbox is None:
+            raise LookupError("the site has no outbox")
+        previous_site, previous_request = getSite(), getRequest()
+        previous_security = getSecurityManager()
+        setSite(site)
+        setRequest(app.REQUEST)
+        newSecurityManager(None, system)
+        try:
+            yield PloneSession(
+                site=site,
+                site_id=site_id,
+                table=active_table(site),
+                outbox=outbox,
+                state=ensure_writer_state(site),
+            )
+        finally:
+            setSecurityManager(previous_security)
+            setRequest(previous_request)
+            setSite(previous_site)

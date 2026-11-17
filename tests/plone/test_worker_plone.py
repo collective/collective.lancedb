@@ -1,0 +1,213 @@
+"""The worker with real Plone content (functional layer, fake backend)."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import transaction
+from DateTime import DateTime
+from plone.app.testing import SITE_OWNER_NAME
+from plone.app.testing import login
+
+from collective.lancedb.backend.fake import FakeBackend
+from collective.lancedb.backend.predicate import ANY_TIME
+from collective.lancedb.backend.predicate import UNRESTRICTED
+from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.config import Role
+from collective.lancedb.config import Settings
+from collective.lancedb.indexing.plone import PloneSiteSource
+from collective.lancedb.indexing.plone import resolve_object
+from collective.lancedb.indexing.worker import IndexWorker
+from collective.lancedb.site import active_table
+from collective.lancedb.site import site_id_of
+from plone import api
+
+pytestmark = pytest.mark.plone
+
+
+@pytest.fixture
+def portal(functional: Any) -> Any:
+    login(functional["app"], SITE_OWNER_NAME)
+    portal = functional["portal"]
+    workflow = portal.portal_workflow
+    workflow.setChainForPortalTypes(("Document",), ("simple_publication_workflow",))
+    return portal
+
+
+@pytest.fixture
+def backend() -> FakeBackend:
+    return FakeBackend()
+
+
+@pytest.fixture
+def worker(functional: Any, backend: FakeBackend, tmp_path: Path) -> IndexWorker:
+    settings = Settings(role=Role.WRITER, uri=tmp_path / "db", client_home=tmp_path)
+    return IndexWorker(
+        functional["zodbDB"],
+        PloneSiteSource(),
+        settings,
+        backend_for=lambda root: backend,
+    )
+
+
+def texts(backend: FakeBackend, portal: Any, *uids: str) -> dict[str, Any]:
+    table = active_table(portal)
+    if not backend.table_exists(table):
+        return {}
+    predicate = Predicate(
+        site_id=site_id_of(portal), acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
+    )
+    found: dict[str, Any] = backend.fetch_texts(table, predicate)
+    return found
+
+
+def state(backend: FakeBackend, portal: Any, uid: str) -> Any:
+    return backend.row_states(active_table(portal), [uid]).get(uid)
+
+
+def test_edit_reaches_backend(portal: Any, worker: IndexWorker, backend: Any) -> None:
+    document = api.content.create(
+        container=portal, type="Document", id="doc", title="Hello world"
+    )
+    uid = document.UID()
+    transaction.commit()
+    assert worker.tick()
+    assert texts(backend, portal, uid)[uid].title == "Hello world"
+    assert "Hello world" in texts(backend, portal, uid)[uid].body
+
+
+def test_deleted_object_becomes_tombstone(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    api.content.delete(obj=portal["doc"])
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    assert state(backend, portal, uid).is_deleted
+
+
+def test_stale_catalog_entry_becomes_tombstone(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    # The object goes without the catalog hearing of it.
+    portal._delObject("doc", suppress_events=True)
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    get_outbox(portal).add(uid, "upsert", now=time.time_ns() // 1000)
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    assert state(backend, portal, uid).is_deleted
+
+
+def test_resolve_does_not_return_an_acquired_namesake(portal: Any) -> None:
+    assert resolve_object(portal, portal.UID()) == portal
+    assert resolve_object(portal, "no-such-uid") is None
+    folder = api.content.create(container=portal, type="Folder", id="folder")
+    document = api.content.create(container=folder, type="Document", id="doc")
+    assert resolve_object(portal, document.UID()) == document
+    # Acquisition finds portal.folder.doc through portal.doc's absence too;
+    # the uid check makes sure only the object itself is returned.
+    assert resolve_object(portal, folder.UID()) == folder
+
+
+def test_dates_are_called_not_passed(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(container=portal, type="Document", id="doc")
+    document.setEffectiveDate(DateTime("2026/03/01 12:00:00 UTC"))
+    document.setExpirationDate(DateTime("2027/03/01 12:00:00 UTC"))
+    document.reindexObject()
+    uid = document.UID()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    table = active_table(portal)
+    rows = [row for row in backend._tables[table].rows if row["uid"] == uid]
+    assert rows[0]["effective"] == datetime(2026, 3, 1, 12, tzinfo=UTC)
+    assert rows[0]["expires"] == datetime(2027, 3, 1, 12, tzinfo=UTC)
+
+
+def test_floor_and_ceiling_dates_become_null(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(container=portal, type="Document", id="doc")
+    uid = document.UID()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    table = active_table(portal)
+    rows = [row for row in backend._tables[table].rows if row["uid"] == uid]
+    assert rows[0]["effective"] is None
+    assert rows[0]["expires"] is None
+
+
+def test_private_content_is_extracted_without_a_user(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(
+        container=portal, type="Document", id="doc", title="Private"
+    )
+    assert api.content.get_state(document) == "private"
+    uid = document.UID()
+    transaction.commit()
+    from plone.app.testing import logout
+
+    logout()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    text = texts(backend, portal, uid)[uid]
+    assert text.title == "Private"
+    table = active_table(portal)
+    (row,) = [row for row in backend._tables[table].rows if row["uid"] == uid]
+    assert "Anonymous" not in row["allowed_roles_and_users"]
+
+
+def test_security_reindex_writes_only_filters(
+    portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    document = api.content.create(
+        container=portal, type="Document", id="doc", title="Before"
+    )
+    uid = document.UID()
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    api.content.transition(obj=document, transition="publish")
+    transaction.commit()
+    worker.tick()
+    transaction.begin()  # a new request sees what the worker committed
+    table = active_table(portal)
+    (row,) = [row for row in backend._tables[table].rows if row["uid"] == uid]
+    assert "Anonymous" in row["allowed_roles_and_users"]
+    assert row["title"] == "Before"
+
+
+def test_session_sets_the_site_hook(functional: Any, portal: Any) -> None:
+    from zope.component.hooks import getSite
+
+    source = PloneSiteSource()
+    connection = functional["zodbDB"].open()
+    try:
+        (site_id,) = source.site_ids(connection)
+        with source.open(connection, site_id) as session:
+            assert getSite() is session.site
+            assert session.site_id == site_id_of(portal)
+        assert getSite() is not session.site
+    finally:
+        connection.close()

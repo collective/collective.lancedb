@@ -19,6 +19,7 @@ SRC = Path(__file__).resolve().parents[2] / "src"
 FORBIDDEN: dict[str, str] = {
     "unrestrictedSearchResults": "results must go through the restricted catalog",
     "delete_unverified": "can delete files of a concurrent write",
+    "uuidToObject": "traverses by name and can return an acquired namesake",
 }
 
 _MAINTENANCE = {"collective.lancedb.backend.maintenance"}
@@ -42,6 +43,8 @@ RESTRICTED: dict[str, set[str]] = {
     "compact_files": _MAINTENANCE,
     "cleanup_old_versions": _MAINTENANCE,
     "to_lance": _MAINTENANCE,
+    # Objects are found by uid in one place, which checks the uid it got.
+    "uuidToPhysicalPath": {"collective.lancedb.indexing.plone"},
     # Text leaves the backend only for results that passed authorization.
     "fetch_texts": {
         "collective.lancedb.backend.interfaces",
