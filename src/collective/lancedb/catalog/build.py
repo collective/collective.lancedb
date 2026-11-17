@@ -14,6 +14,7 @@ from typing import Any
 
 from collective.lancedb.catalog import build_state
 from collective.lancedb.catalog import build_store
+from collective.lancedb.catalog import pagecache
 from collective.lancedb.catalog.build_state import BUILDING
 from collective.lancedb.catalog.build_state import NOT_BUILT
 from collective.lancedb.catalog.build_state import Marker
@@ -38,35 +39,17 @@ def _now_us() -> int:
     return int(time.time() * _US)
 
 
-def purge_page_cache(site: Any) -> None:
-    """Forget the pages plone.app.caching kept in its RAM cache.
-
-    Pages served while the index was not ready (empty, with a notice) may
-    be kept there; when the index becomes ready they must not be served
-    again. Only the page cache of this process is purged. Nothing happens
-    on a site without plone.app.caching or with caching off.
-    """
-    try:
-        from plone.app.caching.operations.utils import PAGE_CACHE_KEY
-        from plone.caching.interfaces import ICacheSettings
-        from zope.component import queryUtility
-        from zope.ramcache.interfaces.ram import IRAMCache
-    except ImportError:
-        return
-    registry = getattr(site, "portal_registry", None)
-    if registry is None:
-        return
-    settings = registry.forInterface(ICacheSettings, check=False)
-    if not getattr(settings, "enabled", False):
-        return
-    cache = queryUtility(IRAMCache)
-    if cache is not None:
-        cache.invalidate(PAGE_CACHE_KEY)
+def purge_page_cache_after_commit(site: Any) -> None:
+    """After this transaction commits, empty this process's RAM cache: pages
+    kept while the index was being built must not be served once it is
+    ready. Nothing happens without a RAM cache or when the commit fails."""
+    pagecache.purge_after_commit(site)
 
 
 def _save_ready(site: Any, marker: Marker) -> None:
+    """Every write of a ready marker goes through here."""
     build_store.save(site, marker)
-    purge_page_cache(site)
+    purge_page_cache_after_commit(site)
 
 
 def sync_build_state(site: Any, outbox: Outbox, *, now_us: int) -> Marker | None:

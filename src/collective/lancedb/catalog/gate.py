@@ -23,10 +23,12 @@ from collective.lancedb.catalog.build_state import BUILDING
 from collective.lancedb.catalog.build_state import FAILED
 from collective.lancedb.catalog.build_state import NOT_BUILT
 from collective.lancedb.catalog.build_state import Marker
+from collective.lancedb.catalog.pagecache import note_marker_state
 from collective.lancedb.config import Role
 from collective.lancedb.config import current_settings
 from collective.lancedb.site import SearchHandle
 from collective.lancedb.site import open_for_search
+from collective.lancedb.site import site_id_of
 
 STALE = "stale"
 
@@ -55,6 +57,9 @@ def search_gate(site: Any | None) -> Gate:
         raise
     except Exception:
         return Gate(None, reasons.LANCE_UNAVAILABLE)
+    note_marker_state(
+        site_id_of(site), marker.state if isinstance(marker, Marker) else None
+    )
     if marker is None:
         return Gate(None, reasons.NOT_BUILT)
     if not isinstance(marker, Marker):
