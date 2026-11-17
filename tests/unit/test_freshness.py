@@ -186,3 +186,39 @@ def test_concurrent_callers_share_one_refresh() -> None:
     # One refresh; the callers that waited use the version it reached.
     assert backend.refreshes == 1
     assert results == [4] * 8
+
+
+def test_back_to_current_after_catching_up_and_clock_restarts() -> None:
+    backend = Stub(3, 3)
+    tracker = FreshnessTracker(FreshnessSettings(stale_grace=120))
+    tracker.ensure_fresh(backend, TABLE, published(3, T0), now=T0)
+    behind = tracker.ensure_fresh(backend, TABLE, published(4, T0 + 10), now=T0 + 11)
+    assert behind.state == "catching_up"
+    backend.latest = 4
+    caught = tracker.ensure_fresh(backend, TABLE, published(4, T0 + 10), now=T0 + 13)
+    assert (caught.state, caught.behind_since, caught.lag_seconds) == (
+        "current",
+        None,
+        None,
+    )
+    # Behind again much later: the lag counts from the new version only.
+    again = tracker.ensure_fresh(backend, TABLE, published(5, T0 + 500), now=T0 + 510)
+    assert (again.state, again.behind_since, again.lag_seconds) == (
+        "catching_up",
+        T0 + 500,
+        10,
+    )
+
+
+def test_short_lag_under_continuous_publish_stays_catching_up() -> None:
+    backend = Stub(3, 3)
+    tracker = FreshnessTracker(FreshnessSettings(stale_grace=120))
+    tracker.ensure_fresh(backend, TABLE, published(3, T0), now=T0)
+    # The writer publishes every 2 s; the reader reaches each version 3 s
+    # after it was written (a refresh at most once a second).
+    for step in range(1, 120):
+        now = T0 + 2 * step
+        backend.latest = 3 + step - 1  # the version published a step ago
+        result = tracker.ensure_fresh(backend, TABLE, published(3 + step, now), now=now)
+        assert result.state == "catching_up", step
+        assert result.lag_seconds is not None and result.lag_seconds <= 2

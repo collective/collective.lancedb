@@ -407,3 +407,18 @@ def test_body_unsettled_cost_is_per_uid(conn: Any) -> None:
         outbox.jobs = jobs
     # Only the records of the uids asked about, not the 1,000 others.
     assert len(read) == 2
+
+
+def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
+    outbox = box(conn)
+    outbox.add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = outbox.claim(10, now=NOW)
+    outbox.retry(work, now=NOW, error="ValueError", max_attempts=1)
+    commit(conn)
+    assert "u1" in outbox.dead_by_uid
+    assert outbox.requeue_dead(now=NOW + 1, limit=10) == 1
+    # Right away, in the same transaction: no dead record is left for u1.
+    assert "u1" not in outbox.dead_by_uid
+    assert len(outbox.dead) == 0
+    assert outbox.body_unsettled(["u1"]) == frozenset({"u1"})  # a new job waits

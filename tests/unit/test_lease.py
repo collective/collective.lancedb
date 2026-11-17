@@ -159,3 +159,21 @@ def test_keepalive_may_continue_until_lost(file_db: Any) -> None:
         assert keep.may_continue()
         threading.Event().wait(0.35)
         assert not keep.may_continue()
+
+
+def test_may_continue_is_false_when_lost_or_exceeded(file_db: Any) -> None:
+    clock = Clock()
+    acquire(file_db, "a", now=T0, ttl=600)
+    with lease_keepalive(file_db, "a", ttl=0.3, max_seconds=5, clock=clock) as keep:
+        assert keep.may_continue()
+        clock.now += 6  # past max_seconds: the keepalive gives up
+        deadline = threading.Event()
+        timer = threading.Timer(10, deadline.set)
+        timer.start()
+        try:
+            while not keep.exceeded:
+                assert not deadline.wait(0.01), "the keepalive did not give up"
+        finally:
+            timer.cancel()
+        assert not keep.lost
+        assert not keep.may_continue()

@@ -32,3 +32,33 @@ def test_publish_same_value_does_not_write(file_db: Any) -> None:
     finally:
         manager.abort()
         connection.close()
+
+
+def test_publish_records_table_version_and_time() -> None:
+    state = WriterState()
+    assert state.published() is None
+    state.publish(TABLE, 7, now=T0)
+    published = state.published()
+    assert published is not None
+    assert (published.table, published.version, published.written_at) == (
+        TABLE,
+        7,
+        T0,
+    )
+
+
+def test_bump_epoch() -> None:
+    state = WriterState()
+    state.publish(TABLE, 7, now=T0)
+    assert state.published() is not None and state.published().epoch == 0
+    assert state.bump_epoch() == 1
+    assert state.bump_epoch() == 2
+    assert state.published().epoch == 2  # readers see the new epoch
+
+
+def test_takeover_time_is_kept_across_publish() -> None:
+    state = WriterState()
+    state.note_takeover(T0)
+    state.publish(TABLE, 1, now=T0 + 5)
+    state.publish(TABLE, 2, now=T0 + 9)
+    assert state.takeover_at() == T0

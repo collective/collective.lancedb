@@ -530,3 +530,20 @@ def test_idle_ticks_do_not_commit_the_lease_every_time(
     world.clock.now += 10  # a third of the lease used: extended
     worker.tick()
     assert len(acquired) == 2
+
+
+def test_maintenance_runs_only_with_lease(
+    world: World,  # noqa: F811
+    counting: CountingBackend,
+) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=60))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()  # one unindexed row: not due yet
+    assert counting.maintained == []
+    worker.stop()  # the lease is given back
+    take_lease(world)  # and another process holds it
+    world.clock.now += 61  # due by age now
+    worker.tick()
+    assert counting.maintained == []
+    assert worker.upkeep.due(documents_table_name("/a"), now=world.clock())
