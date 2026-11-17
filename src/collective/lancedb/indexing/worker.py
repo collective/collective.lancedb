@@ -486,6 +486,7 @@ class IndexWorker:
                 if blocked is not None and blocked[1] == session.table:
                     # Nothing is written to a table found damaged.
                     raise _Abort
+                table = session.table
                 worked, rows = self._write_site(session, backend, limit)
             manager.commit()
         except _Abort:
@@ -508,8 +509,10 @@ class IndexWorker:
         # The sweep runs in its own short transaction: the tick itself never
         # removes keys of the queue's trees.
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
-        if worked:
-            self._after_commit(connection, manager, site_id, backend, rows)
+        # Also on ticks without work: rows left unindexed by the last edit
+        # are maintained once optimize_max_age passes (spec 03 5.1).
+        if self._lease is not None:
+            self._after_commit(connection, manager, site_id, backend, table, rows)
         return worked
 
     def _write_site(
@@ -713,14 +716,9 @@ class IndexWorker:
         manager: Any,
         site_id: str,
         backend: LanceBackend,
+        table: TableName,
         rows: int,
     ) -> None:
-        manager.begin()
-        try:
-            with self.sites.open(connection, site_id) as session:
-                table = session.table
-        finally:
-            manager.abort()
         now = self.clock()
         if not self.upkeep.seeded(table) and backend.table_exists(table):
             self.upkeep.seed(table, backend.unindexed_rows(table), now=now)

@@ -621,3 +621,31 @@ def test_merged_uid_extraction_failure_keeps_the_job_and_advances_the_cursor(
     progress = outbox.build_progress()
     assert progress is None or progress.failed == 0
 
+
+def test_idle_site_is_maintained_after_max_age(world: World) -> None:
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=3600))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    world.save("/a", "u2")
+    worker.tick()
+    table = documents_table_name("/a")
+    assert world.backend.unindexed_rows(table) > 0
+    for _ in range(3):
+        world.clock.now += 4000  # no new work; the rows wait unindexed
+        worker.tick()
+    assert world.backend.unindexed_rows(table) == 0
+
+
+def test_restarted_worker_seeds_and_maintains_an_idle_site(world: World) -> None:
+    world.save("/a", "u1")
+    first = world.worker()
+    first.tick()
+    first.stop()
+    table = documents_table_name("/a")
+    assert world.backend.unindexed_rows(table) > 0
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=60))
+    second = world.worker(upkeep=upkeep)
+    second.tick()  # no work: seeds the count from the table
+    world.clock.now += 61
+    second.tick()
+    assert world.backend.unindexed_rows(table) == 0
