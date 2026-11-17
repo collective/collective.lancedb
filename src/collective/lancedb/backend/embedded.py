@@ -61,15 +61,19 @@ _RETRY_WAIT = 0.02
 _RETRY_MAX_WAIT = 0.5
 
 #: Parts of the messages lance uses when a file of the open version is gone
-#: (removed by a cleanup in another process, or a stale NFS handle). lance
-#: has no exception type for it.
+#: (removed by a cleanup in another process, or a stale NFS handle); lance
+#: has no exception type for it. On a local disk lance says "Not found: "
+#: followed by the file's path (``RuntimeError: lance error: Not found:
+#: /...`` or ``... Generic N/A error: Not found: /...``); a bare "not found"
+#: would also match a missing table or column.
 _VANISHED_MARKERS = (
+    "not found: /",
     "no such file or directory",
-    "not found",
-    "stale file handle",
     "os error 2)",
+    "stale file handle",
     "os error 116)",
 )
+
 
 _STATE_COLUMNS = ["uid", "generation", "is_deleted", "indexed_at"]
 _TEXT_COLUMNS = [
@@ -91,7 +95,7 @@ class _Stopped(RuntimeError):
 def is_file_vanished(exc: BaseException) -> bool:
     """Whether ``exc`` says a file of the open table version is gone."""
     message = str(exc).lower()
-    return isinstance(exc, OSError | RuntimeError | ValueError) and any(
+    return isinstance(exc, OSError | RuntimeError) and any(
         marker in message for marker in _VANISHED_MARKERS
     )
 

@@ -155,9 +155,17 @@ def test_errors_do_not_carry_row_values(
 
 
 def test_is_file_vanished() -> None:
+    # The form observed when the files of an open version were cleaned up
+    # (the shared-backend spike, B6), with the path cut out.
+    assert is_file_vanished(RuntimeError("lance error: Not found: /x/data/a.lance"))
+    assert is_file_vanished(
+        RuntimeError("lance error: LanceError(IO): Generic N/A error: Not found: /x")
+    )
     assert is_file_vanished(OSError("No such file or directory (os error 2)"))
     assert is_file_vanished(OSError("Stale file handle (os error 116)"))
     assert not is_file_vanished(RuntimeError("Retryable commit conflict"))
+    assert not is_file_vanished(ValueError("Table 'documents' was not found"))
+    assert not is_file_vanished(RuntimeError("Schema error: column not found: body"))
     assert not is_file_vanished(KeyError("not found"))
 
 

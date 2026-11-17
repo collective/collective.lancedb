@@ -31,6 +31,8 @@ only that handle.
   200 times and swaps the read handle after each write.
 - Each item runs in its own process on a fresh copy of the data set; memory
   is measured in a new process per run, three runs per form.
+- Before the recorded runs, the probe was tried on 3,000 rows outside the
+  container; those trials are not part of the results.
 
 ## Results (2026-11-17)
 
@@ -43,11 +45,11 @@ that and its B4 (a') counts as a trial only).
 | B1 sharing across threads | 16 threads x 500 searches under the writer load: no exception, every result matches, done within 15 minutes | pass: 8,000 searches, 0 errors, 36 s |
 | B2 taking in new versions | (a) a row written in the process is visible after the swap, 200 of 200; (b) a row written by another process is visible after the swap and the version matches, 200 of 200; swap p95 at most 200 ms | pass: (a) 200/200; (b) 200/200, version 200/200 (before the swap: 0/200, recorded only); swap p95 1 ms over 400 swaps |
 | B3 memory | shared form (i): increase at most 512 MiB; growth from search 2,000 to 8,000 at most 64 MiB; not more than the control (ii) that reopens per search; at most 2 live read handles | **fail**: (i) increase 667, 764, 755 MiB; growth 275, 375, 378 MiB. (ii) 890, 900, 994 MiB, so (i) stays below the control. One live read handle at the end. (iii) 4 threads: 594 to 640 MiB (recorded only) |
-| B4 (a) fork after opening, child reopens (original criterion) | child and parent 100 of 100 searches, child done within 60 s | **fail**: the child hung. In a trial before the run, 3 of 10 forked children hung or ended without a result |
+| B4 (a) fork after opening, child reopens (original criterion) | child and parent 100 of 100 searches, child done within 60 s | **fail**: the child hung. In a trial before the run (3,000 rows, outside the container, not recorded), 3 of 10 forked children hung or ended without a result |
 | B4 (a') fork after opening, child refuses (criterion after B4 (a)) | 10 forks: each child gets the fork refusal on 100 of 100 calls and ends within 60 s; the parent's 100 searches all match | pass: 10/10 forks, 100/100 refusals each, children done in 0.6 s, parent 100/100 each time |
 | B4 (b) nothing opens at import | importing the probe module opens no connection | pass |
 | B5 maintenance through another handle | after index, compaction and cleanup through a pylance dataset (same process and another process), the swapped read handle is at the latest version, with no unindexed rows and all 40 results matching | pass (both) |
-| B6 vanished files of an open version | 20 rounds: a handle pinned at version v, another process rewrites rows, compacts, merges index segments and cleans up with zero retention; searches on the pinned handle either match or fail as vanished and match after one retry | pass: 800 vanished-file errors observed, 0 wrong results, 0 second failures. The error is a `RuntimeError` reading `lance error: Not found: <path>` |
+| B6 vanished files of an open version | 20 rounds: a handle pinned at version v, another process rewrites rows, compacts, merges index segments and cleans up with zero retention; searches on the pinned handle either match or fail as vanished and match after one retry | pass: 800 vanished-file errors observed, 0 wrong results, 0 second failures. The files that vanished were mainly index files: in the first round, none of the removed files was a data file of the pinned version. The error is a `RuntimeError` reading `lance error: Not found: <path>` |
 | B7 one version per search | 4 reads through one handle reference under the writer load, 16 x 500: all 4 read the same version, results match, no retries | pass: 8,000/8,000 |
 
 ## What this means
@@ -58,8 +60,9 @@ that and its B4 (a') counts as a trial only).
   search, but it grows by several hundred MiB while the writer adds 200
   versions, beyond the budget. Next in the pre-registered order: limit the
   connection's caches and run B3 again.
-- LanceDB must not be used in a process forked after it was opened: its
-  runtime does not survive the fork. Forking after opening LanceDB is not
+- LanceDB must not be used in a process forked after it was opened: the
+  child hung or failed (B4 (a)), most likely because LanceDB's runtime does
+  not carry over a fork (not verified). Forking after opening LanceDB is not
   supported; a forked child refuses to open the backend.
 
 ## Not checked
