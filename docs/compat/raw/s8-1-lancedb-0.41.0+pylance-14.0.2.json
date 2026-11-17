@@ -1,0 +1,232 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "environments": [
+    {
+      "combinations": [
+        {
+          "error": [],
+          "forms": [
+            "wheel",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "75.8.2"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "wheel",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "75.8.2"
+        },
+        {
+          "error": [],
+          "forms": [
+            "editable",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "75.8.2"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "editable",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "75.8.2"
+        }
+      ],
+      "name": "plone-6.0.15",
+      "python": "3.11",
+      "seconds": 63.7,
+      "setuptools": "75.8.2",
+      "wheel_and_wheel_pass": true
+    },
+    {
+      "combinations": [
+        {
+          "error": [],
+          "forms": [
+            "wheel",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "wheel",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [],
+          "forms": [
+            "editable",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "editable",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        }
+      ],
+      "name": "plone-6.1.5",
+      "python": "3.12",
+      "seconds": 28.6,
+      "setuptools": "81.0.0",
+      "wheel_and_wheel_pass": true
+    },
+    {
+      "combinations": [
+        {
+          "error": [],
+          "forms": [
+            "wheel",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "wheel",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [],
+          "forms": [
+            "editable",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "editable",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": true,
+          "setuptools_installed": "81.0.0"
+        }
+      ],
+      "name": "plone-6.2.2",
+      "python": "3.13",
+      "seconds": 13.2,
+      "setuptools": "81.0.0",
+      "wheel_and_wheel_pass": true
+    },
+    {
+      "combinations": [
+        {
+          "error": [],
+          "forms": [
+            "wheel",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": false,
+          "setuptools_installed": "84.2.1"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "wheel",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": false,
+          "setuptools_installed": "84.2.1"
+        },
+        {
+          "error": [],
+          "forms": [
+            "editable",
+            "wheel"
+          ],
+          "outcome": "imports",
+          "pkg_resources_available": false,
+          "setuptools_installed": "84.2.1"
+        },
+        {
+          "error": [
+            "ModuleNotFoundError: No module named 'collective.lancedb'"
+          ],
+          "forms": [
+            "editable",
+            "editable"
+          ],
+          "outcome": "import failed",
+          "pkg_resources_available": false,
+          "setuptools_installed": "84.2.1"
+        }
+      ],
+      "name": "plone-6.2.2+setuptools-84",
+      "python": "3.13",
+      "seconds": 19.9,
+      "setuptools": "84.2.1",
+      "wheel_and_wheel_pass": true
+    }
+  ],
+  "probe": "s8-1",
+  "summary": {
+    "editable_results_recorded_only": true,
+    "wheel_and_wheel_pass_everywhere": true
+  }
+}
