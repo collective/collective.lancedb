@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from collective.lancedb.backend.predicate import ANY_TIME
+from collective.lancedb.backend.predicate import UNRESTRICTED
+from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.backend.records import MaintenancePolicy
 
 
@@ -17,22 +23,49 @@ def test_row_states_omits_missing_uids(harness: Any) -> None:
     assert harness.backend.row_states(harness.table, []) == {}
 
 
-def test_fetch_texts_skips_tombstones_and_other_sites(harness: Any) -> None:
+def _by_uid(harness: Any, *uids: str, acl: Any = None) -> Predicate:
+    return Predicate(
+        site_id=harness.site_id,
+        acl=acl if acl is not None else UNRESTRICTED,
+        dates=ANY_TIME,
+        uids=uids,
+    )
+
+
+def test_fetch_texts_applies_the_predicate(harness: Any) -> None:
     harness.write(
-        harness.record("u1", title="T1", description=None, body="B1"),
-        harness.tombstone("u2"),
+        harness.record("u1", title="T1", body="B1", acl=("a",)),
+        harness.record("u2", acl=("b",)),
+        harness.tombstone("u3"),
     )
-    harness.write(harness.record("u3", site_id="/sites/Other"))
-    texts = harness.backend.fetch_texts(
-        harness.table, harness.site_id, ["u1", "u2", "u3", "nope"]
-    )
-    assert set(texts) == {"u1"}
-    assert (texts["u1"].title, texts["u1"].description, texts["u1"].body) == (
-        "T1",
-        None,
-        "B1",
-    )
+    harness.write(harness.record("u4", site_id="/sites/Other"))
+    everything = ("u1", "u2", "u3", "u4", "nope")
+    texts = harness.backend.fetch_texts(harness.table, _by_uid(harness, *everything))
+    assert set(texts) == {"u1", "u2"}
+    assert (texts["u1"].title, texts["u1"].body) == ("T1", "B1")
     assert texts["u1"].generation == harness.gen(1)
+    only_a = _by_uid(harness, *everything, acl=Tokens(("a",)))
+    assert set(harness.backend.fetch_texts(harness.table, only_a)) == {"u1"}
+    assert harness.backend.fetch_texts(harness.table, _by_uid(harness)) == {}
+
+
+def test_fetch_texts_requires_uids(harness: Any) -> None:
+    unbounded = Predicate(site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME)
+    with pytest.raises(ValueError):
+        harness.backend.fetch_texts(harness.table, unbounded)
+
+
+def test_fetch_texts_keeps_null_description(harness: Any) -> None:
+    harness.write(harness.record("u1", description=None))
+    assert harness.texts("u1")["u1"].description is None
+
+
+def test_fetch_texts_body_limit(harness: Any) -> None:
+    harness.write(harness.record("u1", body="abcdef", title="Full title"))
+    texts = harness.backend.fetch_texts(
+        harness.table, _by_uid(harness, "u1"), body_limit=3
+    )
+    assert (texts["u1"].body, texts["u1"].title) == ("abc", "Full title")
 
 
 def test_count_rows_includes_tombstones(harness: Any) -> None:

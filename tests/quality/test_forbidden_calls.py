@@ -42,6 +42,14 @@ RESTRICTED: dict[str, set[str]] = {
     "compact_files": _MAINTENANCE,
     "cleanup_old_versions": _MAINTENANCE,
     "to_lance": _MAINTENANCE,
+    # Text leaves the backend only for results that passed authorization.
+    "fetch_texts": {
+        "collective.lancedb.backend.interfaces",
+        "collective.lancedb.backend.embedded",
+        "collective.lancedb.backend.readonly",
+        "collective.lancedb.backend.fake",
+        "collective.lancedb.search.service",
+    },
     # Physical deletion leaves no tombstone; ordinary deletes are tombstones.
     "delete_rows": {
         "collective.lancedb.backend.interfaces",

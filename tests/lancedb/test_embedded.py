@@ -70,7 +70,8 @@ def test_handle_is_refreshed_before_write(backend: EmbeddedBackend, uri: Path) -
     assert result.outcomes == {"u1": Outcome.SKIPPED_STALE}
     backend.refresh(TABLE)
     assert backend.row_states(TABLE, ["u1"])["u1"].copies == 1
-    assert backend.fetch_texts(TABLE, SITE, ["u1"])["u1"].title == "Newer"
+    by_uid = Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",))
+    assert backend.fetch_texts(TABLE, by_uid)["u1"].title == "Newer"
 
 
 def test_reads_keep_the_open_version_until_refresh(

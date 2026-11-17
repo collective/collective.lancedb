@@ -32,7 +32,12 @@ def test_reads_on_missing_table_raise_table_missing(harness: Any) -> None:
         lambda: backend.count_rows(missing),
         lambda: backend.unindexed_rows(missing),
         lambda: backend.find_duplicate_uids(missing, limit=10),
-        lambda: backend.fetch_texts(missing, harness.site_id, ["u1"]),
+        lambda: backend.fetch_texts(
+            missing,
+            Predicate(
+                site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",)
+            ),
+        ),
         lambda: backend.version(missing),
         lambda: backend.refresh(missing),
     ]

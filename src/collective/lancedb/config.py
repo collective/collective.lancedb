@@ -3,14 +3,13 @@
 - ``COLLECTIVE_LANCEDB_ROLE``: ``writer`` (the default), ``reader`` or
   ``none``.
 - ``COLLECTIVE_LANCEDB_URI``: the absolute local path of the LanceDB
-  directory; ``<client home>/lancedb`` by default.
+  directory. When it is not set, the directory recorded in the ZODB is
+  used, or ``<client home>/lancedb`` before anything is recorded (decided
+  by ``store.resolve_uri``).
 
 A misspelt role stops the start-up: falling back to ``writer`` would add a
 writer by mistake, and ``none`` would empty every search. Only local paths
 are accepted; object stores and relative paths are refused.
-
-Several ZEO clients on one host must all name the same URI: their client
-homes differ, so the default would give each its own directory.
 
 This module imports neither Plone nor Zope at import time.
 """
@@ -19,7 +18,9 @@ from __future__ import annotations
 
 import enum
 import os
+from collections.abc import Iterator
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,7 +46,9 @@ class Role(enum.Enum):
 @dataclass(frozen=True)
 class Settings:
     role: Role
-    uri: Path
+    #: None: not set in the environment.
+    uri: Path | None
+    client_home: Path
 
 
 def _role(value: str | None) -> Role:
@@ -59,9 +62,9 @@ def _role(value: str | None) -> Role:
         raise ConfigurationError(f"{ROLE_ENV} must be one of {names}") from None
 
 
-def _uri(value: str | None, client_home: Path) -> Path:
+def _uri(value: str | None) -> Path | None:
     if value is None or not value.strip():
-        return client_home / DEFAULT_DIRECTORY_NAME
+        return None
     cleaned = value.strip()
     if "://" in cleaned:
         raise ConfigurationError(
@@ -75,10 +78,11 @@ def _uri(value: str | None, client_home: Path) -> Path:
 
 
 def load_settings(environ: Mapping[str, str], *, client_home: Path) -> Settings:
-    """The settings in ``environ``; ``client_home`` gives the default URI."""
+    """The settings in ``environ``."""
     return Settings(
         role=_role(environ.get(ROLE_ENV)),
-        uri=_uri(environ.get(URI_ENV), client_home),
+        uri=_uri(environ.get(URI_ENV)),
+        client_home=client_home,
     )
 
 
@@ -99,7 +103,13 @@ def current_settings() -> Settings:
     return _current
 
 
-def reset_settings() -> None:
-    """Forget the settings read so far (for tests)."""
+@contextmanager
+def use_settings(settings: Settings) -> Iterator[None]:
+    """Use ``settings`` inside the block (for tests), then restore."""
     global _current
-    _current = None
+    previous = _current
+    _current = settings
+    try:
+        yield
+    finally:
+        _current = previous

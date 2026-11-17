@@ -109,11 +109,14 @@ class LanceBackend(Protocol):
     # -- reads: text after authorization --------------------------------------
 
     def fetch_texts(
-        self, table: TableName, site_id: str, uids: Sequence[str]
+        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
     ) -> dict[str, DocumentText]:
-        """The text of these uids. Only pass uids that passed authorization.
+        """The text of the rows that match ``predicate``.
 
-        Tombstones and rows of other sites are left out.
+        ``predicate.uids`` is required (``ValueError`` otherwise): text is
+        read for named documents only. Rows that do not match (tombstones,
+        other sites, other ACL) are left out. ``body_limit`` cuts ``body`` to
+        that many characters.
         """
         ...
 

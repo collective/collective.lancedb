@@ -9,7 +9,7 @@ from collective.lancedb.backend.records import WriteBatch
 
 
 def text(harness: Any, uid: str) -> Any:
-    return harness.backend.fetch_texts(harness.table, harness.site_id, [uid]).get(uid)
+    return harness.texts(uid).get(uid)
 
 
 def state(harness: Any, uid: str) -> Any:

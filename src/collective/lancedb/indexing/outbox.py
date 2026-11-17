@@ -128,6 +128,8 @@ class Outbox(Persistent):
         self.dead = OOBTree()
         #: Number of pending jobs; Length resolves concurrent changes.
         self.pending_count = Length()
+        #: The job that builds the whole index, when one runs.
+        self.build: PersistentMapping | None = None
 
     # -- adding work (the processor) -------------------------------------------
 

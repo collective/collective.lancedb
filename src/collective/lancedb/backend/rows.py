@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import FilterColumns
@@ -167,11 +168,20 @@ def row_state(rows: Sequence[Row]) -> RowState:
     )
 
 
-def document_text(row: Row) -> DocumentText:
+def document_text(row: Row, body_limit: int | None = None) -> DocumentText:
+    body = str(row["body"])
     return DocumentText(
         uid=str(row["uid"]),
         generation=str(row["generation"]),
         title=str(row["title"]),
         description=row["description"],
-        body=str(row["body"]),
+        body=body if body_limit is None else body[:body_limit],
     )
+
+
+def require_uids(predicate: Predicate, body_limit: int | None) -> None:
+    """Checks of ``fetch_texts``: text is read for named uids only."""
+    if predicate.uids is None:
+        raise ValueError("fetch_texts needs the uids to read")
+    if body_limit is not None and body_limit < 0:
+        raise ValueError("body_limit must not be negative")

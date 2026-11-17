@@ -64,9 +64,10 @@ def test_reads_match_the_writable_backend(harness: Any) -> None:
         table, predicate, limit=10
     )
     assert reader.row_states(table, uids) == backend.row_states(table, uids)
-    assert reader.fetch_texts(table, harness.site_id, uids) == backend.fetch_texts(
-        table, harness.site_id, uids
+    by_uid = Predicate(
+        site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=tuple(uids)
     )
+    assert reader.fetch_texts(table, by_uid) == backend.fetch_texts(table, by_uid)
     assert reader.count_rows(table) == backend.count_rows(table)
     assert reader.unindexed_rows(table) == backend.unindexed_rows(table)
     assert reader.find_duplicate_uids(table, limit=5) == backend.find_duplicate_uids(

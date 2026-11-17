@@ -29,7 +29,7 @@ def test_apply_repairs_a_duplicated_uid(harness: Any) -> None:
     assert result.outcomes == {"u1": Outcome.WRITTEN}
     states = harness.backend.row_states(harness.table, ["u1"])
     assert states["u1"].copies == 1
-    texts = harness.backend.fetch_texts(harness.table, harness.site_id, ["u1"])
+    texts = harness.texts("u1")
     assert texts["u1"].title == "Repaired"
     assert harness.backend.find_duplicate_uids(harness.table, limit=10).uids == ()
 
@@ -43,7 +43,7 @@ def test_filter_update_on_duplicated_uid_keeps_newest_text(harness: Any) -> None
     states = harness.backend.row_states(harness.table, ["u1"])
     assert states["u1"].copies == 1
     assert states["u1"].generation == harness.gen(8)
-    texts = harness.backend.fetch_texts(harness.table, harness.site_id, ["u1"])
+    texts = harness.texts("u1")
     assert texts["u1"].title == "Newest"
 
 
@@ -66,7 +66,7 @@ def test_stale_work_on_duplicated_uid_keeps_newest_row_and_is_skipped(
     assert result.outcomes == {"u1": Outcome.SKIPPED_STALE}
     states = harness.backend.row_states(harness.table, ["u1"])
     assert (states["u1"].copies, states["u1"].generation) == (1, harness.gen(7))
-    texts = harness.backend.fetch_texts(harness.table, harness.site_id, ["u1"])
+    texts = harness.texts("u1")
     assert texts["u1"].title == "Newest"
 
 

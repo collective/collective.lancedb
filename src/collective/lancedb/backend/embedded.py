@@ -45,6 +45,7 @@ from collective.lancedb.backend.rows import Row
 from collective.lancedb.backend.rows import document_text
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
+from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
@@ -418,24 +419,20 @@ class EmbeddedBackend:
         )
 
     def fetch_texts(
-        self, table: TableName, site_id: str, uids: Sequence[str]
+        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
     ) -> dict[str, DocumentText]:
-        if not uids:
-            self._handle(table)
-            return {}
-        where = _uid_clause(uids)
+        require_uids(predicate, body_limit)
+        where = compile_predicate(predicate)
         rows = self._read(
             table, lambda handle: self._rows(handle, where, _TEXT_COLUMNS)
         )
-        found: dict[str, list[Row]] = {}
+        matching: dict[str, list[Row]] = {}
         for row in rows:
-            found.setdefault(row["uid"], []).append(row)
-        texts = {}
-        for uid, group in found.items():
-            row = newest(group)
-            if row["site_id"] == site_id and not row["is_deleted"]:
-                texts[uid] = document_text(row)
-        return texts
+            matching.setdefault(row["uid"], []).append(row)
+        return {
+            uid: document_text(newest(group), body_limit)
+            for uid, group in matching.items()
+        }
 
     # -- versions -------------------------------------------------------------
 

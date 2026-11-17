@@ -106,6 +106,18 @@ class Harness:
             ),
         )
 
+    def texts(self, *uids: str) -> dict[str, Any]:
+        """The text of ``uids``, without ACL or date filters."""
+        from collective.lancedb.backend.predicate import ANY_TIME
+        from collective.lancedb.backend.predicate import UNRESTRICTED
+        from collective.lancedb.backend.predicate import Predicate
+
+        predicate = Predicate(
+            site_id=self.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
+        )
+        texts: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
+        return texts
+
     def add_raw_duplicate(self, record: DocumentRecord) -> None:
         """Add a row for ``record`` beside any row of the same uid.
 

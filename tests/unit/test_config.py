@@ -13,10 +13,11 @@ from collective.lancedb.config import load_settings
 HOME = Path("/srv/zope/var")
 
 
-def test_defaults_are_writer_and_client_home() -> None:
+def test_defaults_are_writer_and_no_uri() -> None:
     settings = load_settings({}, client_home=HOME)
     assert settings.role is Role.WRITER
-    assert settings.uri == HOME / "lancedb"
+    assert settings.uri is None
+    assert settings.client_home == HOME
 
 
 @pytest.mark.parametrize(
@@ -44,3 +45,15 @@ def test_absolute_uri_is_used() -> None:
 def test_uri_must_be_an_absolute_local_path(value: str) -> None:
     with pytest.raises(ConfigurationError):
         load_settings({URI_ENV: value}, client_home=HOME)
+
+
+def test_use_settings_replaces_and_restores() -> None:
+    from collective.lancedb.config import current_settings
+    from collective.lancedb.config import use_settings
+
+    outer = load_settings({ROLE_ENV: "reader"}, client_home=HOME)
+    inner = load_settings({ROLE_ENV: "none"}, client_home=HOME)
+    with use_settings(outer):
+        with use_settings(inner):
+            assert current_settings().role is Role.NONE
+        assert current_settings().role is Role.READER
