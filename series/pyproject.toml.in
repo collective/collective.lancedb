@@ -15,7 +15,8 @@ package = false
 required-version = "@REQUIRED_VERSION@"
 managed = true
 exclude-newer = "@EXCLUDE_NEWER@"
-environments = ["sys_platform == 'linux'"]
+# Plone runs on CPython only; pylance ships CPython wheels only.
+environments = ["sys_platform == 'linux' and platform_python_implementation == 'CPython'"]
 # Filled by mxdev from requirements.txt (Plone constraints and series pins).
 constraint-dependencies = []
 

@@ -35,6 +35,10 @@ dependencies = [
     "plone.api",
     "plone.base",
     "plone.restapi",
+    # lancedb and pylance open the same tables, so they move together. The
+    # ranges span the verified pairs in collective.lancedb.compat.
+    "lancedb>=0.41.0,<0.42",
+    "pylance>=14.0.2,<14.1",
 ]
 
 [project.optional-dependencies]
@@ -78,7 +82,8 @@ exclude-newer = "10 days"
 required-version = ">=0.13.7"
 # mxdev writes the Plone constraints into this table (constraint-dependencies).
 managed = true
-environments = ["sys_platform == 'linux'"]
+# Plone runs on CPython only; pylance ships CPython wheels only.
+environments = ["sys_platform == 'linux' and platform_python_implementation == 'CPython'"]
 constraint-dependencies = [
     # managed by mxdev - do not edit
     # begin constraints from: https://dist.plone.org/release/6.2.2/constraints.txt
