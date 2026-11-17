@@ -13,6 +13,7 @@ from collective.lancedb.maintenance import requests
 EXPECTED = {
     "optimize": (False, "worker"),
     "scan_duplicates": (False, "worker"),
+    "drop_unused": (True, "worker"),
     "reindex_all": (True, "request"),
     "build_restart": (True, "request"),
     "mark_ready": (True, "request"),
@@ -29,7 +30,7 @@ def test_every_action_has_runner_and_confirm_flag() -> None:
         assert action.name == name
         assert callable(action.runner)
         assert action.title
-    assert {"optimize", "scan_duplicates"} == actions.WORKER_ACTIONS
+    assert {"optimize", "scan_duplicates", "drop_unused"} == actions.WORKER_ACTIONS
     assert not set(actions.LATER) & set(actions.ACTIONS)
 
 
@@ -45,17 +46,6 @@ def test_unknown_action_is_rejected(name: Any) -> None:
 def test_worker_actions_are_only_recorded(site: Any, name: str) -> None:
     message = actions.run(site, name, now=5.0)
     assert "asked" in message
-    assert requests.pending(site) == {name: 5.0}
-
-
-@pytest.mark.parametrize("name", ["drop_unused"])
-def test_worker_actions_are_not_offered_yet(site: Any, name: str) -> None:
-    assert name in actions.LATER
-    with pytest.raises(actions.UnknownAction):
-        actions.run(site, name, now=5.0)
-    assert requests.pending(site) == {}
-    # Their runner only records the request, for when they are offered.
-    assert "asked" in actions.ask_worker(name)(site, 5.0)
     assert requests.pending(site) == {name: 5.0}
 
 

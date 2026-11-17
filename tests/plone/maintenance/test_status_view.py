@@ -37,13 +37,14 @@ def test_site_administrator_sees_status(site: Site) -> None:
     for action in (
         "optimize",
         "scan_duplicates",
+        "drop_unused",
         "build_restart",
         "mark_ready",
         "requeue_dead",
     ):
         assert f'value="{action}"' in browser.contents
     # Nobody would run these yet: no button.
-    for action in ("drop_unused", "rollback"):
+    for action in ("rebuild_start", "rollback"):
         assert f'value="{action}"' not in browser.contents
 
 

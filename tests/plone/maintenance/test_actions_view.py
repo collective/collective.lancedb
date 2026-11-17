@@ -120,8 +120,19 @@ def test_optimize_is_requested_not_run_in_request(
     assert list(requests.pending(site.portal)) == ["optimize"]
 
 
-def test_worker_actions_are_not_offered_yet(site: Site) -> None:
+def test_drop_unused_needs_confirm_and_is_only_requested(site: Site) -> None:
     browser = site.post("drop_unused")
+    assert "tick the confirmation" in browser.contents
+    transaction.begin()
+    assert requests.pending(site.portal) == {}
+    browser = site.post("drop_unused", confirm="1")
+    assert "asked" in browser.contents
+    transaction.begin()
+    assert list(requests.pending(site.portal)) == ["drop_unused"]
+
+
+def test_rebuild_actions_are_not_offered_yet(site: Site) -> None:
+    browser = site.post("rebuild_start", confirm="1")
     assert browser.headers["status"].startswith("400")
     transaction.begin()
     assert requests.pending(site.portal) == {}

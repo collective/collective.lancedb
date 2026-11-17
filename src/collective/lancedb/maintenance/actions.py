@@ -117,6 +117,13 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 _ask("scan_duplicates"),
             ),
             Action(
+                "drop_unused",
+                "Delete tables no longer used",
+                True,
+                "worker",
+                _ask("drop_unused"),
+            ),
+            Action(
                 "reindex_all",
                 "Index every document again",
                 True,
@@ -146,17 +153,12 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
 )
 #: The actions the worker runs; the worker takes these names only.
 WORKER_ACTIONS = frozenset(name for name, a in ACTIONS.items() if a.runs == "worker")
-#: Actions not offered yet: deleting unused tables, until the worker runs it
-#: (a button that asks for something nobody runs is not shown), and those of
-#: the rebuild, added with it.
+#: Actions not offered yet: those of the rebuild, added with it.
 LATER = (
-    "drop_unused",
     "rebuild_start",
     "rebuild_discard",
     "rollback",
 )
-#: The runner of an action the worker runs, for when it is offered.
-ask_worker = _ask
 
 
 def get(name: str) -> Action:

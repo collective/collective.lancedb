@@ -69,15 +69,22 @@ that the worker runs are only asked for: it takes them on its next round.
 |---|---|---|
 | **Optimize the table** | Asks the worker to optimize the table now. | no |
 | **Look for duplicated rows** | Asks the worker to scan the table for duplicated uids. | no |
+| **Delete tables no longer used** | Asks the worker to delete this site's numbered tables that are neither the current one, the previous one kept for going back, nor one being built. | yes |
 | **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. | yes |
-| **Build the index again from empty** | Starts a new, empty table under a new number and builds it. Searches answer `not_built` until it is done. The old tables stay until deleted. Use it when the columns changed or the table is damaged. | yes |
+| **Build the index again from empty** | Starts a new, empty table under a new number and builds it. Searches answer `not_built` until it is done. The old tables stay until **Delete tables no longer used**. Use it when the columns changed or the table is damaged. | yes |
 | **Mark the index ready** | Declares the index ready by hand (refused while a table is built from empty). | yes |
 | **Retry failed jobs** | Queues the failed jobs again, up to 1,000 at a time. | no |
 | **Stop keeping the previous table** | Forgets the table kept for going back after a rebuild. | yes |
 
-Not available yet: deleting unused tables, rebuilding into a new table
-while the current one keeps answering, and going back to the previous
-table.
+The status page shows what the worker did with each request under
+`requests`. For optimizing and the duplicate scan it is `scheduled`: the
+worker received the request, which does not say the action succeeded. For
+deleting unused tables it is `done`, `interrupted` (the worker lost its
+lease, was stopped or ran into a conflict; ask again), or the type of the
+error that stopped it.
+
+Not available yet: rebuilding into a new table while the current one
+keeps answering, and going back to the previous table.
 
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, or when rows have waited
@@ -137,7 +144,6 @@ the repairs under `worker.duplicates_repaired`.
 
 ## Not yet
 
-- Deleting unused tables on request.
 - Rebuild into a new table, rollback, and cleaning up old tables after a
   rebuild.
 - The disk space estimate and the segment counts of the full-text indexes.
