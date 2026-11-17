@@ -9,15 +9,31 @@ SHELL := bash
 .DEFAULT_GOAL := help
 MAKEFLAGS += --no-builtin-rules
 
-# --- Supported combination (default: the series that keeps uv.lock) -------
-PLONE_VERSION ?= 6.2.2
-PLONE_SERIES := $(word 1,$(subst ., ,$(PLONE_VERSION))).$(word 2,$(subst ., ,$(PLONE_VERSION)))
-LOCKED_SERIES := 6.2
-# Python of each supported combination (override with PYTHON_VERSION=...).
+# --- Supported combinations ---------------------------------------------------
+# The only place that names the Plone patch and Python of each supported
+# series; CI passes PLONE_SERIES only. Patches follow the 10-day rule: the
+# newest patch released at least 10 days ago.
+PLONE_PATCH_6.2 := 6.2.2
+PLONE_PATCH_6.1 := 6.1.5
+PLONE_PATCH_6.0 := 6.0.15
 PYTHON_6.2 := 3.13
 PYTHON_6.1 := 3.12
 PYTHON_6.0 := 3.11
+LOCKED_SERIES := 6.2
+
+# Select with PLONE_SERIES=6.1, or with an explicit PLONE_VERSION=6.1.5.
+ifdef PLONE_VERSION
+PLONE_SERIES := $(word 1,$(subst ., ,$(PLONE_VERSION))).$(word 2,$(subst ., ,$(PLONE_VERSION)))
+else
+PLONE_SERIES ?= $(LOCKED_SERIES)
+PLONE_VERSION := $(PLONE_PATCH_$(PLONE_SERIES))
+endif
 PYTHON_VERSION ?= $(PYTHON_$(PLONE_SERIES))
+
+# CI runs in this image (git, make, curl and CA certificates included;
+# Python comes from uv). `make ci-container` uses the same digest, and a
+# test checks that the workflow names the same image. Bump it by hand.
+CI_IMAGE := buildpack-deps:trixie@sha256:188a9dfa5e813c917be00c3f474bc75488b62914305e13fa21dff1cfef2eb354
 
 # --- Pinned tools ----------------------------------------------------------
 # uv is downloaded and checked against its sha256 so that local runs and CI
@@ -28,6 +44,9 @@ MXDEV_VERSION := 5.4.1
 TOOLS_DIR := .tools
 UV := $(TOOLS_DIR)/bin/uv
 
+ifeq ($(PLONE_VERSION),)
+$(error Plone $(PLONE_SERIES) is not a supported series)
+endif
 ifeq ($(PYTHON_VERSION),)
 $(error Plone $(PLONE_SERIES) is not a supported series)
 endif
@@ -66,7 +85,7 @@ tools: $(UV) ## Download the pinned uv into .tools/
 
 .PHONY: sync
 ifeq ($(SERIES_DIR),)
-sync: tools ## Create or update the environment (PLONE_VERSION selects the series)
+sync: tools ## Create or update the environment (PLONE_SERIES or PLONE_VERSION selects the combination)
 	@$(UV) sync --locked --python $(PYTHON_VERSION) $(SYNC_EXTRAS)
 else
 # Generated files are overwritten and the lock is re-resolved with
@@ -149,7 +168,68 @@ check-forbidden: ## Check for content that must not be published (WORDS=<file> [
 	@python3 scripts/check_forbidden.py --words "$(WORDS)" $(if $(ALLOW),--allow "$(ALLOW)") --history
 
 .PHONY: ci
-ci: lint lock-check typecheck test ## Run what CI runs
+ci: lint lock-check typecheck test ## Run the checks of one combination (CI also runs cooldown-check)
+
+# --- 10-day rule ----------------------------------------------------------------
+# Checks that the rule takes effect from this repository alone. uv runs with
+# an empty environment (env -i) and empty personal and system config
+# directories; only PATH, the cache and data directories and the series
+# selection are passed. UV_NO_CONFIG is not used: it would also skip this
+# project's own settings. The expected span is derived from pyproject.toml.
+COOLDOWN_DIR := .series/cooldown-check
+
+.PHONY: cooldown-check
+cooldown-check: tools ## Check the 10-day rule with personal and system uv settings shut out
+	@test ! -e /etc/uv/uv.toml || { echo "/etc/uv/uv.toml exists: run this in the CI image (make ci-container)" >&2; exit 1; }
+	@mkdir -p $(COOLDOWN_DIR)/home $(COOLDOWN_DIR)/config $(COOLDOWN_DIR)/system-config $(COOLDOWN_DIR)/root
+	@env -i PATH="$$PATH" \
+		HOME="$(CURDIR)/$(COOLDOWN_DIR)/home" \
+		XDG_CONFIG_HOME="$(CURDIR)/$(COOLDOWN_DIR)/config" \
+		XDG_CONFIG_DIRS="$(CURDIR)/$(COOLDOWN_DIR)/system-config" \
+		XDG_CACHE_HOME="$${XDG_CACHE_HOME:-$$HOME/.cache}" \
+		XDG_DATA_HOME="$${XDG_DATA_HOME:-$$HOME/.local/share}" \
+		PLONE_VERSION="$(PLONE_VERSION)" PYTHON_VERSION="$(PYTHON_VERSION)" \
+		$(MAKE) --no-print-directory cooldown-check-isolated
+
+.PHONY: cooldown-check-isolated
+cooldown-check-isolated:
+	@if env | grep -q '^UV_'; then echo "UV_ variables are set" >&2; exit 1; fi
+	@days="$$(sed -n 's/^exclude-newer = "\([0-9]*\) days"$$/\1/p' pyproject.toml)"; \
+	test -n "$$days"; \
+	expected="exclude-newer-span = \"P$${days}D\""; \
+	cp pyproject.toml README.md LICENSE $(COOLDOWN_DIR)/root/; \
+	cp -R src $(COOLDOWN_DIR)/root/; \
+	(cd $(COOLDOWN_DIR)/root && ../../../$(UV) lock --upgrade --quiet --python $(PYTHON_VERSION)); \
+	grep -qxF "$$expected" $(COOLDOWN_DIR)/root/uv.lock || { echo "root project: fresh lock lacks $$expected" >&2; exit 1; }; \
+	echo "root project: fresh lock has $$expected"; \
+	$(MAKE) --no-print-directory lock-check; \
+	if [ -n "$(SERIES_DIR)" ]; then \
+		grep -qxF "$$expected" $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock || { echo "series $(PLONE_VERSION): lock lacks $$expected" >&2; exit 1; }; \
+		echo "series $(PLONE_VERSION): fresh lock has $$expected"; \
+	fi
+
+# --- CI -------------------------------------------------------------------------
+
+.PHONY: ci-setup
+ci-setup: ## (CI) Let git work in a checkout owned by another user
+	@git config --global --add safe.directory "$(CURDIR)"
+
+.PHONY: ci-container
+# The container starts from a fresh clone of HEAD with the files of the work
+# tree copied over it (tracked and untracked, not ignored), so nothing from
+# the local environments, caches or ignored files reaches it.
+ci-container: ## Run ci and cooldown-check in the CI image, from scratch, on the current work tree
+	@docker run --rm \
+		-v "$(CURDIR):/src:ro" \
+		-e PLONE_VERSION="$(PLONE_VERSION)" -e PYTHON_VERSION="$(PYTHON_VERSION)" \
+		$(CI_IMAGE) \
+		bash -euo pipefail -c '\
+			git config --global --add safe.directory /src; \
+			git config --global --add safe.directory /src/.git; \
+			git clone --quiet /src /work; \
+			git -C /src ls-files -z --cached --others --exclude-standard \
+				| (cd /src && tar --null -T - -cf -) | tar -xf - -C /work; \
+			cd /work && make ci cooldown-check'
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
