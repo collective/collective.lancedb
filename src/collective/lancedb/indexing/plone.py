@@ -30,6 +30,10 @@ from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
+#: Raise when extract_document reads other fields or builds values in
+#: another way; the manifest records it.
+EXTRACTOR_VERSION = "extract-1"
+
 #: Plone marks "no publication date" and "never expires" with dates far in
 #: the past and the future (besides Dexterity's own markers); they are
 #: stored as no date at all.
