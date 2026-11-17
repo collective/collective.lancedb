@@ -12,6 +12,7 @@ reading an empty directory of its own.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -94,6 +95,10 @@ class ReadOnlyBackend(EmbeddedBackend):
         raise ReadOnlyError("a reader does not delete")
 
     def maintain(
-        self, table: TableName, policy: MaintenancePolicy
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
     ) -> MaintenanceReport:
         raise ReadOnlyError("a reader does not maintain tables")

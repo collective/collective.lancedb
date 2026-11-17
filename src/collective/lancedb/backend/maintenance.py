@@ -51,22 +51,27 @@ def _unindexed(dataset: Any) -> int:
     )
 
 
-def _step(name: StepName, run: Callable[[], bool]) -> StepResult:
-    started = time.monotonic()
-    try:
-        ran = run()
-    except Exception as exc:
-        return StepResult(name, True, time.monotonic() - started, type(exc).__name__)
-    return StepResult(name, ran, time.monotonic() - started, None)
+class _Interrupted(Exception):
+    """should_continue said no inside a step (between merge calls)."""
+
+
+def _skipped(name: StepName) -> StepResult:
+    return StepResult(name, ran=False, skipped=True, seconds=0.0, error=None)
 
 
 def maintain_table(
-    handle: Any, table: str, policy: MaintenancePolicy
+    handle: Any,
+    table: str,
+    policy: MaintenancePolicy,
+    *,
+    should_continue: Callable[[], bool] | None = None,
 ) -> MaintenanceReport:
     """Maintain the table behind the lancedb ``handle``.
 
-    The caller holds the process's write lock and refreshes its cached
-    handle afterwards.
+    The caller holds the process's write lock and swaps its read handle
+    afterwards. ``should_continue`` is asked before every step and before
+    every merge call; when it says no, the rest is skipped. A step that has
+    run is one commit, so stopping leaves no half-done step.
     """
 
     def fresh() -> Any:
@@ -74,6 +79,9 @@ def maintain_table(
         # must see the versions the previous steps made.
         handle.checkout_latest()
         return handle.to_lance()
+
+    def may_continue() -> bool:
+        return should_continue is None or bool(should_continue())
 
     first = fresh()
     version_before = int(first.version)
@@ -91,6 +99,8 @@ def maintain_table(
         ran = False
         for name, count in sorted(_segments(fresh()).items()):
             if count > policy.merge_segments_above:
+                if ran and not may_continue():
+                    raise _Interrupted
                 fresh().optimize.optimize_indices(
                     num_indices_to_merge=policy.merge_segments, index_names=[name]
                 )
@@ -115,12 +125,37 @@ def maintain_table(
         removed = int(stats.old_versions)
         return True
 
-    steps = (
-        _step("index", index),
-        _step("merge", merge),
-        _step("compact", compact),
-        _step("cleanup", cleanup),
+    plan: tuple[tuple[StepName, Callable[[], bool]], ...] = (
+        ("index", index),
+        ("merge", merge),
+        ("compact", compact),
+        ("cleanup", cleanup),
     )
+    steps: list[StepResult] = []
+    interrupted = False
+    for name, run in plan:
+        if interrupted or not may_continue():
+            interrupted = True
+            steps.append(_skipped(name))
+            continue
+        started = time.monotonic()
+        try:
+            ran = run()
+        except _Interrupted:
+            interrupted = True
+            steps.append(
+                StepResult(name, True, False, time.monotonic() - started, None)
+            )
+            continue
+        except Exception as exc:
+            # A failed step does not stop the later ones.
+            steps.append(
+                StepResult(
+                    name, True, False, time.monotonic() - started, type(exc).__name__
+                )
+            )
+            continue
+        steps.append(StepResult(name, ran, False, time.monotonic() - started, None))
     last = fresh()
     return MaintenanceReport(
         table=table,
@@ -129,5 +164,6 @@ def maintain_table(
         unindexed_before=unindexed_before,
         unindexed_after=_unindexed(last),
         versions_removed=removed,
-        steps=steps,
+        steps=tuple(steps),
+        interrupted=interrupted,
     )

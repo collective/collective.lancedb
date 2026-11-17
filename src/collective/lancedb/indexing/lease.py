@@ -159,6 +159,11 @@ class KeepAlive:
         """``max_seconds`` passed and extending stopped."""
         return self._exceeded.is_set()
 
+    def may_continue(self) -> bool:
+        """For ``maintain(should_continue=...)``: false once the lease was
+        lost or extending stopped."""
+        return not (self.lost or self.exceeded)
+
 
 @contextmanager
 def lease_keepalive(

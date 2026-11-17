@@ -469,7 +469,11 @@ class EmbeddedBackend:
     # -- maintenance ----------------------------------------------------------
 
     def maintain(
-        self, table: TableName, policy: MaintenancePolicy
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
     ) -> MaintenanceReport:
         from collective.lancedb.backend.maintenance import maintain_table
 
@@ -477,7 +481,9 @@ class EmbeddedBackend:
             handle = self._handle(table)
             handle.checkout_latest()
             try:
-                return maintain_table(handle, table, policy)
+                return maintain_table(
+                    handle, table, policy, should_continue=should_continue
+                )
             finally:
                 # The steps run through another handle (a pylance dataset);
                 # without this the cached handle keeps reading the version

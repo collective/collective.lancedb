@@ -12,6 +12,7 @@ methods (``row_states``, ``list_uids``, ``fetch_texts``).
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
@@ -222,29 +223,40 @@ class FakeBackend:
     # -- maintenance ----------------------------------------------------------
 
     def maintain(
-        self, table: TableName, policy: MaintenancePolicy
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
     ) -> MaintenanceReport:
         self._writable()
         with self._lock:
             state = self._table(table)
             before = state.version
             unindexed = state.unindexed
-            if unindexed:
-                state.unindexed = 0
-                state.version += 1
+            steps: list[StepResult] = []
+            interrupted = False
+            for name in ("index", "merge", "compact", "cleanup"):
+                if interrupted or (
+                    should_continue is not None and not should_continue()
+                ):
+                    interrupted = True
+                    steps.append(StepResult(name, False, True, 0.0, None))
+                    continue
+                ran = name == "cleanup" or (name == "index" and state.unindexed > 0)
+                if name == "index" and ran:
+                    state.unindexed = 0
+                    state.version += 1
+                steps.append(StepResult(name, ran, False, 0.0, None))
             return MaintenanceReport(
                 table=table,
                 version_before=before,
                 version_after=state.version,
                 unindexed_before=unindexed,
-                unindexed_after=0,
+                unindexed_after=state.unindexed,
                 versions_removed=0,
-                steps=(
-                    StepResult("index", bool(unindexed), 0.0, None),
-                    StepResult("merge", False, 0.0, None),
-                    StepResult("compact", False, 0.0, None),
-                    StepResult("cleanup", True, 0.0, None),
-                ),
+                steps=tuple(steps),
+                interrupted=interrupted,
             )
 
     def close(self) -> None:

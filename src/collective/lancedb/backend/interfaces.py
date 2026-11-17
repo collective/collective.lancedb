@@ -17,6 +17,7 @@ Rules for every search method (added by the full-text and vector search):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import NewType
@@ -133,9 +134,17 @@ class LanceBackend(Protocol):
     # -- maintenance ----------------------------------------------------------
 
     def maintain(
-        self, table: TableName, policy: MaintenancePolicy
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
     ) -> MaintenanceReport:
-        """Index new rows, merge index segments, compact, remove old versions."""
+        """Index new rows, merge index segments, compact, remove old versions.
+
+        ``should_continue`` is asked before every step; when it says no, the
+        remaining steps are skipped and the report says it was interrupted.
+        """
         ...
 
     def close(self) -> None: ...

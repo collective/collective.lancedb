@@ -150,3 +150,12 @@ def test_keepalive_stops_after_max_seconds(file_db: Any) -> None:
         threading.Event().wait(0.35)
     assert keep.exceeded
     assert not keep.lost
+
+
+def test_keepalive_may_continue_until_lost(file_db: Any) -> None:
+    clock = Clock()
+    acquire(file_db, "b", now=T0, ttl=600)
+    with lease_keepalive(file_db, "a", ttl=0.3, max_seconds=60, clock=clock) as keep:
+        assert keep.may_continue()
+        threading.Event().wait(0.35)
+        assert not keep.may_continue()

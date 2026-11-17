@@ -89,3 +89,51 @@ def test_refresh_returns_the_current_version(harness: Any) -> None:
     assert harness.backend.refresh(harness.table) == harness.backend.version(
         harness.table
     )
+
+
+class _Answers:
+    def __init__(self, *answers: bool) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self) -> bool:
+        self.calls += 1
+        return self.answers.pop(0) if self.answers else True
+
+
+def test_maintain_interrupted_before_the_first_step(harness: Any) -> None:
+    harness.write(*(harness.record(f"u{n}") for n in range(10)))
+    version = harness.backend.version(harness.table)
+    report = harness.backend.maintain(
+        harness.table,
+        MaintenancePolicy(retention_seconds=900),
+        should_continue=_Answers(False),
+    )
+    assert report.interrupted
+    assert [step.skipped for step in report.steps] == [True] * 4
+    assert all(not step.ran and step.error is None for step in report.steps)
+    assert harness.backend.version(harness.table) == version
+    assert harness.backend.unindexed_rows(harness.table) > 0
+
+
+def test_maintain_stops_after_a_finished_step(harness: Any) -> None:
+    harness.write(*(harness.record(f"u{n}") for n in range(10)))
+    answers = _Answers(True, False)
+    report = harness.backend.maintain(
+        harness.table, MaintenancePolicy(retention_seconds=900), should_continue=answers
+    )
+    assert report.interrupted
+    index, *rest = report.steps
+    assert (index.name, index.ran, index.skipped) == ("index", True, False)
+    assert [step.skipped for step in rest] == [True, True, True]
+    assert harness.backend.unindexed_rows(harness.table) == 0
+    assert report.version_after == harness.backend.refresh(harness.table)
+
+
+def test_maintain_without_callback_is_not_interrupted(harness: Any) -> None:
+    harness.write(harness.record("u1"))
+    report = harness.backend.maintain(
+        harness.table, MaintenancePolicy(retention_seconds=900)
+    )
+    assert not report.interrupted
+    assert not any(step.skipped for step in report.steps)

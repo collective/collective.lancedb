@@ -233,6 +233,8 @@ class MaintenancePolicy:
 class StepResult:
     name: Literal["index", "merge", "compact", "cleanup"]
     ran: bool
+    #: Not called because maintenance was interrupted (not a failure).
+    skipped: bool
     seconds: float
     #: The type name of the exception, if the step failed.
     error: str | None
@@ -247,3 +249,5 @@ class MaintenanceReport:
     unindexed_after: int
     versions_removed: int
     steps: tuple[StepResult, ...]
+    #: should_continue said no; the remaining steps were not called.
+    interrupted: bool = False
