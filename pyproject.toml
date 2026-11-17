@@ -575,8 +575,6 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.ruff.lint.isort]
 force-single-line = true
 known-first-party = ["collective.lancedb"]
-# tests/lancedb/ would otherwise make `import lancedb` look first-party.
-known-third-party = ["lancedb"]
 
 [tool.mypy]
 python_version = "3.11"
