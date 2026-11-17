@@ -167,6 +167,11 @@ test: sync ## Run all tests
 	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
 	@$(BIN)/pytest
 
+.PHONY: test-fast
+test-fast: sync ## Run all tests except the slow ones (for local work; make ci runs all)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
+	@$(BIN)/pytest -m 'not slow'
+
 .PHONY: check-forbidden
 check-forbidden: ## Check for content that must not be published (WORDS=<file> [ALLOW=<file>])
 	@test -n "$(WORDS)" || { echo "WORDS=<word list> is required" >&2; exit 2; }

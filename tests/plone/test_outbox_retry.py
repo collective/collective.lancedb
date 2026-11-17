@@ -41,6 +41,7 @@ from plone import api
 
 pytestmark = [
     pytest.mark.plone,
+    pytest.mark.slow,
     # Plone's own edit form template calls a deprecated helper on every
     # rendering; this test renders it thousands of times.
     pytest.mark.filterwarnings(

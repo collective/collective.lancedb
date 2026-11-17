@@ -27,7 +27,13 @@ from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from plone import api
 
-pytestmark = pytest.mark.plone
+pytestmark = [
+    pytest.mark.plone,
+    # Plone's own templates call a deprecated helper while content is made.
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
 
 
 @pytest.fixture

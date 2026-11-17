@@ -593,6 +593,7 @@ addopts = "--strict-markers --import-mode=importlib -p no:cacheprovider"
 markers = [
     "plone: tests that set up a Plone site (plone.app.testing layers)",
     "lancedb: tests that use a real LanceDB table in a temporary directory",
+    "slow: tests that take minutes; make test-fast leaves them out",
 ]
 
 [tool.towncrier]

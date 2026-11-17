@@ -20,7 +20,13 @@ from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.processor import LanceQueueProcessor
 from plone import api
 
-pytestmark = pytest.mark.plone
+pytestmark = [
+    pytest.mark.plone,
+    # Plone's own templates call a deprecated helper while content is made.
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
 
 
 def kinds(portal: Any, uid: str) -> list[str]:
