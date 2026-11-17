@@ -155,3 +155,44 @@ def test_move_becomes_upsert(committed_portal: Any) -> None:
     api.content.move(source=source["doc"], target=target)
     transaction.commit()
     assert kinds(portal, uid) == ["upsert"]
+
+
+def test_object_of_another_site_goes_to_its_own_outbox(portal: Any) -> None:
+    from Products.CMFCore.interfaces import ISiteRoot
+    from zope.interface import alsoProvides
+
+    from collective.lancedb.indexing.outbox import Outbox
+
+    other = api.content.create(container=portal, type="Folder", id="other")
+    alsoProvides(other, ISiteRoot)  # a site of its own, inside this one
+    IAnnotations(other)[OUTBOX_KEY] = Outbox()
+    document = api.content.create(container=other, type="Document", id="doc")
+    processQueue()
+    before = kinds(portal, document.UID())
+    # The request's site is the portal; the object belongs to the other.
+    LanceQueueProcessor().reindex(document)
+    assert kinds(other, document.UID())[-1:] == ["upsert"]
+    assert kinds(portal, document.UID()) == before
+
+
+def test_object_without_any_site_is_logged(
+    portal: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    from Acquisition import aq_base
+    from zope.component.hooks import getSite
+    from zope.component.hooks import setSite
+
+    document = api.content.create(container=portal, type="Document", id="doc")
+    processQueue()
+    outbox = get_outbox(portal)
+    assert outbox is not None
+    pending = outbox.pending_count()
+    current = getSite()
+    setSite(None)
+    try:
+        # No site in the object's chain, and none set for the request.
+        LanceQueueProcessor().reindex(aq_base(document))
+    finally:
+        setSite(current)
+    assert outbox.pending_count() == pending
+    assert any("no site for a changed object" in r.getMessage() for r in caplog.records)

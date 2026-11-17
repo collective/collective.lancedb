@@ -147,3 +147,25 @@ def test_sigterm_handler_without_wait_only_requests_stop() -> None:
         assert calls == ["stop"]
     finally:
         signal.signal(signal.SIGTERM, previous)
+
+
+@pytest.mark.parametrize(
+    ("role", "installed"),
+    [(Role.WRITER, True), (Role.READER, False), (Role.NONE, False)],
+)
+def test_sigterm_handler_only_for_writer(
+    monkeypatch: pytest.MonkeyPatch, role: Role, installed: bool
+) -> None:
+    import atexit
+
+    handlers: list[Any] = []
+    exits: list[Any] = []
+    monkeypatch.setattr(
+        signals, "install_sigterm", lambda *a, **k: handlers.append(a) or True
+    )
+    monkeypatch.setattr(atexit, "register", exits.append)
+    with use_settings(settings(role)):
+        runner.on_process_starting(object())
+    # Readers keep the server's own SIGTERM handling: they hold no lease.
+    assert bool(handlers) is installed
+    assert bool(exits) is installed

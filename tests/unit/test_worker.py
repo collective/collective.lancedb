@@ -1102,3 +1102,31 @@ def test_aborted_commit_undoes_finish_and_notifies_again(world: World) -> None:
     assert build_calls(world) == ["finished", "finished"]
     assert world.read("/a")["outbox"].build_progress() is None
     assert set(world.rows("/a", *uids)) == set(uids)
+
+
+def test_no_probe_file_on_network_filesystem(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    from collective.lancedb import store
+
+    check = store.check_store
+    probed: list[Any] = []
+
+    def on_nfs(db: Any, settings: Any) -> Any:
+        return dataclasses.replace(check(db, settings), filesystem="nfs4")
+
+    def probe(path: Any) -> bool:
+        probed.append(path)
+        return True
+
+    monkeypatch.setattr(store, "check_store", on_nfs)
+    monkeypatch.setattr(store, "probe_writable", probe)
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().blocked_reason == "network_filesystem"
+    # No file is written to a network directory, not even the probe.
+    assert probed == []
+    assert world.rows("/a", "u1") == {}
