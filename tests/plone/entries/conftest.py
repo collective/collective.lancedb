@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
@@ -22,6 +23,8 @@ from plone.app.testing import TEST_USER_ID
 from plone.app.testing import login
 from plone.app.testing import setRoles
 from plone.testing.zope import Browser
+from zope.component import getGlobalSiteManager
+from zope.interface import Interface
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.records import DocumentRecord
@@ -151,6 +154,59 @@ class Site:
         return sorted(item["@id"].rsplit("/", 1)[-1] for item in items)
 
 
+def _registries(registry: Any) -> Iterator[Any]:
+    seen: set[int] = set()
+    stack = [registry]
+    while stack:
+        current = stack.pop()
+        if id(current) not in seen:
+            seen.add(id(current))
+            yield current
+            stack.extend(current.__bases__)
+
+
+@contextmanager
+def plone_search_view_first() -> Iterator[None]:
+    """Let Plone's @@search view win the lookup, as it does on a site.
+
+    plone.restapi 9 (Plone 6.0) registers its control panels for any context
+    and request, one of them under the name "search". On a site both sit in
+    one registry and the view, registered for the navigation root, is the
+    more specific. The test layers load plone.restapi into a registry stacked
+    above Plone's, and the upper registry is searched first. Registering the
+    view again in the upper registry restores the site's order.
+
+    This only affects the test layers; a site is not affected.
+    """
+    top = getGlobalSiteManager()
+    copied = [
+        registration
+        for registry in _registries(top)
+        if registry is not top
+        for registration in registry.registeredAdapters()
+        if registration.name == "search"
+        and registration.provided is Interface
+        and registration.required[0] is not Interface
+    ]
+    for registration in copied:
+        top.registerAdapter(
+            registration.factory,
+            registration.required,
+            registration.provided,
+            registration.name,
+        )
+    try:
+        yield
+    finally:
+        for registration in copied:
+            top.unregisterAdapter(
+                registration.factory,
+                registration.required,
+                registration.provided,
+                registration.name,
+            )
+
+
 @pytest.fixture
 def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     app = functional["app"]
@@ -196,7 +252,10 @@ def site(functional: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     build_store.save(portal, Marker(READY, table_created=True))
     transaction.commit()
     monkeypatch.setattr(gate, "_open_for_search", found.open_for_search)
-    with use_settings(
-        Settings(role=Role.WRITER, uri=None, client_home=Path(gettempdir()))
+    with (
+        use_settings(
+            Settings(role=Role.WRITER, uri=None, client_home=Path(gettempdir()))
+        ),
+        plone_search_view_first(),
     ):
         yield found
