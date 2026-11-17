@@ -409,10 +409,15 @@ class Outbox(Persistent):
         """
         if not _ERROR_NAME.match(error):
             raise ValueError("error must be the name of an exception type")
-        keep = next(
-            job_id
-            for job_id in work.job_ids
-            if self._generation(self.jobs[job_id]) == work.generation
+        generations = {
+            job_id: self._generation(self.jobs[job_id]) for job_id in work.job_ids
+        }
+        # The job with the work's generation, or else the newest one: work
+        # merged with the build carries the build's generation, which no job
+        # has. The kept job is pinned to the work's generation below.
+        matching = [j for j, g in generations.items() if g == work.generation]
+        keep = (
+            matching[0] if matching else max(generations, key=generations.__getitem__)
         )
         for job_id in work.job_ids:
             if job_id != keep:

@@ -586,3 +586,38 @@ def test_build_started_in_begin_tick_advances_on_the_next_tick(world: World) -> 
     worker.tick()
     assert world.read("/a")["outbox"].build_progress() is None
     assert set(world.rows("/a", "d000", "d001", "d002")) == {"d000", "d001", "d002"}
+
+
+@pytest.mark.parametrize("job_first", [True, False], ids=["job-older", "job-newer"])
+def test_merged_uid_extraction_failure_keeps_the_job_and_advances_the_cursor(
+    world: World, job_first: bool
+) -> None:
+    put_docs(world, "/a", 3)
+
+    def add_failing_job() -> None:
+        with world.edit() as sites:
+            sites["/a"]["docs"]["d001"]["broken"] = True
+            sites["/a"]["outbox"].add("d001", "security_update", now=0)
+
+    if job_first:
+        add_failing_job()
+        request_build(world, "/a")  # the build's generation is the larger
+    else:
+        request_build(world, "/a")
+        add_failing_job()
+    world.save("/a", "zz-other")
+    worker = world.worker()
+    worker.tick()
+    assert worker.status().last_error is None
+    outbox = world.read("/a")["outbox"]
+    (job,) = [r for r in outbox.jobs.values() if r["state"] == "pending"]
+    # Retried with the raised kind; the cursor moved; not counted as failed.
+    assert (job["uid"], job["kind"], job["attempts"]) == ("d001", "upsert", 1)
+    assert set(world.rows("/a", "d000", "d002", "zz-other")) == {
+        "d000",
+        "d002",
+        "zz-other",
+    }
+    progress = outbox.build_progress()
+    assert progress is None or progress.failed == 0
+
