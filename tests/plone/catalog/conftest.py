@@ -78,3 +78,89 @@ def entrance(monkeypatch: pytest.MonkeyPatch) -> Entrance:
 
 def set_marker(site: Any, state: str, *, table_created: bool = False) -> None:
     build_store.save(site, Marker(state, table_created=table_created))
+
+
+@dataclass
+class Lance:
+    """A portal whose SearchableText is the new index, ready, on a fake
+    backend; ``declared`` lists what the index reported."""
+
+    portal: Any
+    catalog: Any
+    entrance: Entrance
+    declared: list[str]
+
+    def doc(self, name: str, *, text: str = "", **kw: Any) -> str:
+        from plone import api
+
+        doc = api.content.create(self.portal, "Document", id=name, title=name, **kw)
+        uid = str(doc.UID())
+        self.write_row(uid)
+        return uid
+
+    def write_row(
+        self,
+        uid: str,
+        *,
+        site_id: str | None = None,
+        acl: tuple[str, ...] | None = None,
+    ) -> None:
+        """Write the document's row to the fake backend, with the ACL the
+        catalog indexed for it (as the worker would)."""
+        from datetime import UTC
+        from datetime import datetime
+
+        from collective.lancedb.backend.records import DocumentRecord
+        from collective.lancedb.backend.records import FilterColumns
+        from collective.lancedb.backend.records import WriteBatch
+
+        if acl is None:
+            rid = self.catalog.getrid(self.catalog(UID=uid)[0].getPath())
+            acl = tuple(self.catalog.getIndexDataForRID(rid)["allowedRolesAndUsers"])
+        record = DocumentRecord(
+            site_id or site_id_of(self.portal),
+            uid,
+            "0" * 15 + "1",
+            "title",
+            None,
+            "body",
+            FilterColumns(acl, None, None),
+        )
+        self.entrance.backend.apply(
+            active_table(self.portal),
+            WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC)),
+        )
+
+    def match(self, *uids: str) -> None:
+        self.entrance.backend.script_matches(active_table(self.portal), uids)
+
+    def search(self, **query: Any) -> list[str]:
+        return [brain.getId for brain in self.catalog.searchResults(**query)]
+
+
+@pytest.fixture
+def lance(
+    integration: Any,
+    entrance: Entrance,
+    search_role: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Lance:
+    from plone.app.testing import TEST_USER_ID
+    from plone.app.testing import setRoles
+
+    from collective.lancedb.catalog import index as index_module
+    from collective.lancedb.catalog.build_state import READY
+    from collective.lancedb.catalog.index import LanceTextIndex
+    from plone import api
+
+    portal = integration["portal"]
+    setRoles(portal, TEST_USER_ID, ["Manager"])
+    catalog = api.portal.get_tool("portal_catalog")
+    if catalog.Indexes["SearchableText"].meta_type != "LanceTextIndex":
+        catalog.delIndex("SearchableText")
+        catalog.addIndex("SearchableText", LanceTextIndex("SearchableText"))
+    set_marker(portal, READY, table_created=True)
+    entrance.backend.ensure_table(active_table(portal))
+    declared: list[str] = []
+    monkeypatch.setattr(index_module, "declare", declared.append)
+    return Lance(portal, catalog, entrance, declared)

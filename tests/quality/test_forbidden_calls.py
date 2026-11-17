@@ -59,6 +59,13 @@ RESTRICTED: dict[str, set[str]] = {
     "show_inactive": {"collective.lancedb.security.restricted"},
     "allow_inactive": {"collective.lancedb.security.restricted"},
     "_apply_index": {"collective.lancedb.security.restricted"},
+    # The catalog has no public lookup from a uid to a record id; only the
+    # full-text index reads the UID index's internal mapping.
+    "_index": {
+        "collective.lancedb.catalog.index",
+        # The build walks the UID index for its cursor.
+        "collective.lancedb.indexing.plone",
+    },
     # The maintenance steps run in one module, which refreshes the cached
     # handles afterwards.
     "optimize": _MAINTENANCE,
