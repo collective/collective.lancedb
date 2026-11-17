@@ -106,6 +106,11 @@ case "$probe" in
       || echo "item $ITEM exited with $?"
     SUMMARY_NAME="shared-backend-$ITEM" "${run[@]}" probes/b_shared_backend.py summarize "$work"
     ;;
+  g_timing_gate)
+    # The timing gate needs Plone: the package's environment, on one core.
+    make --no-print-directory install > /dev/null
+    taskset -c 0 .venv/bin/python probes/g_timing_gate.py
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;

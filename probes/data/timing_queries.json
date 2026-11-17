@@ -1,0 +1,125 @@
+{
+  "description": "The 30 queries of the index path timing gate (spec 06a section 10), fixed before the first run.",
+  "queries": [
+    {
+      "id": 1,
+      "text": "quokka"
+    },
+    {
+      "id": 2,
+      "text": "鍾乳洞"
+    },
+    {
+      "id": 3,
+      "text": "harbor"
+    },
+    {
+      "id": 4,
+      "text": "港町"
+    },
+    {
+      "id": 5,
+      "text": "river"
+    },
+    {
+      "id": 6,
+      "text": "川沿い"
+    },
+    {
+      "id": 7,
+      "text": "quokka harbor"
+    },
+    {
+      "id": 8,
+      "text": "harbor river"
+    },
+    {
+      "id": 9,
+      "text": "港町 川沿い"
+    },
+    {
+      "id": 10,
+      "text": "quokka OR 鍾乳洞"
+    },
+    {
+      "id": 11,
+      "text": "harbor OR 港町"
+    },
+    {
+      "id": 12,
+      "text": "\"harbor river\""
+    },
+    {
+      "id": 13,
+      "text": "\"港町 の 川沿い\""
+    },
+    {
+      "id": 14,
+      "text": "river -harbor"
+    },
+    {
+      "id": 15,
+      "text": "river AND NOT quokka"
+    },
+    {
+      "id": 16,
+      "text": "川沿い -港町"
+    },
+    {
+      "id": 17,
+      "text": "almanac"
+    },
+    {
+      "id": 18,
+      "text": "almanac river"
+    },
+    {
+      "id": 19,
+      "text": "xylophonic"
+    },
+    {
+      "id": 20,
+      "text": "存在しない語"
+    },
+    {
+      "id": 21,
+      "text": "quokka*"
+    },
+    {
+      "id": 22,
+      "text": "harbor* AND river*"
+    },
+    {
+      "id": 23,
+      "text": "\"almanac\"*"
+    },
+    {
+      "id": 24,
+      "text": "riv"
+    },
+    {
+      "id": 25,
+      "text": "港"
+    },
+    {
+      "id": 26,
+      "text": "harbor river quokka"
+    },
+    {
+      "id": 27,
+      "text": "(harbor OR 港町) river"
+    },
+    {
+      "id": 28,
+      "text": "river OR 川沿い"
+    },
+    {
+      "id": 29,
+      "text": "almanac OR quokka"
+    },
+    {
+      "id": 30,
+      "text": "鍾乳洞* AND 港町*"
+    }
+  ]
+}
