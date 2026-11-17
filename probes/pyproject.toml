@@ -1,0 +1,23 @@
+# Probes for the version spike (spec: lancedb and pylance pairs).
+# Not part of the package. Each candidate pair is a dependency group; the
+# groups conflict, so one environment holds exactly one pair.
+#
+#   uv run --project probes --group pair-0.41 python probes/<probe>.py
+#   uv run --project probes --group pair-0.40 python probes/<probe>.py
+
+[project]
+name = "collective-lancedb-probes"
+version = "0"
+requires-python = ">=3.11,<3.15"
+dependencies = []
+
+[dependency-groups]
+"pair-0.41" = ["lancedb==0.41.0", "pylance==14.0.2"]
+"pair-0.40" = ["lancedb==0.40.0", "pylance==13.0.0"]
+
+[tool.uv]
+package = false
+exclude-newer = "10 days"
+required-version = ">=0.13.7"
+environments = ["sys_platform == 'linux'"]
+conflicts = [[{ group = "pair-0.41" }, { group = "pair-0.40" }]]
