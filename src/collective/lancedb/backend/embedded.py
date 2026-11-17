@@ -148,8 +148,12 @@ class EmbeddedBackend:
     def __init__(self, uri: Path) -> None:
         self._uri = Path(uri)
         self._connection: Any = None
+        #: Read handles: each stays at the version it opened; ``refresh``
+        #: swaps in a handle at the latest version.
         self._handles: dict[TableName, Any] = {}
-        #: Opening the connection and the handle cache.
+        #: Write handles: moved to the latest version before each write.
+        self._writers: dict[TableName, Any] = {}
+        #: Opening the connection and the handle caches.
         self._open_lock = threading.Lock()
         #: Every write of this process, one at a time.
         self._write_lock = threading.RLock()
@@ -210,13 +214,31 @@ class EmbeddedBackend:
         with self._open_lock:
             return self._handles.setdefault(table, opened)
 
+    def _writer(self, table: TableName) -> Any:
+        """The write handle, at the latest version. Call with the write lock."""
+        handle = self._writers.get(table)
+        if handle is None:
+            handle = self._writers[table] = self._open(table)
+        handle.checkout_latest()
+        return handle
+
+    def _swap(self, table: TableName) -> Any:
+        """Open a read handle at the latest version and swap it in. Reads
+        that already took the old handle finish on it."""
+        opened = self._open(table)
+        with self._open_lock:
+            self._handles[table] = opened
+        return opened
+
     def _forget(self, table: TableName) -> None:
         with self._open_lock:
             self._handles.pop(table, None)
+            self._writers.pop(table, None)
 
     def _read(self, table: TableName, read: Callable[[Any], _T]) -> _T:
-        """Run ``read`` on the cached handle, retrying once after a refresh
-        if the files of the open version vanished."""
+        """Run ``read`` on the read handle taken once, so that one call reads
+        one version; retry once on a swapped-in handle if the files of the
+        open version vanished."""
         handle = self._handle(table)
         try:
             return read(handle)
@@ -228,8 +250,7 @@ class EmbeddedBackend:
                     f"read of {table} failed ({type(exc).__name__})"
                 ) from exc
         try:
-            handle.checkout_latest()
-            return read(handle)
+            return read(self._swap(table))
         except Exception as exc:
             raise BackendReadError(
                 f"read of {table} failed after a refresh ({type(exc).__name__})"
@@ -278,12 +299,12 @@ class EmbeddedBackend:
                 raise BackendError(
                     f"cannot create table {table} ({type(exc).__name__})"
                 ) from exc
-            handle = self._handle(table)
-            handle.checkout_latest()
+            handle = self._writer(table)
             if _shape(handle.schema) != _shape(schema):
                 raise SchemaMismatch(f"table {table} has other columns")
             for spec in INDEX_PLAN:
                 self._ensure_index(handle, spec)
+            self._swap(table)
 
     @staticmethod
     def _ensure_index(handle: Any, spec: IndexSpec) -> None:
@@ -334,9 +355,8 @@ class EmbeddedBackend:
     def apply(self, table: TableName, batch: WriteBatch) -> BatchResult:
         validate_batch(batch)
         with self._write_lock:
-            handle = self._handle(table)
             try:
-                handle.checkout_latest()
+                handle = self._writer(table)
                 uids = [item.uid for item in batch.items()]
                 current: dict[str, list[Row]] = {}
                 if uids:
@@ -358,6 +378,8 @@ class EmbeddedBackend:
                         .execute(data)
                     )
                 version = int(handle.version)
+                if plan.repaired or plan.rows:
+                    self._swap(table)
             except (BackendError, _Stopped):
                 raise
             except Exception as exc:
@@ -375,10 +397,11 @@ class EmbeddedBackend:
         if not uids:
             return 0
         with self._write_lock:
-            handle = self._handle(table)
             try:
-                handle.checkout_latest()
-                result = handle.delete(_uid_clause(uids))
+                result = self._writer(table).delete(_uid_clause(uids))
+                self._swap(table)
+            except BackendError:
+                raise
             except Exception as exc:
                 raise BackendError(
                     f"delete in {table} failed ({type(exc).__name__})"
@@ -461,14 +484,7 @@ class EmbeddedBackend:
         return int(self._handle(table).version)
 
     def refresh(self, table: TableName) -> int:
-        handle = self._handle(table)
-        try:
-            handle.checkout_latest()
-        except Exception as exc:
-            raise BackendError(
-                f"cannot refresh {table} ({type(exc).__name__})"
-            ) from exc
-        return int(handle.version)
+        return int(self._swap(table).version)
 
     # -- maintenance ----------------------------------------------------------
 
@@ -482,19 +498,19 @@ class EmbeddedBackend:
         from collective.lancedb.backend.maintenance import maintain_table
 
         with self._write_lock:
-            handle = self._handle(table)
-            handle.checkout_latest()
+            handle = self._writer(table)
             try:
                 return maintain_table(
                     handle, table, policy, should_continue=should_continue
                 )
             finally:
                 # The steps run through another handle (a pylance dataset);
-                # without this the cached handle keeps reading the version
+                # without a swap the read handle keeps reading the version
                 # before them.
-                handle.checkout_latest()
+                self._swap(table)
 
     def close(self) -> None:
         with self._open_lock:
             self._handles.clear()
+            self._writers.clear()
             self._connection = None

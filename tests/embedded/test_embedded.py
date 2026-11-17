@@ -128,12 +128,20 @@ class _AlwaysVanished:
         self.refreshed += 1
 
 
-def test_second_failure_raises_backend_read_error(backend: EmbeddedBackend) -> None:
-    handle = _AlwaysVanished()
-    backend._handles[TABLE] = handle
+def test_second_failure_raises_backend_read_error(
+    backend: EmbeddedBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[_AlwaysVanished] = []
+
+    def open_vanished(table: Any) -> _AlwaysVanished:
+        opened.append(_AlwaysVanished())
+        return opened[-1]
+
+    backend._handles[TABLE] = _AlwaysVanished()
+    monkeypatch.setattr(backend, "_open", open_vanished)
     with pytest.raises(BackendReadError):
         backend.row_states(TABLE, ["u1"])
-    assert handle.refreshed == 1
+    assert len(opened) == 1  # one retry, on a newly opened handle
 
 
 def test_errors_do_not_carry_row_values(
@@ -141,7 +149,7 @@ def test_errors_do_not_carry_row_values(
 ) -> None:
     secret = "uid-secret-1234"
     write(backend, record("u0", 1))
-    handle = backend._handles[TABLE]
+    handle = backend._writers[TABLE]
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError(f"cannot merge {secret} with group:secret")
@@ -244,3 +252,27 @@ def test_table_exists_is_free_when_handle_is_open(
 
     monkeypatch.setattr(backend, "_open", no_io)
     assert backend.table_exists(TABLE)
+
+
+def test_refresh_swaps_the_read_handle_and_old_one_is_released(
+    backend: EmbeddedBackend,
+) -> None:
+    import gc
+    import weakref
+
+    write(backend, record("u1", 1))
+    old = weakref.ref(backend._handles[TABLE])
+    pinned = backend._handles[TABLE]
+    version = int(pinned.version)
+    write(backend, record("u2", 1))
+    assert backend._handles[TABLE] is not pinned
+    assert int(pinned.version) == version  # a read in progress keeps its version
+    assert backend.version(TABLE) > version
+    del pinned
+    gc.collect()
+    assert old() is None
+
+
+def test_write_handle_is_not_the_read_handle(backend: EmbeddedBackend) -> None:
+    write(backend, record("u1", 1))
+    assert backend._writers[TABLE] is not backend._handles[TABLE]
