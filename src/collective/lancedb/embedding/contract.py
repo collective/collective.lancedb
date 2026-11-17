@@ -11,6 +11,7 @@ This module imports neither Plone nor an embedding library.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from collective.lancedb.embedding.models import ModelSpec
@@ -42,6 +43,46 @@ def contract_of(spec: ModelSpec) -> EmbeddingContract:
         normalization=NORMALIZATION,
         chunks_schema=CHUNKS_SCHEMA,
         chunker=CHUNKER_VERSION,
+    )
+
+
+_TEXT_FIELDS = ("model_id", "normalization", "chunks_schema", "chunker")
+
+
+def to_record(contract: EmbeddingContract) -> dict[str, str | int]:
+    """The contract as a dict of built-in types, for the ZODB."""
+    return {
+        "model_id": contract.model_id,
+        "dimension": contract.dimension,
+        "normalization": contract.normalization,
+        "chunks_schema": contract.chunks_schema,
+        "chunker": contract.chunker,
+    }
+
+
+def from_record(record: Mapping[str, object] | None) -> EmbeddingContract | None:
+    """Read a recorded contract; None when there is none.
+
+    A record with a missing field or a value of the wrong type also gives
+    None: it does not say what the stored vectors are, so it counts as no
+    record (``check`` then answers ``"chunks_not_built"``). Fields that are
+    not known here are ignored.
+    """
+    if not isinstance(record, Mapping):
+        return None
+    dimension = record.get("dimension")
+    if not isinstance(dimension, int) or isinstance(dimension, bool) or dimension < 1:
+        return None
+    texts = [record.get(name) for name in _TEXT_FIELDS]
+    if not all(isinstance(text, str) for text in texts):
+        return None
+    model_id, normalization, chunks_schema, chunker = (str(text) for text in texts)
+    return EmbeddingContract(
+        model_id=model_id,
+        dimension=dimension,
+        normalization=normalization,
+        chunks_schema=chunks_schema,
+        chunker=chunker,
     )
 
 
