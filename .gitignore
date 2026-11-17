@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# uv / virtual environments
+.venv/
+venv/
+.python-version
+
+# mxdev (generated files)
+requirements-mxdev.txt
+constraints-mxdev.txt
+sources/
+
+# Plone instance and runtime data
+instance/
+var/
+*.fs
+*.fs.index
+*.fs.lock
+*.fs.tmp
+blobstorage/
+
+# LanceDB data written by local runs
+*.lance/
+
+# Secrets (never commit)
+.env
+.env.*
+*.key
+*.pem
+credentials.json
+credentials*.json
+token.json
+*.token
+
+# Local notes (not part of the repository)
+.local/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
