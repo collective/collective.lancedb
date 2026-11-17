@@ -244,23 +244,58 @@ def test_child_after_fork_gets_forked_after_open_and_does_not_hang(
     assert len(writer.list_uids(TABLE, ALL, limit=5000).uids) == 2000
 
 
+class _Trap:
+    """Stands in for an inherited object; any use is recorded."""
+
+    def __init__(self, name: str, touched: list[str]) -> None:
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_touched", touched)
+
+    def __getattr__(self, attribute: str) -> Any:
+        self._touched.append(f"{self._name}.{attribute}")
+        raise AssertionError(f"{self._name}.{attribute} was used in the child")
+
+
 def test_child_after_fork_never_calls_lancedb(
     writer: Any, root: dict[str, Any]
 ) -> None:
+    writer.list_uids(TABLE, ALL, limit=1)  # the parent has a connection and handles
+
     def body() -> dict[str, Any]:
         import lancedb
 
+        touched: list[str] = []
+
         def forbidden(*args: Any, **kwargs: Any) -> Any:
-            raise AssertionError("lancedb was called in the child")
+            touched.append("lancedb.connect")
+            raise AssertionError("lancedb.connect was called in the child")
 
         lancedb.connect = forbidden
-        try:
-            shared.get_backend(root)
-        except ForkedAfterOpen:
-            return {"refused": True, "peek": shared.peek_backend() is None}
-        return {"refused": False}
+        inherited = shared._backend
+        # Everything the child inherited from the parent's backend.
+        inherited.close = lambda: touched.append("backend.close")
+        inherited._connection = _Trap("connection", touched)
+        for name in list(inherited._handles):
+            inherited._handles[name] = _Trap("read handle", touched)
+        for name in list(inherited._writers):
+            inherited._writers[name] = _Trap("write handle", touched)
+        outcomes = []
+        for _ in range(3):
+            try:
+                shared.get_backend(root)
+                outcomes.append("opened")
+            except ForkedAfterOpen:
+                outcomes.append("refused")
+        peeked = shared.peek_backend()
+        shared.reset_backend()
+        return {"outcomes": outcomes, "peek": peeked is None, "touched": touched}
 
-    assert _in_child(body) == {"refused": True, "peek": True, "finished": True}
+    assert _in_child(body) == {
+        "outcomes": ["refused", "refused", "refused"],
+        "peek": True,
+        "touched": [],
+        "finished": True,
+    }
 
 
 def test_guard_checks_pid_before_taking_the_lock(
