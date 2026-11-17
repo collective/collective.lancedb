@@ -40,7 +40,7 @@ pip install collective.lancedb==1.0.0a1
 ```
 
 Then activate the add-on in Site Setup. **Right after the install, every
-full-text search answers nothing until the first build has finished**; the
+full-text search returns no results until the first build has finished**; the
 search says why (`not_built`). See [docs/install.md](docs/install.md).
 
 ## Alpha notes

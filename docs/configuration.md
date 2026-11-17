@@ -23,7 +23,7 @@ defaults. A later version passes the saved values to the worker.
   [zeo.md](zeo.md)). The process also answers searches.
 - `reader`: the process answers searches from the tables and never writes.
 - `none`: the process neither searches nor writes. Every full-text search
-  in it answers nothing with the reason `role_none`. Use it for processes
+  in it returns no results with the reason `role_none`. Use it for processes
   that must not touch LanceDB, for example scripts that do not search.
 
 A value that is not one of the three stops the process at start-up, rather
@@ -49,4 +49,6 @@ when the form is saved.
 ## `collective.lancedb.optimize_rows`
 
 The table is optimized after this many rows were written. The lowest
-accepted value is 100.
+accepted value is 100. Rows that waited outside the full-text indexes for
+an hour are optimized as well, however few they are (a built-in value, not
+a setting).

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 import transaction
 from zExceptions import Forbidden
@@ -48,7 +46,7 @@ def test_status_get_does_not_write(site: Site) -> None:
 
 def test_post_without_token_is_refused(site: Site) -> None:
     with pytest.raises(Forbidden):
-        site.post("optimize", token=False)
+        site.post("requeue_dead", token=False)
     transaction.begin()
     assert requests.pending(site.portal) == {}
 
@@ -65,13 +63,17 @@ def test_unknown_action_is_a_bad_request(site: Site) -> None:
 
 
 def test_editor_cannot_post(site: Site) -> None:
+    transaction.begin()
+    before = manifest.read(site.portal)
     browser = site.browser("editor")
     browser.handleErrors = True
     browser.open(
-        f"{site.url}/@@lancedb-status", data="action=optimize&_authenticator=x"
+        f"{site.url}/@@lancedb-status",
+        data="action=build_restart&confirm=1&_authenticator=x",
     )
+    assert "built again from empty" not in browser.contents
     transaction.begin()
-    assert requests.pending(site.portal) == {}
+    assert manifest.read(site.portal) == before
 
 
 def test_destructive_action_needs_confirm(site: Site) -> None:
@@ -98,22 +100,11 @@ def test_destructive_action_needs_confirm(site: Site) -> None:
     assert progress is not None and progress.restart
 
 
-def test_optimize_is_requested_not_run_in_request(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def no_backend(root: Any) -> Any:
-        raise AssertionError("the request must not reach LanceDB")
-
-    from collective.lancedb.backend import shared
-
-    monkeypatch.setattr(shared, "get_backend", no_backend)
-    monkeypatch.setattr(
-        "collective.lancedb.maintenance.status._lance_items", lambda c: None
-    )
+def test_worker_actions_are_not_offered_yet(site: Site) -> None:
     browser = site.post("optimize")
-    assert "asked" in browser.contents
+    assert browser.headers["status"].startswith("400")
     transaction.begin()
-    assert list(requests.pending(site.portal)) == ["optimize"]
+    assert requests.pending(site.portal) == {}
 
 
 def test_refused_action_shows_the_reason(site: Site) -> None:

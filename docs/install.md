@@ -41,7 +41,7 @@ The install refuses to run in a process whose role is `none`.
 
 ## The first build
 
-Right after the install, **every full-text search answers nothing** until
+Right after the install, **every full-text search returns no results** until
 the first build has finished: the search page, live search, collections,
 the REST `@search` service and add-ons calling the catalog. They say why:
 the reason `not_built` (see [reasons.md](reasons.md)). Nothing falls back to
@@ -57,7 +57,7 @@ all of them, the index becomes ready and searches answer again.
 Watch the progress on the status page, `@@lancedb-status` at the site root
 (see [operations.md](operations.md)): the build marker (`build_state`) goes
 from `not_built` to `building` and then `ready`, and `outbox.build` shows
-how many objects were passed.
+how many objects were processed.
 
 ## Upgrades of the profile
 

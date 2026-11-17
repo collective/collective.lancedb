@@ -64,7 +64,15 @@ be set by a request.
 ```
 
 - `items_total` counts the results the user may see, after authorization
-  and filters.
+  and filters. `has_more` is true when results follow this page.
+  `truncated` is false in keyword mode: every result is counted. A page
+  starting after the 1,000th result cannot be asked for (`b_start` is at
+  most 1,000).
+- `matched` is false when no word of the query was found in the text, and
+  the snippet is the start of the first field that has text.
+  `omitted_highlights` counts the matches of the field that fall outside
+  the snippet. `truncated_highlights` is true when the snippet holds more
+  matches than are marked (at most 10 are).
 - `snippet.text` is plain text, not HTML: escape it before showing it.
   `highlights` are `[start, end)` ranges on it, in Unicode code points.
   `source` names the field the snippet comes from (`title`, `description`

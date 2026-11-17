@@ -1,6 +1,6 @@
 # Reasons
 
-When a full-text search cannot answer, it answers nothing and says why
+When a full-text search cannot answer, it returns no results and says why
 with a **reason**. Searches never fall back to listing every document.
 
 ## Where the reason is shown
@@ -8,7 +8,7 @@ with a **reason**. Searches never fall back to listing every document.
 | Entry point | What the user gets |
 |---|---|
 | Any search through the catalog (search page, live search, collections, add-ons calling `portal_catalog`) | No results. The response carries the header `X-Collective-Lancedb-Unavailable` with the reasons, comma-separated, and `Cache-Control: no-store`. HTML pages show a short notice below the content. |
-| REST `@search` and `@querystring-search` | `503` with an error body for a reason of the kind *availability*; other reasons keep the `200` with no items. The header is set as above. |
+| REST `@search` and `@querystring-search` | `503` with an error body for a reason of the kind *availability*; other reasons keep the `200` with no items. The header is set as above. These statuses may change during the alpha versions. |
 | REST `@lancedb-search` (see [rest-api.md](rest-api.md)) | `503` for *availability*, `400` for *syntax*, `501` for *not offered*. The error body names the reason. |
 
 Each process also counts the reasons it reported; the status page shows
@@ -44,13 +44,13 @@ text, uids and result counts are never logged with a reason.
 | Reason | Meaning | What to do |
 |---|---|---|
 | `parse_error` | The query cannot be read (an unclosed quote or parenthesis, a lone `NOT`). | Correct the query. |
-| `unsupported_syntax` | The query is read but not answered (`?`, a negation inside an OR). | See [search-behaviour.md](search-behaviour.md). |
+| `unsupported_syntax` | The query is read but not answered (`?`, a `*` inside a word or alone, a negation inside an OR). | See [search-behaviour.md](search-behaviour.md). |
 
 ### Notice: the answer comes with a note
 
 | Reason | Meaning | What to do |
 |---|---|---|
-| `stale_index` | The process has not yet taken in a version of the table that the writer published a while ago; the results may miss recent changes. | Usually passes. If it stays, check the writer and the reader's access to the directory. |
+| `stale_index` | The process has not yet picked up a version of the table that the writer published a while ago; the results may miss recent changes. | Usually passes. If it stays, check the writer and the reader's access to the directory. |
 
 ### Not offered: the site does not offer this kind of search
 

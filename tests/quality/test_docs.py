@@ -125,3 +125,14 @@ def test_classifiers_match_combinations() -> None:
     }
     assert plone == {series for series, _ in combinations}
     assert python == {version for _, version in combinations}
+
+
+def test_actions_table_matches_the_offered_actions() -> None:
+    from collective.lancedb.maintenance.actions import ACTIONS
+
+    text = (DOCS / "operations.md").read_text(encoding="utf-8")
+    table = text.split("## Maintenance actions", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| \*\*(.+?)\*\* \| .+ \| (yes|no) \|$", table, flags=re.M)
+    assert rows
+    documented = {title: confirm == "yes" for title, confirm in rows}
+    assert documented == {a.title: a.confirm for a in ACTIONS.values()}
