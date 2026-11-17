@@ -9,6 +9,7 @@ runs.
 |---|---|---|---|---|
 | `COLLECTIVE_LANCEDB_ROLE` | environment | `writer`, `reader` or `none` | `writer` | every Zope process |
 | `COLLECTIVE_LANCEDB_URI` | environment | absolute local path | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
+| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment | whole number, 1 or more | not set: nothing is embedded | processes that embed, once vector search is available |
 | `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer (see the note below) |
 | `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer (see the note below) |
 
@@ -36,6 +37,17 @@ accepted; URLs and object stores (`s3://...`) stop the process at
 start-up. When the variable is not set, the directory recorded in the ZODB
 by the first writer is used, so processes on the same host share one
 directory without naming it.
+
+## `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`
+
+The number of threads used to compute embeddings on this host. It belongs
+to vector search, which is not yet available (see [vector.md](vector.md));
+until then the variable has no effect.
+
+There is no default, because the right number depends on the host: when
+the variable is not set, or set to an empty value, nothing is embedded. A
+value that is not a whole number of at least 1 is refused as a
+configuration error; it is never read as "not set".
 
 ## `collective.lancedb.retention_seconds`
 
