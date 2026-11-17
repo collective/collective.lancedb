@@ -244,3 +244,42 @@ def test_is_write_refused_looks_through_causes() -> None:
         RuntimeError("lance error: Permission denied (os error 13)")
     )
     assert not is_write_refused(RuntimeError("Retryable commit conflict"))
+
+
+@pytest.mark.parametrize(
+    ("bound", "explicit", "marker_at", "expected"),
+    [
+        # Nothing recorded: the explicit path, or the client home; no check.
+        (False, True, None, "explicit"),
+        (False, False, None, "home"),
+        # Recorded: the explicit path, whose marker must be the store's.
+        (True, True, "explicit", "explicit"),
+        (True, True, "recorded", StoreMisconfigured),
+        # Recorded, nothing explicit: the recorded path, checked the same way.
+        (True, False, "recorded", "recorded"),
+        (True, False, None, StoreMisconfigured),
+    ],
+)
+def test_resolve_uri_table(
+    file_db: Any,
+    tmp_path: Path,
+    bound: bool,
+    explicit: bool,
+    marker_at: str | None,
+    expected: Any,
+) -> None:
+    paths = {
+        "explicit": tmp_path / "explicit",
+        "recorded": tmp_path / "recorded",
+        "home": tmp_path / "home" / "lancedb",
+    }
+    if marker_at is not None:
+        write_marker(paths[marker_at], "id-1")
+    if bound:
+        record(file_db, "id-1", paths["recorded"])
+    chosen = settings(tmp_path / "home", paths["explicit"] if explicit else None)
+    if expected is StoreMisconfigured:
+        with pytest.raises(StoreMisconfigured):
+            resolve_uri(root_of(file_db), chosen)
+    else:
+        assert resolve_uri(root_of(file_db), chosen) == paths[expected]

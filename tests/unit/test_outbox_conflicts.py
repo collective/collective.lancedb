@@ -544,3 +544,62 @@ def test_conflicting_edit_leaves_no_partial_job(file_db: Any) -> None:
     assert outbox.pending_count() == outbox.count_states()["pending"] == 32
     for connection in (setup, first, second, check):
         connection.close()
+
+
+@pytest.mark.parametrize("first", ["edit", "tick"])
+def test_editor_add_and_worker_complete_resolve_or_conflict_cleanly(
+    file_db: Any, first: str
+) -> None:
+    prefilled(file_db, 30)
+    seed(file_db, "due")
+    worker, editor = open_conn(file_db), open_conn(file_db)
+    (work,) = [w for w in box(worker).claim(50, now=NOW + 10**10) if w.uid == "due"]
+    box(worker).complete(work)
+    box(editor).add("due", "upsert", now=NOW + 10**10 + 1)  # edited again
+    order = (editor, worker) if first == "edit" else (worker, editor)
+    outcomes = []
+    for connection in order:
+        try:
+            connection.manager.commit()
+            outcomes.append("committed")
+        except ConflictError:
+            connection.manager.abort()
+            outcomes.append("rolled_back")
+    check = open_conn(file_db)
+    outbox = box(check)
+    # Whichever order: the queue is consistent, and the new edit is either
+    # queued or was rolled back as a whole (and the publisher retries it).
+    assert outbox.pending_count() == outbox.count_states()["pending"]
+    queued = [
+        j for j in outbox.jobs.values() if j["uid"] == "due" and j["state"] == "pending"
+    ]
+    assert len(queued) == (1 if outcomes[order.index(editor)] == "committed" else 0)
+    assert outcomes == ["committed", "committed"]  # resolved, not a conflict
+    for connection in (worker, editor, check):
+        connection.close()
+
+
+def test_claim_reaches_live_jobs_after_skip_max_and_restart(
+    file_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(outbox_module, "CLAIM_SKIP_MAX", 5)
+    prefilled(file_db, 0)
+    connection = open_conn(file_db)
+    outbox = box(connection)
+    for number in range(10):
+        outbox.add(f"u{number}", "upsert", now=NOW + number)
+    connection.manager.commit()
+    for work in outbox.claim(8, now=NOW + 100):
+        outbox.complete(work)
+    connection.manager.commit()
+    assert outbox.claim(10, now=NOW + 100) == []  # stopped after 5 finished keys
+    connection.close()
+    # A restart: no memory of the keys scanned, only the ZODB.
+    restarted = open_conn(file_db)
+    restarted.cacheMinimize()
+    outbox = box(restarted)
+    while outbox.sweep(limit=3, keys=None).more:  # the round, in steps
+        restarted.manager.commit()
+    restarted.manager.commit()
+    assert {w.uid for w in outbox.claim(10, now=NOW + 100)} == {"u8", "u9"}
+    restarted.close()
