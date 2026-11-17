@@ -121,6 +121,8 @@ class WorkerStatus:
     last_tick_at: float | None
     last_write_at: float | None
     conflicts: int
+    #: Sweeps that gave way to a concurrent edit.
+    sweep_conflicts: int
     slow_writes: int
     rows_written: int
     skipped_stale: int
@@ -139,6 +141,7 @@ class _Counters:
     skipped_missing: int = 0
     duplicates_repaired: int = 0
     keepalive_exceeded: int = 0
+    sweep_conflicts: int = 0
     last_error: str | None = None
     last_tick_at: float | None = None
     last_write_at: float | None = None
@@ -176,6 +179,9 @@ class IndexWorker:
         self.upkeep = upkeep or UpkeepSchedule()
         self.writer_id = lease.new_writer_id()
         self._lease: lease.Lease | None = None
+        self._took_over_at: float | None = None
+        #: Keys to sweep after the commit of the site's tick.
+        self._sweep_keys: list[tuple[int, int, str]] = []
         self._blocked: str | None = None
         self._refused_at: float | None = None
         self._store: StoreReport | None = None
@@ -271,6 +277,10 @@ class IndexWorker:
             return False
         first = self._lease is None
         self._lease = got.lease
+        if got.previous == "expired":
+            # The previous holder may have written what the outbox does not
+            # know of: ACL-only changes are written as upserts for a while.
+            self._took_over_at = now
         unbound = (
             self._store is not None and self._store.check is StoreCheck.UNBOUND_EMPTY
         )
@@ -337,6 +347,7 @@ class IndexWorker:
         try:
             backend = self.backend_for(connection.root())
             with self.sites.open(connection, site_id) as session:
+                self._sweep_keys = []
                 worked, rows = self._write_site(session, backend, limit)
             manager.commit()
         except _Abort:
@@ -356,6 +367,9 @@ class IndexWorker:
             raise
         counters.site_conflicts.pop(site_id, None)
         counters.site_batch.pop(site_id, None)
+        # The sweep runs in its own short transaction: the tick itself never
+        # removes keys of the queue's trees.
+        self._sweep(connection, manager, site_id, self._sweep_keys or None)
         if worked:
             self._after_commit(connection, manager, site_id, backend, rows)
         return worked
@@ -366,7 +380,11 @@ class IndexWorker:
         settings = self.worker_settings
         now = self.clock()
         now_us = int(now * 1_000_000)
-        works = session.outbox.claim(limit, now=now_us)
+        after_takeover = self._took_over_at is not None and (
+            now - self._took_over_at < 2 * settings.lease_ttl
+        )
+        works = session.outbox.claim(limit, now=now_us, after_takeover=after_takeover)
+        self._sweep_keys = list(session.outbox.last_scan)
         if not works:
             return False, 0
         ops: list[tuple[Work, Op]] = []
@@ -433,6 +451,7 @@ class IndexWorker:
             self._counters.slow_writes += 1
             logger.warning("a LanceDB write took longer than the write margin")
         for work, _op in ops:
+            self._sweep_keys.extend(session.outbox.keys_of(work))
             session.outbox.complete(work)
         counters = self._counters
         counters.rows_written += result.rows_written
@@ -444,6 +463,29 @@ class IndexWorker:
             session.state.publish(table, result.version, now=now)
             counters.last_write_at = now
         return True, result.rows_written
+
+    def _sweep(
+        self,
+        connection: Any,
+        manager: Any,
+        site_id: str,
+        keys: list[tuple[int, int, str]] | None,
+    ) -> None:
+        """Remove finished keys: those of this tick, or a step of the round."""
+        if self._lease is None:
+            return
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                session.outbox.sweep(limit=500, keys=keys)
+            manager.commit()
+        except ConflictError:
+            # The sweep gives way to edits; the keys stay until a later one.
+            manager.abort()
+            self._counters.sweep_conflicts += 1
+        except BaseException:
+            manager.abort()
+            raise
 
     def _write_failed(self, exc: BaseException) -> None:
         from collective.lancedb.store import is_write_refused
@@ -531,6 +573,7 @@ class IndexWorker:
             last_tick_at=counters.last_tick_at,
             last_write_at=counters.last_write_at,
             conflicts=counters.conflicts,
+            sweep_conflicts=counters.sweep_conflicts,
             slow_writes=counters.slow_writes,
             rows_written=counters.rows_written,
             skipped_stale=counters.skipped_stale,

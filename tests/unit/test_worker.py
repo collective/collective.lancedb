@@ -206,7 +206,7 @@ def test_extraction_failure_retries_only_that_job(world: World) -> None:
     world.worker().tick()
     assert set(world.rows("/a", "good", "bad")) == {"good"}
     outbox = world.read("/a")["outbox"]
-    (job,) = outbox.jobs.values()
+    (job,) = [job for job in outbox.jobs.values() if job["state"] == "pending"]
     assert (job["uid"], job["attempts"], job["last_error"]) == ("bad", 1, "ValueError")
 
 
@@ -300,7 +300,7 @@ def test_backend_error_does_not_count_attempts(world: World) -> None:
     worker = world.worker()
     worker.tick()
     (job,) = world.read("/a")["outbox"].jobs.values()
-    assert job["attempts"] == 0
+    assert (job["attempts"], job["state"]) == (0, "pending")
     assert worker.status().holds_lease
     assert worker.status().last_error == "BackendError"
 

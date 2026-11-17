@@ -29,6 +29,7 @@ def kinds(portal: Any, uid: str) -> list[str]:
     return [
         outbox.jobs[job_id]["kind"]
         for _uid, job_id in outbox.by_uid.keys(min=(uid, ""), max=(uid, "\uffff"))
+        if outbox.jobs[job_id]["state"] == "pending"
     ]
 
 

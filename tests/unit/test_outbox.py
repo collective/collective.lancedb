@@ -54,6 +54,8 @@ def test_add_writes_only_uid_and_kind(conn: Any) -> None:
         "attempts",
         "generation",
         "last_error",
+        "state",
+        "key_priority",
     }
     assert (record["uid"], record["kind"], record["generation"]) == (
         "uid-1",
@@ -139,7 +141,7 @@ def test_generation_is_pinned_on_retry(conn: Any) -> None:
     assert again.attempts == 1
 
 
-def test_complete_removes_all_keys(conn: Any) -> None:
+def test_complete_only_marks_records_done(conn: Any) -> None:
     box(conn).add("u1", "upsert", now=NOW)
     box(conn).add("u2", "delete", now=NOW)
     commit(conn)
@@ -147,8 +149,132 @@ def test_complete_removes_all_keys(conn: Any) -> None:
         box(conn).complete(work)
     commit(conn)
     outbox = box(conn)
+    assert len(outbox.jobs) == len(outbox.pending) == len(outbox.by_uid) == 2
+    assert {record["state"] for record in outbox.jobs.values()} == {"done"}
+    assert outbox.pending_count() == 0
+    assert outbox.claim(10, now=NOW) == []
+    assert len(outbox.last_scan) == 2
+
+
+def test_sweep_removes_keys_and_record_of_done_jobs(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    works = box(conn).claim(10, now=NOW)
+    for work in works:
+        box(conn).complete(work)
+    commit(conn)
+    outbox = box(conn)
+    result = outbox.sweep(limit=100, keys=outbox.keys_of(works[0]))
+    commit(conn)
+    assert result.removed == 1
     assert len(outbox.jobs) == len(outbox.pending) == len(outbox.by_uid) == 0
     assert outbox.pending_count() == 0
+
+
+def test_pending_key_time_is_created_at_and_never_changes(conn: Any) -> None:
+    job_id = box(conn).add("u1", "security_update", now=NOW)
+    box(conn).absorb(job_id, "upsert")
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    box(conn).retry(work, now=NOW + 5, error="OSError", max_attempts=5)
+    commit(conn)
+    assert list(box(conn).pending.keys()) == [(2, NOW, job_id)]
+
+
+@pytest.mark.parametrize(
+    ("jobs", "unsettled"),
+    [
+        (["upsert"], True),
+        (["retry-upsert"], True),
+        (["dead-upsert"], True),
+        (["dead-delete"], True),
+        (["security_update"], False),
+        (["dead-security_update"], False),
+        ([], False),
+    ],
+)
+def test_body_unsettled_table(conn: Any, jobs: list[str], unsettled: bool) -> None:
+    for job in jobs:
+        kind = job.split("-")[-1]
+        box(conn).add("u1", kind, now=NOW)  # type: ignore[arg-type]
+        commit(conn)
+        if job.startswith(("retry", "dead")):
+            (work,) = box(conn).claim(10, now=NOW)
+            attempts = 1 if job.startswith("dead") else 5
+            box(conn).retry(work, now=NOW, error="OSError", max_attempts=attempts)
+            commit(conn)
+    assert (box(conn).body_unsettled(["u1"]) == {"u1"}) is unsettled
+
+
+def test_security_update_after_dead_upsert_is_claimed_as_upsert(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    box(conn).retry(work, now=NOW, error="OSError", max_attempts=1)
+    commit(conn)
+    box(conn).add("u1", "security_update", now=NOW + 1)
+    commit(conn)
+    (later,) = box(conn).claim(10, now=NOW + 1)
+    assert later.kind == "upsert"
+
+
+def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
+    box(conn).add("u1", "upsert", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW)
+    box(conn).retry(work, now=NOW, error="OSError", max_attempts=1)
+    commit(conn)
+    box(conn).add("u1", "upsert", now=NOW + 1)
+    commit(conn)
+    (again,) = box(conn).claim(10, now=NOW + 1)
+    box(conn).complete(again)
+    commit(conn)
+    outbox = box(conn)
+    assert outbox.body_unsettled(["u1"]) == frozenset()
+    assert len(outbox.dead) == len(outbox.dead_by_uid) == 0
+    assert outbox.jobs[work.job_ids[0]]["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("unsettled", "untrusted", "takeover", "kind"),
+    [
+        (False, False, False, "security_update"),
+        (True, False, False, "upsert"),
+        (False, True, False, "upsert"),
+        (False, False, True, "upsert"),
+    ],
+)
+def test_settle_kind_table(
+    unsettled: bool, untrusted: bool, takeover: bool, kind: str
+) -> None:
+    from collective.lancedb.indexing.outbox import settle_kind
+
+    assert (
+        settle_kind(
+            "security_update",
+            body_unsettled=unsettled,
+            rows_untrusted=untrusted,
+            after_takeover=takeover,
+        )
+        == kind
+    )
+    assert (
+        settle_kind(
+            "delete", body_unsettled=True, rows_untrusted=True, after_takeover=True
+        )
+        == "delete"
+    )
+
+
+def test_rows_untrusted_only_for_restart_builds(conn: Any) -> None:
+    from persistent.mapping import PersistentMapping
+
+    outbox = box(conn)
+    assert not outbox.rows_untrusted()
+    outbox.build = PersistentMapping({"restart": False})
+    assert not outbox.rows_untrusted()
+    outbox.build = PersistentMapping({"restart": True})
+    assert outbox.rows_untrusted()
 
 
 def test_retry_backs_off_and_dies_after_max_attempts(conn: Any) -> None:
