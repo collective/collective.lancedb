@@ -57,7 +57,12 @@ test = [
     "ruff==0.17.4",
     "mypy==2.4.1",
 ]
-vector = []
+vector = [
+    # Embeddings on the CPU through ONNX Runtime; pulls onnxruntime,
+    # tokenizers, huggingface-hub and numpy. Raise the range only after the
+    # tests marked "model" pass with the new version.
+    "fastembed>=0.9.1,<0.10",
+]
 release = [
     "zest.releaser[recommended]",
     "zestreleaser.towncrier",
@@ -599,6 +604,8 @@ markers = [
     "lancedb: tests that use a real LanceDB table in a temporary directory",
     "slow: tests that take minutes; make test-fast leaves them out",
     "zeo: tests with a ZEO server and several processes",
+    "vector: tests that need the embedding library of the extra [vector] (no model download)",
+    "model: tests that load a real embedding model; not run in CI (make test-model)",
 ]
 
 [tool.towncrier]
