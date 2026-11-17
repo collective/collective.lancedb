@@ -18,6 +18,8 @@ import threading
 from typing import Any
 
 from collective.lancedb.backend.shared import forked_after_open
+from collective.lancedb.compat import VERIFIED_PAIRS
+from collective.lancedb.compat import check_installed
 from collective.lancedb.config import Role
 from collective.lancedb.config import current_settings
 from collective.lancedb.indexing.worker import IndexWorker
@@ -28,6 +30,7 @@ _db: Any = None
 _worker: IndexWorker | None = None
 _lock = threading.Lock()
 _warned_fork = False
+_warned_pair = False
 
 
 def on_database_opened(event: Any) -> None:
@@ -35,6 +38,37 @@ def on_database_opened(event: Any) -> None:
     global _db
     current_settings()  # ConfigurationError stops the start-up here
     _db = event.database
+    warn_pair_once()
+
+
+def warn_pair_once() -> None:
+    """Say once per process, whatever its role, when lancedb and pylance
+    are not a verified pair. A pair outside the ranges also stops the
+    writer (the worker checks it before taking the lease)."""
+    global _warned_pair
+    if _warned_pair:
+        return
+    _warned_pair = True
+    report = check_installed()
+    if report.status == "verified":
+        return
+    verified = ", ".join(f"{lancedb}/{pylance}" for lancedb, pylance in VERIFIED_PAIRS)
+    if report.status == "out_of_range":
+        # The start-up goes on; the worker does not become the writer.
+        logger.error(
+            "lancedb %s and pylance %s are outside the supported ranges; this "
+            "process does not write (verified pairs: %s)",
+            report.lancedb,
+            report.pylance,
+            verified,
+        )
+        return
+    logger.warning(
+        "lancedb %s and pylance %s are not a verified pair (verified pairs: %s)",
+        report.lancedb,
+        report.pylance,
+        verified,
+    )
 
 
 def on_process_starting(event: Any) -> None:

@@ -38,6 +38,7 @@ def clean(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner, "_db", None)
     monkeypatch.setattr(runner, "_worker", None)
     monkeypatch.setattr(runner, "_warned_fork", False)
+    monkeypatch.setattr(runner, "_warned_pair", False)
     StubWorker.started = StubWorker.stopped = 0
 
 
@@ -169,3 +170,83 @@ def test_sigterm_handler_only_for_writer(
     # Readers keep the server's own SIGTERM handling: they hold no lease.
     assert bool(handlers) is installed
     assert bool(exits) is installed
+
+
+def startup_logs(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == runner.logger.name and r.levelno == level
+    ]
+
+
+@pytest.mark.parametrize("role", [Role.WRITER, Role.READER, Role.NONE])
+def test_unverified_pair_warns_once_at_startup(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, role: Role
+) -> None:
+    import logging
+
+    from collective.lancedb.compat import VERIFIED_PAIRS
+    from collective.lancedb.compat import classify
+
+    lancedb, pylance = VERIFIED_PAIRS[-1]
+    patch = lancedb.rsplit(".", 1)[0] + ".99"  # same minor: unverified
+    monkeypatch.setattr(runner, "check_installed", lambda: classify(patch, pylance))
+    with use_settings(settings(role)):
+        runner.on_database_opened(Event())
+        runner.on_database_opened(Event())  # another database of the process
+    (message,) = startup_logs(caplog, logging.WARNING)
+    assert patch in message and pylance in message
+    assert f"{lancedb}/{pylance}" in message
+    assert startup_logs(caplog, logging.ERROR) == []
+
+
+def test_out_of_range_pair_logs_once_and_blocks_only_the_writer(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    file_db: Any,
+    tmp_path: Path,
+) -> None:
+    import logging
+
+    from collective.lancedb.compat import classify
+    from collective.lancedb.indexing import worker as worker_module
+
+    outside = classify("9.0.0", "99.0.0")
+    monkeypatch.setattr(runner, "check_installed", lambda: outside)
+    monkeypatch.setattr(worker_module, "check_installed", lambda: outside)
+    for role in (Role.READER, Role.WRITER):
+        with use_settings(settings(role)):
+            runner.on_database_opened(Event())  # the start-up goes on
+    (message,) = startup_logs(caplog, logging.ERROR)
+    assert "9.0.0" in message and "does not write" in message
+
+    class NoSites:
+        def site_ids(self, connection: Any) -> list[str]:
+            return []
+
+    writer = worker_module.IndexWorker(
+        file_db,
+        NoSites(),  # type: ignore[arg-type]
+        Settings(role=Role.WRITER, uri=tmp_path / "db", client_home=tmp_path),
+    )
+    assert not writer.tick()
+    assert writer.status().blocked_reason == "pair_out_of_range"
+    assert not writer.status().holds_lease
+
+
+def test_verified_pair_logs_nothing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from collective.lancedb.compat import VERIFIED_PAIRS
+    from collective.lancedb.compat import classify
+
+    monkeypatch.setattr(
+        runner, "check_installed", lambda: classify(*VERIFIED_PAIRS[-1])
+    )
+    with use_settings(settings(Role.READER)):
+        runner.on_database_opened(Event())
+    assert startup_logs(caplog, logging.WARNING) == []
+    assert startup_logs(caplog, logging.ERROR) == []
