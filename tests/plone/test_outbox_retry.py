@@ -293,3 +293,28 @@ def test_worker_ticks_do_not_conflict_under_continuous_edits(scene: Scene) -> No
     assert scene.record.judged("tick")
     assert scene.record.count("tick", "conflict") == 0
     assert completed["n"] > 0  # real work done during the edits
+
+
+def test_worker_commit_conflict_with_edit(scene: Scene) -> None:
+    # The tick writes doc0 while a request edits doc0 again and commits
+    # first: the tick resolves or conflicts and redoes; nothing is lost and
+    # the row ends with the last edit's text.
+    _edit_during_tick(scene, 5)  # doc0 is "Edit 20005" in the tick, then "Edit 5"
+    for _ in range(5):
+        scene.tick()
+        transaction.begin()
+        if get_outbox(scene.portal).count_states()["pending"] == 0:
+            break
+    assert get_outbox(scene.portal).count_states() == {
+        **get_outbox(scene.portal).count_states(),
+        "pending": 0,
+        "dead": 0,
+    }
+    uid = scene.portal["doc0"].UID()
+    by_uid = Predicate(
+        site_id=site_id_of(scene.portal), acl=UNRESTRICTED, dates=ANY_TIME, uids=(uid,)
+    )
+    texts = scene.backend.fetch_texts(active_table(scene.portal), by_uid)
+    assert texts[uid].title == "Edit 5"
+    assert scene.record.judged("tick")
+    assert scene.record.count("tick", "error") == 0
