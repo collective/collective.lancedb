@@ -84,6 +84,18 @@ case "$probe" in
     done
     SUMMARY_NAME="shared-backend-B3-q" "${run[@]}" probes/b_shared_backend.py summarize "$work"
     ;;
+  b_shared_backend_b3)
+    # B3 under the revised budget: the three forms, three runs each, each
+    # run in a new process; the control is measured in the same run.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B3-i B3-i B3-i B3-ii B3-ii B3-ii B3-iii B3-iii B3-iii; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    SUMMARY_NAME="shared-backend-B3-formal" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
   b_shared_backend_one)
     # One item of the shared-backend spike on a fresh data set (ITEM=...),
     # recorded under its own name.
