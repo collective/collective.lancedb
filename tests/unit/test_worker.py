@@ -811,3 +811,36 @@ def test_backend_is_asked_every_tick(world: World) -> None:
     worker.tick()
     assert set(world.rows("/a", "u2")) == {"u2"}
     assert world.backend is not first
+
+
+def test_aborted_flush_keeps_retry_uids(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ZODB.POSException import ConflictError
+
+    put_docs(world, "/a", 3)
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = True
+    request_build(world, "/a")
+    original = Outbox.add
+    failures = [1]
+
+    def add_once_fails(self: Outbox, *args: Any, **kwargs: Any) -> Any:
+        if failures:
+            failures.pop()
+            raise ConflictError("the sweep collides")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Outbox, "add", add_once_fails)
+    worker = world.worker()
+    worker.tick()  # d001 cannot be read; the sweep's flush collides
+    assert not failures
+    monkeypatch.setattr(Outbox, "add", original)
+    outbox = world.read("/a")["outbox"]
+    assert outbox.build_retries_pending()  # not lost with the aborted sweep
+    with world.edit() as sites:
+        sites["/a"]["docs"]["d001"]["broken"] = False
+    for _ in range(3):
+        worker.tick()
+    assert set(world.rows("/a", "d000", "d001", "d002")) == {"d000", "d001", "d002"}
+    assert world.read("/a")["outbox"].build_progress() is None
