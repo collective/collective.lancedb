@@ -39,7 +39,14 @@ from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from plone import api
 
-pytestmark = pytest.mark.plone
+pytestmark = [
+    pytest.mark.plone,
+    # Plone's own edit form template calls a deprecated helper on every
+    # rendering; this test renders it thousands of times.
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
 
 ROUNDS = int(os.environ.get("LANCEDB_RETRY_ROUNDS", "100"))
 
