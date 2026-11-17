@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC
@@ -22,11 +23,13 @@ from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Tombstone
+from collective.lancedb.indexing.lease import KeepAlive
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.indexing.upkeep import UpkeepSettings
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
@@ -231,6 +234,74 @@ class PloneSession:
         from collective.lancedb.maintenance import manifest
 
         return manifest.previous_table(self.site)
+
+    def upkeep_settings(self) -> UpkeepSettings:
+        """The saved settings; the built-in values where none are saved."""
+        from collective.lancedb.maintenance.status import SETTINGS_PREFIX
+
+        defaults = UpkeepSettings()
+        registry = getattr(self.site, "portal_registry", None)
+        if registry is None:
+            return defaults
+        records = registry.records
+
+        def value(name: str, default: float) -> float:
+            key = f"{SETTINGS_PREFIX}.{name}"
+            return default if key not in records else records[key].value
+
+        return UpkeepSettings(
+            optimize_rows=int(value("optimize_rows", defaults.optimize_rows)),
+            optimize_max_age=defaults.optimize_max_age,
+            retention_seconds=float(
+                value("retention_seconds", defaults.retention_seconds)
+            ),
+        )
+
+    def after_commit(
+        self,
+        backend: Any,
+        state: WriterState,
+        *,
+        now: float,
+        lease_ok: Callable[[], bool],
+        keepalive: Callable[[], AbstractContextManager[KeepAlive]],
+        requested: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Runs in the worker's transaction: no commit or abort here, and a
+        ConflictError goes up to the worker."""
+        if "drop_unused" not in requested:
+            return False
+        from collective.lancedb.maintenance import requests
+
+        detail = self._drop_unused(backend, lease_ok, keepalive)
+        self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
+        return True
+
+    def _drop_unused(
+        self,
+        backend: Any,
+        lease_ok: Callable[[], bool],
+        keepalive: Callable[[], AbstractContextManager[KeepAlive]],
+    ) -> str:
+        from ZODB.POSException import ConflictError
+
+        from collective.lancedb.maintenance import manifest
+        from collective.lancedb.maintenance import requests
+
+        if not lease_ok():
+            return requests.INTERRUPTED
+        try:
+            with keepalive() as keep:
+                for table in manifest.unused_tables(self.site, backend):
+                    if not keep.may_continue():
+                        return requests.INTERRUPTED
+                    backend.drop_table(table)
+        except ConflictError:
+            raise
+        except Exception as exc:
+            # The type only: a message may carry paths or values.
+            return type(exc).__name__
+        return requests.DONE
 
     def take_requests(self) -> list[str]:
         from collective.lancedb.maintenance import requests

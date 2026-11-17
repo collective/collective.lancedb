@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -326,3 +328,120 @@ def test_requests_reach_the_worker_through_the_site(
         "scheduled",
     )
     assert worker.status().last_duplicate_scan is not None
+
+
+# -- after_commit, drop_unused and the saved settings (spec 02 15, spec 08) ----
+
+
+def plone_session(functional: Any, portal: Any) -> Any:
+    """The worker's session for the portal, on the test's connection."""
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    session = stack.enter_context(
+        PloneSiteSource().open(portal._p_jar, site_id_of(portal))
+    )
+    return session, stack
+
+
+def fixed_keepalive(may_continue: bool) -> Any:
+    @contextmanager
+    def keepalive() -> Iterator[Any]:
+        class Keep:
+            def may_continue(self) -> bool:
+                return may_continue
+
+        yield Keep()
+
+    return keepalive
+
+
+def run_after_commit(
+    functional: Any,
+    portal: Any,
+    backend: Any,
+    *,
+    lease_ok: bool = True,
+    may_continue: bool = True,
+) -> None:
+    session, stack = plone_session(functional, portal)
+    with stack:
+        session.after_commit(
+            backend,
+            session.state,
+            now=1.0,
+            lease_ok=lambda: lease_ok,
+            keepalive=fixed_keepalive(may_continue),
+            requested=frozenset({"drop_unused"}),
+        )
+
+
+def test_done_requested_is_recorded_as_done(
+    functional: Any, portal: Any, backend: Any
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import requests
+
+    unused = documents_table_name(site_id_of(portal), seq=9)
+    backend.ensure_table(unused)
+    run_after_commit(functional, portal, backend)
+    assert not backend.table_exists(unused)
+    result = requests.results(portal)["drop_unused"]
+    assert (result["ok"], result["detail"]) == (True, requests.DONE)
+
+
+def test_failed_requested_records_the_exception_type_name_only(
+    functional: Any, portal: Any, backend: Any
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import requests
+
+    unused = documents_table_name(site_id_of(portal), seq=9)
+    backend.ensure_table(unused)
+
+    def refuse(table: Any) -> None:
+        raise RuntimeError("refused for /some/private/path")
+
+    backend.drop_table = refuse
+    run_after_commit(functional, portal, backend)
+    result = requests.results(portal)["drop_unused"]
+    assert (result["ok"], result["detail"]) == (False, "RuntimeError")
+
+
+def test_interrupted_requested_is_recorded_and_not_passed_again(
+    functional: Any, portal: Any, worker: IndexWorker, backend: Any
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import requests
+
+    unused = documents_table_name(site_id_of(portal), seq=9)
+    backend.ensure_table(unused)
+    run_after_commit(functional, portal, backend, lease_ok=False)
+    result = requests.results(portal)["drop_unused"]
+    assert (result["ok"], result["detail"]) == (False, requests.INTERRUPTED)
+    transaction.commit()
+    worker.tick()  # the request was taken once: nothing is run again
+    assert backend.table_exists(unused)
+
+
+def test_drop_unused_stops_when_the_keepalive_says_so(
+    functional: Any, portal: Any, backend: Any
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import requests
+
+    unused = documents_table_name(site_id_of(portal), seq=9)
+    backend.ensure_table(unused)
+    run_after_commit(functional, portal, backend, may_continue=False)
+    result = requests.results(portal)["drop_unused"]
+    assert (result["ok"], result["detail"]) == (False, requests.INTERRUPTED)
+    assert backend.table_exists(unused)
+
+
+def test_saved_settings_reach_the_worker(functional: Any, portal: Any) -> None:
+    api.portal.set_registry_record("collective.lancedb.optimize_rows", 250)
+    api.portal.set_registry_record("collective.lancedb.retention_seconds", 1200)
+    session, stack = plone_session(functional, portal)
+    with stack:
+        settings = session.upkeep_settings()
+    assert (settings.optimize_rows, settings.retention_seconds) == (250, 1200)
