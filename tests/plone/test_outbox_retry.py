@@ -9,6 +9,7 @@ end makes the run unjudged.
 
 from __future__ import annotations
 
+import faulthandler
 import os
 import threading
 import time
@@ -50,6 +51,30 @@ pytestmark = [
 ]
 
 ROUNDS = int(os.environ.get("LANCEDB_RETRY_ROUNDS", "100"))
+#: A test that runs longer is stopped and fails (each takes about a minute
+#: on a workstation); CI must not wait for a hung test.
+LIMIT_SECONDS = 300
+
+
+@pytest.fixture(autouse=True)
+def time_limit() -> Iterator[None]:
+    # A hang can sit in native code, where no Python check runs: dump every
+    # thread and exit non-zero instead.
+    faulthandler.dump_traceback_later(LIMIT_SECONDS, exit=True)
+    yield
+    faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.fixture(autouse=True)
+def no_fsync(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Thousands of commits each wait for fsync, which is slow on a loaded
+    # disk or in a container; durability after a crash is not what these
+    # tests check, conflict resolution is.
+    import importlib
+
+    # The package exports a class of the same name: patch the module.
+    module = importlib.import_module("ZODB.FileStorage.FileStorage")
+    monkeypatch.setattr(module, "fsync", None)
 
 
 @dataclass
