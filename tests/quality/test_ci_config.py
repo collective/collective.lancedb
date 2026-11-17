@@ -16,6 +16,12 @@ def makefile_value(name: str) -> str:
     return match.group(1)
 
 
+def makefile_value_list(name: str) -> list[str]:
+    match = re.search(rf"^{re.escape(name)} := (.+)$", MAKEFILE, re.MULTILINE)
+    assert match, name
+    return match.group(1).split()
+
+
 def test_workflow_uses_the_makefile_ci_image() -> None:
     images = re.findall(r"^\s+image: (\S+)$", WORKFLOW, re.MULTILINE)
     assert images == [makefile_value("CI_IMAGE")]
@@ -25,14 +31,24 @@ def test_ci_image_is_pinned_by_digest() -> None:
     assert re.search(r"@sha256:[0-9a-f]{64}$", makefile_value("CI_IMAGE"))
 
 
-def test_workflow_matrix_lists_the_makefile_series() -> None:
-    match = re.search(r"^\s+series: \[(.*)\]$", WORKFLOW, re.MULTILINE)
-    assert match
-    workflow_series = sorted(s.strip().strip('"') for s in match.group(1).split(","))
-    makefile_series = sorted(
-        re.findall(r"^PLONE_PATCH_(\S+) :=", MAKEFILE, re.MULTILINE)
+def test_workflow_matrix_lists_the_supported_combinations() -> None:
+    workflow = sorted(
+        f"{series}/{python}"
+        for series, python in re.findall(
+            r'^\s+- \{ series: "([\d.]+)", python: "([\d.]+)" \}$',
+            WORKFLOW,
+            re.MULTILINE,
+        )
     )
-    assert workflow_series == makefile_series
+    supported = sorted(makefile_value_list("SUPPORTED_COMBINATIONS"))
+    assert workflow == supported
+
+
+def test_every_supported_series_has_a_patch_and_a_default_python() -> None:
+    for combination in makefile_value_list("SUPPORTED_COMBINATIONS"):
+        series = combination.split("/")[0]
+        makefile_value(f"PLONE_PATCH_{series}")
+        makefile_value(f"PYTHON_{series}")
 
 
 def test_actions_are_pinned_by_commit() -> None:
