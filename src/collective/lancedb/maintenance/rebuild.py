@@ -197,8 +197,11 @@ def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
     previous = manifest.previous_table(site)
     if previous is None or not backend.table_exists(previous):
         raise RebuildRefused("previous_table_missing")
+    # Read before anything is written: a refusal leaves the switch as it
+    # was, and the transaction it is in may still be committed.
+    version = backend.version(previous)
     manifest.record_rollback(site, now=now)
-    state.publish(previous, backend.version(previous), now=now)
+    state.publish(previous, version, now=now)
     return record.previous
 
 

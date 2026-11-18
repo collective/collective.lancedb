@@ -610,6 +610,27 @@ def test_rollback_refused_when_table_is_gone(rig: Rig) -> None:
     assert manifest.read(rig.site).active == 2
 
 
+def test_rollback_that_cannot_read_the_version_writes_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.errors import BackendReadError
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    before = manifest.read(rig.site)
+    published = rig.state.published()
+
+    def unreadable(table: Any) -> int:
+        raise BackendReadError(table)
+
+    monkeypatch.setattr(rig.backend, "version", unreadable)
+    with pytest.raises(BackendReadError):
+        rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
+    # Refused before anything was written: the switch stays as it was.
+    assert manifest.read(rig.site) == before
+    assert rig.state.published() == published
+
+
 def test_unused_tables_is_the_manifests(rig: Rig) -> None:
     assert rebuild.unused_tables is manifest.unused_tables
 
