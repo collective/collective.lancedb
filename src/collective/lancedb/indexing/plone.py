@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC
 from datetime import datetime
+from typing import TYPE_CHECKING
 from typing import Any
 
 from collective.lancedb.backend.interfaces import TableName
@@ -35,6 +36,9 @@ from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.indexing.upkeep import UpkeepSettings
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
+
+if TYPE_CHECKING:
+    from collective.lancedb.indexing.worker import AfterCommitResult
 
 #: Raise when extract_document reads other fields or builds values in
 #: another way; the manifest records it.
@@ -280,10 +284,12 @@ class PloneSession:
         lease_ok: Callable[[], bool],
         keepalive: Callable[[], AbstractContextManager[KeepAlive]],
         requested: frozenset[str] = frozenset(),
-    ) -> bool:
+    ) -> AfterCommitResult:
         """Runs in the worker's transaction: no commit or abort here, and a
-        ConflictError goes up to the worker. True when a step was done (the
-        worker goes on without waiting)."""
+        ConflictError goes up to the worker. ``did`` when a step was done
+        (the worker goes on without waiting); ``written``: the chunk rows
+        written, for the worker's maintenance schedule."""
+        from collective.lancedb.indexing.worker import AfterCommitResult
         from collective.lancedb.maintenance import manifest
         from collective.lancedb.maintenance import rebuild
         from collective.lancedb.maintenance import requests
@@ -305,7 +311,21 @@ class PloneSession:
                 keepalive=keepalive,
             )
             did = progress.progressed or did
-        return did
+        # Called while writes are held too: tick itself does nothing then.
+        # Unlike the rebuild above, which must be called exactly then to
+        # reach its switch, embedding has nothing to do while writes are
+        # held, and one check in one place is enough.
+        report = _vectorize().tick(
+            self.site,
+            backend,
+            now=now,
+            clock=self.clock,
+            lease_ok=lease_ok,
+            keepalive=keepalive,
+        )
+        return AfterCommitResult(
+            did=report.progressed or did, written=dict(report.written)
+        )
 
     def _drop_unused(
         self,

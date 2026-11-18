@@ -288,7 +288,7 @@ def test_after_commit_is_true_only_when_the_rebuild_made_a_step(rig: Rig) -> Non
                 now=time.time(),
                 lease_ok=lambda: lease_ok,
                 keepalive=keepalive,
-            )
+            ).did
 
     # Too little of the lease left: no step, so the worker may wait.
     assert run(lease_ok=False) is False
