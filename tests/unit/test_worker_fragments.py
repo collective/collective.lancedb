@@ -1,0 +1,92 @@
+"""Maintenance by the number of writes, and the derived tables' writes made
+in after_apply (spec 03 r1.9 5.1, spec 02 r1.39 15)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.unit.test_worker import World
+from tests.unit.test_worker import world  # noqa: F401
+from tests.unit.test_worker_upkeep import CountingBackend
+from tests.unit.test_worker_upkeep import counting  # noqa: F401
+
+from collective.lancedb.backend.schema import chunks_table_name
+from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.upkeep import UpkeepSchedule
+from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+CHUNKS = chunks_table_name("/a")
+
+
+def schedule(writes: int) -> UpkeepSchedule:
+    return UpkeepSchedule(
+        UpkeepSettings(
+            optimize_rows=1000, optimize_max_age=3600, optimize_writes=writes
+        )
+    )
+
+
+def acl_update(world: World, uid: str) -> None:  # noqa: F811
+    with world.edit() as sites:
+        sites["/a"]["outbox"].add(uid, "security_update", now=int(world.clock() * 1e6))
+
+
+def test_acl_updates_one_at_a_time_reach_maintenance_by_writes(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    upkeep = schedule(5)
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()  # the table is made and counted from its fragments
+    counting.maintained.clear()
+    for _ in range(4):
+        acl_update(world, "u1")
+        worker.tick()
+    assert counting.maintained == []  # 5 rows: far from optimize_rows
+    acl_update(world, "u1")
+    worker.tick()
+    assert counting.maintained == [documents_table_name("/a")]
+
+
+def chunk_writes(rows: int) -> Any:
+    def on_apply(session: Any, backend: Any, batch: Any, result: Any) -> Any:
+        return {CHUNKS: rows} if session.site_id == "/a" else {}
+
+    return on_apply
+
+
+def test_rows_after_apply_wrote_reach_maintenance(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    counting.ensure_chunks_table(CHUNKS, 4)
+    upkeep = schedule(3)
+    upkeep.seed(CHUNKS, 0, now=world.clock(), fragments=1)
+    world.sites.on_apply = chunk_writes(1)
+    worker = world.worker(upkeep=upkeep)
+    for number in range(3):
+        world.save("/a", f"u{number}")
+        worker.tick()
+    assert CHUNKS in counting.maintained
+
+
+def test_rows_of_an_aborted_tick_are_not_counted(world: World) -> None:  # noqa: F811
+    upkeep = schedule(1)
+    upkeep.seed(CHUNKS, 0, now=world.clock(), fragments=1)
+    world.backend.ensure_chunks_table(CHUNKS, 4)
+
+    def write_then_conflict(session: Any, backend: Any, batch: Any, result: Any) -> Any:
+        if session.site_id != "/a":
+            return {}
+        # Another transaction changes what the tick will commit.
+        with world.edit() as sites:
+            sites["/a"]["state"].bump_epoch()
+        return {CHUNKS: 1}
+
+    world.sites.on_apply = write_then_conflict
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()
+    assert worker.status().conflicts == 1
+    assert not upkeep.due(CHUNKS, now=world.clock())

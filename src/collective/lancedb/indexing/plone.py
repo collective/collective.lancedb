@@ -12,6 +12,7 @@ import importlib
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -216,10 +217,16 @@ class PloneSession:
 
         mark_table_created(self.site)
 
-    def after_apply(self, backend: Any, batch: WriteBatch, result: BatchResult) -> None:
+    def after_apply(
+        self, backend: Any, batch: WriteBatch, result: BatchResult
+    ) -> Mapping[TableName, int] | None:
         # The documents written wait for embedding; deletions and ACL
-        # changes reach the chunks. Chunk failures are handled inside.
-        _vectorize().after_apply(self.site, backend, batch, result)
+        # changes reach the chunks. Chunk failures are handled inside. The
+        # chunk rows it wrote count for maintenance.
+        written: Mapping[TableName, int] | None = _vectorize().after_apply(
+            self.site, backend, batch, result
+        )
+        return written
 
     def after_apply_failed(
         self, error: BaseException, batch: WriteBatch, result: BatchResult

@@ -88,10 +88,11 @@ class Session:
     #: Called by after_apply with (session, backend, batch, result).
     on_apply: Callable[..., None] | None = None
 
-    def after_apply(self, backend: Any, batch: Any, result: Any) -> None:
+    def after_apply(self, backend: Any, batch: Any, result: Any) -> Any:
         self.calls.append("after_apply")
         if self.on_apply is not None:
-            self.on_apply(self, backend, batch, result)
+            return self.on_apply(self, backend, batch, result)
+        return None
 
     def after_apply_failed(self, error: BaseException, batch: Any, result: Any) -> None:
         self.calls.append(f"after_apply_failed:{type(error).__name__}")

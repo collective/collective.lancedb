@@ -319,7 +319,9 @@ Each process that embeds or answers vector searches holds one copy of the
 model in memory, loaded on first use. Its size and the time an embedding
 takes were not measured for this version. Choose
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` per host, next to the Zope
-threads.
+threads. The chunks table is maintained like the documents table, also
+after permission changes alone; on the writer's memory and the fragments
+of the tables, see [operations.md](operations.md) ("Memory").
 
 ## collective.vectorsearch
 

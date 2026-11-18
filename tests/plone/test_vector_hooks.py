@@ -289,3 +289,35 @@ def test_failed_after_apply_marks_the_chunks_missed(
         for batch, result in vectorize.missed_batches
     )
     assert rig.worker.status().last_error == "ValueError"
+
+
+def test_chunk_rows_after_apply_wrote_reach_maintenance(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ACL-only updates one at a time: no embedding, so nothing but
+    # after_apply's own writes tells that the chunks table needs upkeep.
+    from collective.lancedb.indexing.plone import PloneSession
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+    chunks = chunks_table_name(site_id_of(rig.portal))
+    rig.backend.ensure_chunks_table(chunks, 4)
+    monkeypatch.setattr(
+        PloneSession, "upkeep_settings", lambda self: UpkeepSettings(optimize_writes=3)
+    )
+    vectorize.apply_written = {chunks: 1}
+    maintained: list[Any] = []
+    original = rig.backend.maintain
+
+    def maintain(table: Any, policy: Any, **kwargs: Any) -> Any:
+        maintained.append(table)
+        return original(table, policy, **kwargs)
+
+    rig.backend.maintain = maintain  # type: ignore[method-assign]
+    for _ in range(4):
+        transaction.begin()
+        rig.portal["doc1"].reindexObjectSecurity()
+        transaction.commit()
+        rig.tick()
+    assert chunks in maintained

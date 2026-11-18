@@ -114,9 +114,17 @@ profile makes the missing records) or cannot be read (the warning
 `manifest_broken`).
 
 The worker optimizes the table by itself after
-`collective.lancedb.optimize_rows` written rows, or when rows have waited
-outside the full-text indexes for an hour (the default), also on a site
-with no other work.
+`collective.lancedb.optimize_rows` written rows, after 150 writes, or when
+rows have waited outside the full-text indexes for an hour (the default),
+also on a site with no other work. Each write adds a small piece to the
+table (a fragment) until the next optimization joins them: written one
+document at a time, the rows stay far from `optimize_rows` while the
+fragments pile up, which is why the number of writes counts too. The
+chunks table of vector search is counted the same way, its permission
+changes and deletions included. The status page shows each table's
+`fragments`, and warns (`fragments_high`) when there are more than the
+writes that should have started an optimization: the optimization then
+does not run or does not finish (see its last result on the page).
 
 ## The site's tables
 
@@ -415,6 +423,16 @@ synthetic rows and 8,000 searches, the increase reached 864 MiB (see
 [compat/shared-backend.md](compat/shared-backend.md)). Watch the memory of
 the Zope processes and restart them from time to time; restarting a
 process loses nothing.
+
+The writer's memory also grows with the number of fragments of the tables
+it writes (see "Maintenance actions" above): each write reads the rows it
+replaces across all of them. A migration that saves one document per
+transaction, or permissions changed one document at a time, leaves one
+fragment per document until the next optimization, and memory taken this
+way is not given back to the system after the optimization. After such a
+migration, press **Optimize the table** on the status page; on a site
+where single writes are the rule, lower `collective.lancedb.optimize_rows`
+in the control panel so that optimizations come sooner.
 
 ## Backups
 

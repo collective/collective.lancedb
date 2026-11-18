@@ -31,15 +31,18 @@ class StandIn:
         self.report = NOTHING
         self.rebuilds: list[Any] = []
         self.apply_error: BaseException | None = None
+        #: What after_apply returns: chunk rows written per table.
+        self.apply_written: Any = None
         self.missed: list[tuple[Any, Any]] = []
         self.missed_batches: list[tuple[Any, Any]] = []
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
 
-    def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> None:
+    def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> Any:
         self.applied.append((site, batch, result))
         if self.apply_error is not None:
             raise self.apply_error
+        return self.apply_written
 
     def mark_missed(
         self,

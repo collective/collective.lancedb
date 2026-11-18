@@ -145,12 +145,14 @@ class SiteSession(Protocol):
 
     def after_apply(
         self, backend: LanceBackend, batch: WriteBatch, result: BatchResult
-    ) -> None:
+    ) -> Mapping[TableName, int] | None:
         """Right after a successful ``apply``, in the tick's transaction,
         before the work is completed (the place for writes that follow the
         documents, such as the chunks of vector search). It handles its
         own failures; only a ConflictError goes up, and the tick is
-        aborted like on any other conflict."""
+        aborted like on any other conflict. Returns the rows it wrote per
+        derived table (or None): counted for maintenance once the tick
+        committed."""
         ...
 
     def after_apply_failed(
@@ -349,6 +351,9 @@ class IndexWorker:
         self._last_duplicate_scan: DuplicateScan | None = None
         #: Keys to sweep after the commit of the site's tick.
         self._sweep_keys: list[tuple[int, int, str]] = []
+        #: Rows after_apply wrote to derived tables in the current site's
+        #: tick; counted for maintenance only once the tick committed.
+        self._apply_written: list[tuple[TableName, int]] = []
         self._blocked: str | None = None
         self._refused_at: float | None = None
         self._store: StoreReport | None = None
@@ -662,6 +667,7 @@ class IndexWorker:
             backend = self.backend_for(connection.root())
             with self.sites.open(connection, site_id) as session:
                 self._sweep_keys = []
+                self._apply_written = []
                 table = session.table
                 # Read again in every tick: nothing of an earlier tick is
                 # carried over (spec 02 15).
@@ -746,9 +752,10 @@ class IndexWorker:
             self._after_commit(
                 connection, manager, site_id, backend, table, rows, upkeep_settings
             )
-            # The other tables written after the commit (the chunks table):
-            # after the documents table, one table maintained per tick.
-            for other, other_rows in written.items():
+            # The other tables written in the tick (by after_apply) and
+            # after the commit (the chunks table): after the documents
+            # table, one table maintained per tick. Each entry is a write.
+            for other, other_rows in [*self._apply_written, *written.items()]:
                 if self._lease is None or self._halted:
                     break
                 self._after_commit(
@@ -1100,7 +1107,7 @@ class IndexWorker:
         self._check_write_time(self.clock())
         savepoint = manager.savepoint()
         try:
-            session.after_apply(backend, batch, result)
+            derived = session.after_apply(backend, batch, result)
         except ConflictError:
             raise
         except Exception as exc:
@@ -1123,6 +1130,10 @@ class IndexWorker:
                 logger.exception("the site's after_apply_failed failed")
                 self._counters.last_error = type(again).__name__
                 raise _Abort from again
+            return
+        for table, rows in (derived or {}).items():
+            if rows > 0:
+                self._apply_written.append((table, rows))
 
     def _sweep(
         self,
@@ -1173,7 +1184,12 @@ class IndexWorker:
     ) -> None:
         now = self.clock()
         if not self.upkeep.seeded(table) and self._table_exists(backend, table, now):
-            self.upkeep.seed(table, backend.unindexed_rows(table), now=now)
+            self.upkeep.seed(
+                table,
+                backend.unindexed_rows(table),
+                now=now,
+                fragments=backend.fragment_count(table),
+            )
         else:
             self.upkeep.note_written(table, rows, now=now)
         if (
