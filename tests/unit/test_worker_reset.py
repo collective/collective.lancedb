@@ -924,3 +924,25 @@ def test_upkeep_settings_are_read_every_tick(
     world.save("/a", "u2")
     worker.tick()  # the saved setting is read in this tick
     assert backend.unindexed_rows(TABLE) == 0
+
+
+def test_held_site_does_not_advance_build_cursor(
+    world: World,  # noqa: F811
+    backend: Recording,
+) -> None:
+    uids = put_docs(world, "/a", 3)
+    request_build(world, "/a")
+    mark(world, held="rebuild")
+    worker = world.worker()
+    for _ in range(3):
+        worker.tick()
+    outbox = site(world)["outbox"]
+    progress = outbox.build_progress()
+    assert progress is not None and progress.done == 0
+    assert outbox.build_cursor() is None
+    assert backend.applied == []
+    mark(world, held=None)  # the switch is done
+    for _ in range(3):
+        worker.tick()
+    assert site(world)["outbox"].build_progress() is None
+    assert set(world.rows("/a", *uids)) == set(uids)

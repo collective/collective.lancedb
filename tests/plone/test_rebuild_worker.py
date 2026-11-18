@@ -296,3 +296,34 @@ def test_after_commit_is_true_only_when_the_rebuild_made_a_step(rig: Rig) -> Non
     assert run(lease_ok=True) is True  # the new table was made
     assert rebuild_record(rig)["table_ready"]
     transaction.abort()
+
+
+def test_other_sites_keep_working_while_one_is_held(rig: Rig, functional: Any) -> None:
+    from Products.CMFPlone.factory import addPloneSite
+    from zope.component.hooks import getSite
+    from zope.component.hooks import setSite
+
+    previous = getSite()
+    with use_settings(rig.settings):  # the profile is applied by a writer
+        other = addPloneSite(
+            functional["app"],
+            "other",
+            setup_content=False,
+            extension_ids=(
+                "plone.app.contenttypes:default",
+                "collective.lancedb:default",
+            ),
+        )
+    setSite(other)
+    api.content.create(container=other, type="Document", id="o0", title="Other")
+    setSite(previous)
+    transaction.commit()
+    uid = other["o0"].UID()
+    rig.start()  # holds writes of /plone only
+    edit(rig, "doc0", "During")
+    rig.tick(3)
+    # /plone waits; /other is written all along.
+    assert get_outbox(rig.portal).count_states()["pending"] == 1
+    assert get_outbox(other).count_states()["pending"] == 0
+    assert uid in rig.uids_in(manifest.active_table(other))
+    assert manifest.writes_held(other) is None
