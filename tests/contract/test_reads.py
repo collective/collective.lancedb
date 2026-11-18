@@ -160,3 +160,14 @@ def test_fragment_count_of_a_missing_table(harness: Any) -> None:
 
     with pytest.raises(TableMissing):
         harness.backend.fragment_count(TableName("documents__nowhere"))
+
+
+def test_a_delete_of_nothing_adds_no_fragment(harness: Any) -> None:
+    # The table's version moves, but no fragment (nor deletion file) is
+    # left: the maintenance schedule counts writes of at least one row
+    # only (spec 03 r1.9 5.1; measured on lancedb 0.41).
+    backend, table = harness.backend, harness.table
+    harness.write(harness.record("u1"))
+    before = backend.fragment_count(table)
+    assert backend.delete_rows(table, ["nobody"]) == 0
+    assert backend.fragment_count(table) == before
