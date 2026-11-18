@@ -13,17 +13,32 @@ This module imports neither Plone nor LanceDB.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 from typing import Generic
 
+from ZODB.POSException import ConflictError
+
 from collective.lancedb import reasons
+from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.interfaces import LanceBackend
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.predicate import Tokens
+from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.models import UnknownModel
+from collective.lancedb.embedding.provider import EmbeddingInputTooLong
 from collective.lancedb.embedding.provider import EmbeddingUnavailable
 from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
+from collective.lancedb.security.acl import candidate_predicate
+from collective.lancedb.security.authorizer import AUTH_CHUNK
+from collective.lancedb.security.authorizer import MAX_CANDIDATES
+from collective.lancedb.security.authorizer import AuthorizedHit
+from collective.lancedb.security.authorizer import FinalAuthorizer
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -31,6 +46,7 @@ from collective.lancedb.text.ast import TextQuery
 from collective.lancedb.text.ast import positive_leaves
 from collective.lancedb.vector.hybrid import H
 from collective.lancedb.vector.hybrid import fuse
+from collective.lancedb.vector.search import collect_vector
 
 #: ``offset + limit`` may not go beyond this in vector and hybrid mode.
 MAX_DEPTH = 100
@@ -168,3 +184,183 @@ def search_provider(site: Any) -> tuple[str | None, Any]:
     except EmbeddingUnavailable as exc:
         return exc.reason, None
     return None, provider
+
+
+# -- the ranked hits ------------------------------------------------------------------
+
+#: The modes answered here.
+VECTOR = "vector"
+HYBRID = "hybrid"
+
+
+class RankingRefused(Exception):
+    """A vector or hybrid search cannot be answered; ``reason`` says why."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class RankedHits:
+    #: Authorized hits, best first; at most ``DEPTH``.
+    hits: tuple[AuthorizedHit, ...]
+    #: uid -> where its nearest chunk is in the body, for the hits that
+    #: only the vector side found. The others get their snippet from the
+    #: matching words.
+    spans: Mapping[str, tuple[int, int]]
+    #: A side ran short of hits without having read everything.
+    truncated: bool
+
+
+def rank_candidates(
+    backend: LanceBackend,
+    authorizer: FinalAuthorizer,
+    *,
+    documents: TableName,
+    chunks: TableName,
+    site_id: str,
+    tokens: Tokens,
+    mode: str,
+    node: TextQuery,
+    filters: Mapping[str, Any],
+    provider: Any,
+) -> RankedHits:
+    """The ranked hits of a vector or hybrid search for ``node``.
+
+    Both sides are read with the user's ACL tokens and every hit went
+    through the final authorization. Raises ``RankingRefused`` with the
+    reason when the search cannot be answered: a hybrid search is never
+    answered from one side alone.
+    """
+    if mode not in (VECTOR, HYBRID):
+        raise ValueError(f"not a vector mode: {mode!r}")
+    if has_negation(node):
+        # A word cannot be excluded by meaning.
+        raise RankingRefused(reasons.UNSUPPORTED_SYNTAX)
+    try:
+        query = provider.embed_query(vector_text(node))
+    except ConflictError:
+        raise
+    except EmbeddingInputTooLong as exc:
+        raise RankingRefused(reasons.QUERY_TOO_LONG) from exc
+    except EmbeddingUnavailable as exc:
+        raise RankingRefused(exc.reason) from exc
+    except Exception as exc:
+        raise RankingRefused(reasons.EMBEDDING_UNAVAILABLE) from exc
+    predicate = candidate_predicate(site_id, tokens)
+    try:
+        found = collect_vector(
+            backend,
+            authorizer,
+            chunks,
+            predicate,
+            query=query,
+            filters=filters,
+            wanted=DEPTH,
+        )
+        vector = Side(found.hits, found.truncated)
+        if mode == VECTOR:
+            ranking = rank_vector(vector)
+            keyword_uids: frozenset[str] = frozenset()
+        else:
+            keyword = _keyword_side(
+                backend, authorizer, documents, predicate, node, filters
+            )
+            ranking = rank_hybrid(keyword, vector)
+            keyword_uids = frozenset(hit.uid for hit in keyword.hits)
+    except ConflictError:
+        raise
+    except BackendError as exc:
+        raise RankingRefused(reasons.reason_for_error(exc)) from exc
+    return RankedHits(
+        hits=ranking.hits,
+        spans=MappingProxyType(
+            {
+                hit.uid: found.spans[hit.uid]
+                for hit in ranking.hits
+                if hit.uid not in keyword_uids and hit.uid in found.spans
+            }
+        ),
+        truncated=ranking.truncated,
+    )
+
+
+def _keyword_side(
+    backend: LanceBackend,
+    authorizer: FinalAuthorizer,
+    documents: TableName,
+    predicate: Any,
+    node: TextQuery,
+    filters: Mapping[str, Any],
+) -> Side[AuthorizedHit]:
+    """The authorized keyword matches, best first, up to ``DEPTH``.
+
+    The matches are the index path's own. They are authorized a page at a
+    time until there are enough, none are left, or as many were asked of
+    the catalog as one search may ask.
+    """
+    result = backend.match_uids(documents, predicate, node)
+    if not result.complete:
+        raise RankingRefused(result.reason or reasons.INCOMPLETE)
+    ranked = sorted(result.ranks, key=lambda uid: (result.ranks[uid], uid))
+    hits: list[AuthorizedHit] = []
+    asked = 0
+    while asked < min(len(ranked), MAX_CANDIDATES) and len(hits) < DEPTH:
+        page = ranked[asked : min(asked + AUTH_CHUNK, MAX_CANDIDATES)]
+        hits.extend(authorizer.authorize(page, filters=filters))
+        asked += len(page)
+    return Side(hits[:DEPTH], truncated=len(hits) < DEPTH and asked < len(ranked))
+
+
+def ranked_hits(
+    handle: Any, catalog: Any, request: Any, parsed: Any, tokens: Tokens
+) -> RankedHits:
+    """The ranked hits for a search request in mode vector or hybrid.
+
+    ``handle`` is the site's search handle, ``request`` the service's
+    request and ``parsed`` its parsed text. When the search cannot be
+    answered the reason is declared and ``SearchUnavailable`` is raised;
+    it is never answered as a keyword search instead.
+    """
+    from Acquisition import aq_inner
+    from Acquisition import aq_parent
+
+    from collective.lancedb.declare import declare
+    from collective.lancedb.search.service import SearchUnavailable
+    from collective.lancedb.site import refresh_extra_table
+
+    def refuse(reason: str) -> SearchUnavailable:
+        declare(reason)
+        return SearchUnavailable(reason)
+
+    if has_negation(parsed.node):
+        raise refuse(reasons.UNSUPPORTED_SYNTAX)
+    site = aq_parent(aq_inner(catalog))
+    reason, provider = search_provider(site)
+    if reason is not None:
+        raise refuse(reason)
+    chunks = chunks_table_name(handle.site_id)
+    try:
+        # The writer publishes no version of the chunks table: this
+        # process's handle of it is brought up to date by time.
+        refresh_extra_table(handle, chunks)
+    except ConflictError:
+        raise
+    except BackendError as exc:
+        raise refuse(reasons.reason_for_error(exc)) from exc
+    try:
+        return rank_candidates(
+            handle.backend,
+            FinalAuthorizer(catalog),
+            documents=handle.table,
+            chunks=chunks,
+            site_id=handle.site_id,
+            tokens=tokens,
+            mode=request.mode,
+            node=parsed.node,
+            filters=request.filters,
+            provider=provider,
+        )
+    except RankingRefused as exc:
+        raise refuse(exc.reason) from exc
