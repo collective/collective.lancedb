@@ -417,3 +417,16 @@ def test_service_is_layer_bound(integration: Any) -> None:
         )
         is None
     )
+
+
+def test_site_root_hit_has_null_for_missing_metadata(site: Site) -> None:
+    # The site root is indexed too; its brain has no review state (the
+    # catalog's Missing.Value), which JSON cannot hold.
+    site.uids["root"] = site.portal.UID()
+    site.write_row("root", acl=("Anonymous",))
+    site.match("root", "pub2")
+    browser = get(site, "q=kumquat&snippet=0")
+    assert status(browser) == 200
+    items = body(browser)["items"]
+    root = next(item for item in items if item["UID"] == site.portal.UID())
+    assert root["review_state"] is None

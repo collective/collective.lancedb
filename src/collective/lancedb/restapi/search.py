@@ -147,11 +147,11 @@ class LanceSearchGet(Service):
         snippet = item.snippet
         return {
             "@id": brain.getURL(),
-            "@type": brain.portal_type,
+            "@type": _metadata(brain.portal_type),
             "UID": brain.UID,
-            "title": brain.Title,
-            "description": brain.Description,
-            "review_state": brain.review_state,
+            "title": _metadata(brain.Title),
+            "description": _metadata(brain.Description),
+            "review_state": _metadata(brain.review_state),
             "snippet": None
             if snippet is None
             else {
@@ -164,3 +164,11 @@ class LanceSearchGet(Service):
             },
             "snippet_unavailable": item.snippet_unavailable,
         }
+
+
+def _metadata(value: Any) -> Any:
+    """A catalog metadata value for JSON: the catalog's missing value (the
+    site root has no review state, for one) becomes null."""
+    from Missing import Value as MISSING
+
+    return None if value is MISSING else value
