@@ -84,3 +84,49 @@ def results(site: Any) -> dict[str, dict[str, Any]]:
 def last_result(site: Any) -> dict[str, Any] | None:
     found = _mapping(site).get(LAST)
     return None if found is None else dict(found)
+
+
+# -- in words, for the status page ------------------------------------------
+
+_DETAIL_WORDS: Mapping[str, str] = {
+    DONE: "done",
+    INTERRUPTED: "stopped before the end; ask again",
+    NOT_IN_THIS_VERSION: "not run by this version",
+    UNKNOWN_ACTION: "not an action this version knows",
+}
+
+
+def describe(action: str, shown: object, *, outcome_in: str = "") -> str:
+    """The line next to an action's button: a request still waiting (with
+    the seconds since it was asked), else the last result, in words.
+
+    ``shown`` is the status page's ``requests`` item (seconds already
+    computed); anything else gives an empty line. ``outcome_in`` names the
+    items where the outcome of a ``scheduled`` action shows.
+    """
+    from datetime import UTC
+    from datetime import datetime
+
+    if not isinstance(shown, Mapping):
+        return ""
+    waiting = shown.get("pending")
+    if isinstance(waiting, Mapping) and action in waiting:
+        seconds = int(float(waiting[action]))
+        return f"Asked {seconds} seconds ago; not taken by the indexing worker yet."
+    found = shown.get("results")
+    result = found.get(action) if isinstance(found, Mapping) else None
+    if not isinstance(result, Mapping):
+        return ""
+    at = datetime.fromtimestamp(float(result["at"]), UTC)
+    when = at.strftime("%Y-%m-%d %H:%M:%S UTC")
+    detail = str(result.get("detail", ""))
+    if detail == SCHEDULED:
+        words = f"Last: received and scheduled by the worker ({when})"
+        if outcome_in:
+            return f"{words}; whether it succeeded shows in {outcome_in}."
+        return f"{words}."
+    if detail in _DETAIL_WORDS:
+        return f"Last: {_DETAIL_WORDS[detail]} ({when})."
+    if result.get("ok"):
+        return f"Last: {detail or 'done'} ({when})."
+    return f"Last: failed, {detail} ({when})."

@@ -152,3 +152,22 @@ def test_unreadable_record_is_refused(site: Any, name: str) -> None:
     IAnnotations(site)[manifest.MANIFEST_KEY]["active"] = "not a number"
     with pytest.raises(actions.ActionRefused, match="manifest_broken"):
         actions.run(site, name, now=1.0)
+
+
+def test_confirmed_actions_explain_what_they_cost() -> None:
+    start = actions.ACTIONS["rebuild_start"].note
+    assert "not written to the index until the switch" in start
+    rollback = actions.ACTIONS["rollback"].note
+    assert "Index every document again" in rollback
+    for name, action in actions.ACTIONS.items():
+        if action.note:
+            assert action.confirm, name
+
+
+def test_scheduled_actions_name_where_their_outcome_shows() -> None:
+    # The worker records "scheduled" for these: the page says where to look.
+    for name in ("optimize", "scan_duplicates"):
+        assert actions.ACTIONS[name].outcome_in, name
+    for name, action in actions.ACTIONS.items():
+        if action.outcome_in:
+            assert action.runs == "worker", name

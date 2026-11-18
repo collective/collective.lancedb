@@ -59,6 +59,18 @@ SEGMENTS_HIGH = 50
 SETTINGS_PREFIX = "collective.lancedb"
 
 
+def held_note(value: object) -> str:
+    """The line the page shows while writing is paused (the ``writes_held``
+    item), or an empty one."""
+    if not isinstance(value, Mapping) or not value.get("reason"):
+        return ""
+    return (
+        f"Writing to the table is paused ({value['reason']}): saved documents"
+        " wait in the queue. Optimize the table is only scheduled; it runs"
+        " after the pause ends."
+    )
+
+
 @dataclass(frozen=True)
 class StatusReport:
     values: Mapping[str, object]

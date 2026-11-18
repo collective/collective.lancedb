@@ -88,3 +88,22 @@ def test_rebuild_cursor_is_not_shown(site: Any) -> None:
         "failed_reason": None,
     }
     assert "a-secret-uid" not in repr(collector.values)
+
+
+# -- the note shown while writing is paused ----------------------------------
+
+
+@pytest.mark.parametrize("reason", ["rebuild", "columns", "schema"])
+def test_held_note_says_optimize_waits(reason: str) -> None:
+    from collective.lancedb.maintenance.status import held_note
+
+    note = held_note({"reason": reason, "seconds": None})
+    assert f"Writing to the table is paused ({reason})" in note
+    assert "Optimize the table is only scheduled" in note
+
+
+@pytest.mark.parametrize("value", [None, {}, "rebuild", {"seconds": 3.0}])
+def test_no_held_note_when_writing(value: object) -> None:
+    from collective.lancedb.maintenance.status import held_note
+
+    assert held_note(value) == ""

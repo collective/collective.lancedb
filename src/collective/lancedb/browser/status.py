@@ -18,8 +18,11 @@ from Products.Five.browser import BrowserView
 from Products.Five.browser.pagetemplatefile import ViewPageTemplateFile
 
 from collective.lancedb.maintenance import actions
+from collective.lancedb.maintenance import requests
+from collective.lancedb.maintenance.actions import Action
 from collective.lancedb.maintenance.status import StatusReport
 from collective.lancedb.maintenance.status import collect_status
+from collective.lancedb.maintenance.status import held_note
 
 PERMISSION = "collective.lancedb: Manage search"
 
@@ -66,6 +69,19 @@ class StatusView(BrowserView):
             (key, json.dumps(value, indent=2, sort_keys=True, default=str))
             for key, value in self.report.values.items()
         ]
+
+    def held_note(self) -> str:
+        assert self.report is not None
+        return held_note(self.report.values.get("writes_held"))
+
+    def action_line(self, action: Action) -> str:
+        """The action's request still waiting, else its last result."""
+        assert self.report is not None
+        return requests.describe(
+            action.name,
+            self.report.values.get("requests"),
+            outcome_in=action.outcome_in,
+        )
 
     def installed(self) -> bool:
         return self.report is not None and bool(self.report.values.get("installed"))

@@ -41,6 +41,11 @@ class Action:
     runs: Runs
     #: Runs it (request) or records the request (worker); returns a message.
     runner: Callable[[Any, float], str]
+    #: Shown next to the confirmation: what the action costs.
+    note: str = ""
+    #: For an action the worker only schedules: the status items that show
+    #: whether it succeeded.
+    outcome_in: str = ""
 
 
 def _outbox(site: Any) -> Any:
@@ -179,13 +184,21 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
     {
         action.name: action
         for action in (
-            Action("optimize", "Optimize the table", False, "worker", _ask("optimize")),
+            Action(
+                "optimize",
+                "Optimize the table",
+                False,
+                "worker",
+                _ask("optimize"),
+                outcome_in="unindexed_rows, index_segments and published",
+            ),
             Action(
                 "scan_duplicates",
                 "Look for duplicated rows",
                 False,
                 "worker",
                 _ask("scan_duplicates"),
+                outcome_in="worker.last_duplicate_scan",
             ),
             Action(
                 "drop_unused",
@@ -218,6 +231,11 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 True,
                 "request",
                 _rebuild_start,
+                note=(
+                    "Saved documents, deletions and permission changes are"
+                    " not written to the index until the switch to the new"
+                    " table: they wait in the queue."
+                ),
             ),
             Action(
                 "rebuild_discard",
@@ -232,6 +250,10 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 True,
                 "request",
                 _rollback,
+                note=(
+                    "The previous table lacks the edits made since the switch:"
+                    " use Index every document again afterwards."
+                ),
             ),
             Action(
                 "drop_previous",

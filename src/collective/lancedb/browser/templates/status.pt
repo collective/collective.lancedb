@@ -15,6 +15,9 @@
   <tal:installed condition="view/installed">
     <section id="lancedb-warnings">
       <h2>Warnings</h2>
+      <p class="portalMessage warning" role="status"
+         tal:define="note view/held_note"
+         tal:condition="note" tal:content="note">paused</p>
       <p tal:condition="not: view/report/warnings">None.</p>
       <ul tal:condition="view/report/warnings">
         <li tal:repeat="code view/report/warnings">
@@ -55,6 +58,11 @@
         <button type="submit" class="btn btn-secondary"
                 tal:content="action/title">action</button>
         <small tal:condition="python: action.runs == 'worker'">(run by the indexing worker)</small>
+        <p class="discreet" tal:condition="action/note"
+           tal:content="action/note">what it costs</p>
+        <p class="discreet"
+           tal:define="line python: view.action_line(action)"
+           tal:condition="line" tal:content="line">last result</p>
       </form>
     </section>
   </tal:installed>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -131,3 +132,52 @@ def test_no_writer_pair_before_the_store_is_bound(site: Site) -> None:
     report = status.collect_status(site.portal)
     assert report.values["pair"]["writer"] is None
     assert "pair_differs_from_writer" not in report.warnings
+
+
+def test_paused_writing_is_explained(site: Site, tmp_path: Any) -> None:
+    from collective.lancedb.catalog.build_state import READY
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+    from collective.lancedb.maintenance import rebuild
+
+    from ..catalog.conftest import set_marker
+
+    assert "Writing to the table is paused" not in site.status().contents
+    set_marker(site.portal, READY, table_created=True)
+    with use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)):
+        rebuild.start(site.portal, now=1.0)
+    transaction.commit()
+    contents = site.status().contents
+    assert "Writing to the table is paused (rebuild)" in contents
+    assert "Optimize the table is only scheduled" in contents
+
+
+def test_each_button_shows_its_request_in_words(site: Site) -> None:
+    import time
+
+    from collective.lancedb.maintenance import requests
+
+    requests.request(site.portal, "optimize", now=time.time() - 5)
+    requests.record_result(
+        site.portal, "drop_unused", ok=True, detail=requests.DONE, now=time.time()
+    )
+    requests.record_result(
+        site.portal,
+        "scan_duplicates",
+        ok=True,
+        detail=requests.SCHEDULED,
+        now=time.time(),
+    )
+    transaction.commit()
+    contents = site.status().contents
+    assert "whether it succeeded shows in worker.last_duplicate_scan." in contents
+    # The seconds depend on how long the page took.
+    assert re.search(r"Asked [5-9] seconds ago; not taken by the indexing", contents)
+    assert "Last: done (" in contents
+
+
+def test_confirmed_actions_show_their_cost(site: Site) -> None:
+    contents = site.status().contents
+    assert "not written to the index until the switch" in contents
+    assert "use Index every document again afterwards" in contents
