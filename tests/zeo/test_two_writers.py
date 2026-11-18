@@ -253,16 +253,35 @@ def test_sigterm_hands_over_without_waiting_ttl(long_lease: Cluster) -> None:
 
 
 def test_sigkill_hands_over_after_expiry(short_lease: Cluster) -> None:
+    from collective.lancedb.indexing import lease
+
     cluster = short_lease
     cluster.start("a")
     assert cluster.wait_until(lambda: cluster.holding("a"), 30)
     cluster.start("b")
     time.sleep(1)
-    killed = time.time()
     os.kill(cluster.processes["a"].pid, signal.SIGKILL)
-    assert cluster.wait_until(lambda: cluster.holding("b"), 15)
-    taken = cluster.holding("b")[0] - killed
-    assert taken >= cluster.ttl - 1  # not before the lease expired
+    cluster.processes["a"].wait(15)
+    # a cannot extend its lease any more: the record says until when it
+    # held it. (When a had stopped for a while before the kill, b may hold
+    # it already; then a's last lease is the one a logged last.)
+    db = connect(cluster.address)
+    try:
+        held = lease.read(db)
+    finally:
+        db.close()
+    a_leases = cluster.leases("a")
+    assert a_leases
+    a_until = a_leases[-1][1]
+    if held is not None and held.acquired_at == a_leases[-1][0]:
+        a_until = max(a_until, held.until)
+    assert cluster.wait_until(lambda: cluster.leases("b"), 15)
+    b_taken = cluster.leases("b")[0][0]
+    # Taken over strictly after a's lease expired, with no margin: not a
+    # guess from the time of the kill (a extends its lease only when less
+    # than two thirds of it are left, so at the kill as little as that, or
+    # less on a loaded machine, may be left).
+    assert b_taken > a_until, (a_leases, held, cluster.leases("b"))
 
 
 def test_all_jobs_written_once_no_duplicates(short_lease: Cluster) -> None:
