@@ -206,8 +206,14 @@ def test_vector_modes_without_the_extra_are_not_installed(
 
 
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
-def test_vector_modes_turned_off_are_disabled(anonymous: Site, mode: str) -> None:
-    # The setting is off by default; keyword search is not asked instead.
+def test_vector_modes_turned_off_are_disabled(
+    anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import vectorize
+
+    # With the extra (whether this environment has it or not), the setting
+    # is what refuses: off by default. Keyword search is not asked instead.
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: True)
     anonymous.match("pub2")
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)

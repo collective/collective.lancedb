@@ -217,7 +217,14 @@ def test_filter_value_shapes(site: Site, query: str) -> None:
 
 
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
-def test_vector_mode_turned_off_gives_501(site: Site, mode: str) -> None:
+def test_vector_mode_turned_off_gives_501(
+    site: Site, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import vectorize
+
+    # With the extra, whether this environment has it or not: the setting
+    # (off by default) is what refuses.
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: True)
     site.match("pub2")
     browser = get(site, f"q=kumquat&mode={mode}")
     assert status(browser) == 501
