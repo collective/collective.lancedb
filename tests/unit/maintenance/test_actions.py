@@ -23,6 +23,7 @@ EXPECTED = {
     "rebuild_discard": (False, "request"),
     "rollback": (True, "request"),
     "vector_retry_failed": (False, "request"),
+    "vector_rebuild": (True, "worker"),
 }
 
 
@@ -34,7 +35,12 @@ def test_every_action_has_runner_and_confirm_flag() -> None:
         assert action.name == name
         assert callable(action.runner)
         assert action.title
-    assert {"optimize", "scan_duplicates", "drop_unused"} == actions.WORKER_ACTIONS
+    assert {
+        "optimize",
+        "scan_duplicates",
+        "drop_unused",
+        "vector_rebuild",
+    } == actions.WORKER_ACTIONS
     assert not set(actions.LATER) & set(actions.ACTIONS)
 
 
@@ -189,3 +195,13 @@ def test_vector_retry_failed_runs_in_the_request(site: Any) -> None:
     assert set(record.pending) == {"u1", "u2"}
     # Run in the request: nothing is asked of the worker.
     assert requests.pending(site) == {}
+
+
+def test_vector_rebuild_is_asked_of_the_worker_and_says_what_it_costs(
+    site: Any,
+) -> None:
+    action = actions.ACTIONS["vector_rebuild"]
+    assert "chunks_not_built" in action.note
+    assert "vector.state" in action.outcome_in
+    assert "asked" in actions.run(site, "vector_rebuild", now=3.0)
+    assert requests.pending(site) == {"vector_rebuild": 3.0}

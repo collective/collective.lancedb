@@ -96,6 +96,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Discard the rebuild** | Forgets a rebuild, running or failed. Its table is left for **Delete tables no longer used**. | no |
 | **Go back to the previous table** | Makes the table kept after the last switch the current one again. | yes |
 | **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
+| **Build the vectors again** | Asks the worker to empty the vectors table and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
 
 Next to each button, the page shows a request the worker has not taken
 yet, or the last result, in words; see

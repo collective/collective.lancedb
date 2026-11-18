@@ -264,6 +264,18 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 ),
             ),
             Action(
+                "vector_rebuild",
+                "Build the vectors again",
+                True,
+                "worker",
+                _ask("vector_rebuild"),
+                note=(
+                    "Every document is embedded again: vector and hybrid"
+                    " searches answer chunks_not_built until it is done."
+                ),
+                outcome_in="vector.state and vector.reset_pending",
+            ),
+            Action(
                 "vector_retry_failed",
                 "Retry failed embeddings",
                 False,
