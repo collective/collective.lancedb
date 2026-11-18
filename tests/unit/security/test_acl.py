@@ -14,6 +14,7 @@ from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.security.acl import KEY
 from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
+from collective.lancedb.security.acl import candidate_predicate
 from collective.lancedb.security.acl import display_predicate
 from collective.lancedb.security.acl import index_predicate
 from collective.lancedb.security.acl import read_tokens
@@ -125,3 +126,16 @@ def test_display_predicate_requires_tokens_and_uids() -> None:
         display_predicate(SITE, UNRESTRICTED, ["u1"])  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         display_predicate(SITE, tokens, [])
+
+
+def test_candidate_predicate_requires_tokens() -> None:
+    tokens = Tokens(("Anonymous", "user:x"))
+    # Vector and hybrid search: the ACL in LanceDB, the dates left to the
+    # final authorization.
+    assert candidate_predicate(SITE, tokens) == Predicate(SITE, tokens, ANY_TIME)
+    assert candidate_predicate(SITE, tokens).uids is None
+    for wrong in (UNRESTRICTED, NO_TOKENS, ("Anonymous",), None):
+        with pytest.raises(TypeError):
+            candidate_predicate(SITE, wrong)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        candidate_predicate("", tokens)

@@ -11,8 +11,8 @@ results of a trusted unrestricted caller by the current user.
 A value that cannot be read fails closed: the index answers nothing and
 says why, it never drops the prefilter.
 
-The two functions at the end are the only places of the search paths that
-build a ``Predicate``.
+The three functions at the end are the only places of the search paths
+that build a ``Predicate``.
 """
 
 from __future__ import annotations
@@ -108,3 +108,17 @@ def display_predicate(site_id: str, tokens: Tokens, uids: Sequence[str]) -> Pred
     if not uids:
         raise ValueError("no uids: nothing to read")
     return Predicate(site_id, tokens, ANY_TIME, uids=tuple(uids))
+
+
+def candidate_predicate(site_id: str, tokens: Tokens) -> Predicate:
+    """The predicate of the paths that start from LanceDB's candidates
+    (vector and hybrid search).
+
+    The ACL is applied in LanceDB, with the user's tokens only. The
+    publication dates are not: every candidate goes through the final
+    authorization, which checks them. Without tokens there is nothing to
+    ask LanceDB for: the caller answers nothing without calling it.
+    """
+    if not isinstance(tokens, Tokens):
+        raise TypeError("candidates are read with the user's tokens only")
+    return Predicate(site_id, tokens, ANY_TIME)
