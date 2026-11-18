@@ -82,6 +82,15 @@ class Vector:
     def embedded(self) -> int:
         return sum(len(texts) for kind, texts in self.model.calls if kind == "passages")
 
+    def chunk_acl(self, uid: str) -> set[tuple[str, ...]]:
+        """The ACL of each of the document's chunks, as sorted tuples."""
+        rows = self.rig.backend._tables[self.chunks].rows
+        return {
+            tuple(sorted(row["allowed_roles_and_users"]))
+            for row in rows
+            if row["uid"] == uid
+        }
+
     def chunk_generation(self, uid: str) -> str | None:
         return self.rig.backend.chunk_generations(self.chunks, [uid]).get(uid)
 
@@ -399,6 +408,11 @@ def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
     assert failed
     assert rig.worker.status().last_error == "RuntimeError"
     transaction.begin()
+    # A real ACL change: Plone makes allowedRolesAndUsers of the roles with
+    # Access contents information on the object.
+    rig.portal["doc1"].manage_permission(
+        "Access contents information", ("Manager", "Reviewer"), acquire=0
+    )
     rig.portal["doc1"].reindexObjectSecurity()
     transaction.commit()
     rig.tick()
@@ -416,3 +430,5 @@ def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
     # document.
     assert all("BODY_B_AFTER_EDIT" in text for text in texts)
     assert vector.chunk_generation(uid) == vector.document_generation(uid)
+    # The chunks carry the changed ACL, not the one before the change.
+    assert vector.chunk_acl(uid) == {("Manager", "Reviewer")}
