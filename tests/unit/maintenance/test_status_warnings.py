@@ -69,3 +69,22 @@ def test_plain_keeps_builtin_types_only() -> None:
 
     value = status.plain({"a": (Path("/x"), Role.WRITER, {1: frozenset({2})})})
     assert value == {"a": ["/x", "writer", {"1": [2]}]}
+
+
+def test_rebuild_cursor_is_not_shown(site: Any) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.maintenance import manifest
+
+    IAnnotations(site)[manifest.REBUILD_KEY].update(
+        {"seq": 2, "started_at": 1.0, "cursor": "a-secret-uid", "copied": 3}
+    )
+    collector = status._Collector(site, 5.0)
+    status._manifest_items(collector)
+    assert collector.values["rebuild"] == {
+        "seq": 2,
+        "started_at": 1.0,
+        "copied": 3,
+        "failed_reason": None,
+    }
+    assert "a-secret-uid" not in repr(collector.values)

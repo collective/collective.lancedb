@@ -32,10 +32,10 @@ user names.
 |---|---|
 | `manifest_missing` | The site has no record of the code that built its table (installed before the record existed, or never built). It is recorded at the end of the next build. |
 | `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`. |
-| `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; a rebuild (not yet available) or, for the text extraction alone, **Index every document again** brings it up to date. |
-| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. Use **Build the index again from empty**. |
+| `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; **Rebuild the index into a new table** or, for the text extraction alone, **Index every document again** brings it up to date. |
+| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. |
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
-| `rebuild_failed` | A rebuild stopped with an error. |
+| `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why). Writing goes on to the current table; **Discard the rebuild**, then start again. |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
 | `unverified_pair` | The installed lancedb and pylance versions are not a pair that was checked together, though each is in the supported range. |
 | `pair_out_of_range` | A version is outside the supported range; this process does not write. |
@@ -75,6 +75,9 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Mark the index ready** | Declares the index ready by hand (refused while a table is built from empty). | yes |
 | **Retry failed jobs** | Queues the failed jobs again, up to 1,000 at a time. | no |
 | **Stop keeping the previous table** | Forgets the table kept for going back after a rebuild. | yes |
+| **Rebuild the index into a new table** | Copies the current table into a new one and switches to it (see below). Saved documents wait until the switch. | yes |
+| **Discard the rebuild** | Forgets a rebuild, running or failed. Its table is left for **Delete tables no longer used**. | no |
+| **Go back to the previous table** | Makes the table kept after the last switch the current one again. | yes |
 
 The status page shows what the worker did with each request under
 `requests`. For optimizing and the duplicate scan it is `scheduled`: the
@@ -83,8 +86,52 @@ deleting unused tables it is `done`, `interrupted` (the worker lost its
 lease, was stopped or ran into a conflict; ask again), or the type of the
 error that stopped it.
 
-Not available yet: rebuilding into a new table while the current one
-keeps answering, and going back to the previous table.
+## Rebuilding into a new table
+
+A rebuild brings the table up to date after an upgrade that changed the
+index settings or the normalization (`rebuild_needed`). It copies the
+rows of the current table; documents are not read again. It also fixes
+`schema_mismatch` when `manifest.kind` is `columns`: the copy reads the
+document columns only, and the new table gets the code's columns. It is
+refused until the index is built, while a table is built from empty, and
+when `manifest.kind` is `schema` (use **Build the index again from empty**
+instead).
+
+While it runs:
+
+- The indexing worker copies the rows in uid order, 500 per round, into a
+  new numbered table, and optimizes the new table every 5,000 rows.
+- Searches answer from the current table, except when `manifest.kind` is
+  `columns`: then they return no results (`manifest_mismatch`) until the
+  switch.
+- Saved documents, deletions and permission changes are not written:
+  they wait in the queue (`writes_held` is `rebuild`, with the seconds
+  since the start). Results are still checked by the catalog, so a
+  document whose access was removed is not shown; new documents and
+  access granted appear after the switch.
+- Both tables are on disk.
+
+When every row is copied, the worker optimizes the new table and checks
+that it holds no rows outside the indexes and exactly the uids and
+generations of the current table (not only as many rows). Then it
+switches in one transaction: the new table answers, the old one is kept
+as the previous table, and the queued documents are written to the new
+table. Readers follow the switch through the ZODB.
+
+If a check or a step fails, the rebuild stops with `rebuild_failed`, and
+writing goes on to the current table. **Discard the rebuild** and start
+again. A worker that loses its lease in the middle does not fail the
+rebuild: the next one goes on from where it stopped.
+
+**Go back to the previous table** is refused while a rebuild is recorded
+(running or failed: discard it first) and when the previous table no
+longer exists. The table taken back did not receive the edits made since
+the switch: use **Index every document again** afterwards. It is not done
+by itself.
+
+Old tables are never deleted by themselves. **Stop keeping the previous
+table**, then **Delete tables no longer used**, removes the previous table;
+the latter also removes the tables of discarded rebuilds.
 
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, or when rows have waited
@@ -144,6 +191,4 @@ the repairs under `worker.duplicates_repaired`.
 
 ## Not yet
 
-- Rebuild into a new table, rollback, and cleaning up old tables after a
-  rebuild.
 - The disk space estimate and the segment counts of the full-text indexes.

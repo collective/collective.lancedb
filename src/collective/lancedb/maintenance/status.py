@@ -49,6 +49,8 @@ WARNINGS: frozenset[str] = frozenset(
         "role_none",
     }
 )
+#: What the status shows of a rebuild (spec 08 8.1).
+REBUILD_SHOWN = ("seq", "started_at", "copied", "failed_reason")
 #: Seconds after which an action asked for and not taken is a warning.
 REQUEST_WAIT = 60
 #: Segments of one index above which merging is overdue.
@@ -223,7 +225,10 @@ def _manifest_items(c: _Collector) -> None:
             "manifest_missing": drift.manifest_missing,
         }
     rebuild = dict(IAnnotations(c.site).get(manifest.REBUILD_KEY) or {})
-    c.values["rebuild"] = rebuild or None
+    # The cursor is a uid: never shown.
+    c.values["rebuild"] = (
+        {key: rebuild.get(key) for key in REBUILD_SHOWN} if rebuild else None
+    )
     if rebuild.get("failed_reason"):
         c.warn("rebuild_failed")
 

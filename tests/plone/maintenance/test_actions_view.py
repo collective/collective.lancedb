@@ -131,11 +131,49 @@ def test_drop_unused_needs_confirm_and_is_only_requested(site: Site) -> None:
     assert list(requests.pending(site.portal)) == ["drop_unused"]
 
 
-def test_rebuild_actions_are_not_offered_yet(site: Site) -> None:
+def test_rebuild_start_runs_in_the_request(site: Site, tmp_path: Any) -> None:
+    from collective.lancedb.backend import shared
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+
+    # The page shows the status, which would open this process's backend.
+    with (
+        use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)),
+        shared.use_backend(FakeBackend()),
+    ):
+        _start_and_discard(site)
+
+
+def _start_and_discard(site: Site) -> None:
+    from collective.lancedb.catalog.build_state import READY
+
+    from ..catalog.conftest import set_marker
+
     browser = site.post("rebuild_start", confirm="1")
-    assert browser.headers["status"].startswith("400")
+    assert "refused (the index is not built yet)" in browser.contents
     transaction.begin()
+    assert manifest.writes_held(site.portal) is None
+    set_marker(site.portal, READY, table_created=True)
+    transaction.commit()
+    browser = site.post("rebuild_start")
+    assert "tick the confirmation" in browser.contents
+    browser = site.post("rebuild_start", confirm="1")
+    assert "copied into table 2" in browser.contents
+    transaction.begin()
+    assert manifest.writes_held(site.portal) == "rebuild"
+    # Nothing is asked of the worker: the hold is the request.
     assert requests.pending(site.portal) == {}
+    browser = site.post("rebuild_discard")
+    assert "the rebuild is discarded" in browser.contents
+    transaction.begin()
+    assert manifest.writes_held(site.portal) is None
+
+
+def test_rollback_without_previous_is_refused(site: Site) -> None:
+    browser = site.post("rollback", confirm="1")
+    assert "refused (there is no previous table)" in browser.contents
 
 
 def test_refused_action_shows_the_reason(site: Site) -> None:

@@ -19,6 +19,9 @@ EXPECTED = {
     "mark_ready": (True, "request"),
     "requeue_dead": (False, "request"),
     "drop_previous": (True, "request"),
+    "rebuild_start": (True, "request"),
+    "rebuild_discard": (False, "request"),
+    "rollback": (True, "request"),
 }
 
 
@@ -34,7 +37,11 @@ def test_every_action_has_runner_and_confirm_flag() -> None:
     assert not set(actions.LATER) & set(actions.ACTIONS)
 
 
-@pytest.mark.parametrize("name", ["", "rebuild_start", "OPTIMIZE", None, ["optimize"]])
+def test_no_action_is_left_in_later() -> None:
+    assert actions.LATER == ()
+
+
+@pytest.mark.parametrize("name", ["", "rebuild", "OPTIMIZE", None, ["optimize"]])
 def test_unknown_action_is_rejected(name: Any) -> None:
     with pytest.raises(actions.UnknownAction):
         actions.get(name)
@@ -59,3 +66,70 @@ def test_drop_previous_needs_a_previous_table(site: Any) -> None:
     actions.run(site, "drop_previous", now=2.0)
     found = manifest.read(site)
     assert found is not None and found.previous == 0
+
+
+@pytest.fixture
+def ready(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
+    from collective.lancedb.catalog import build_store
+    from collective.lancedb.catalog.build_state import READY
+    from collective.lancedb.catalog.build_state import Marker
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+
+    monkeypatch.setattr(build_store, "load", lambda site: Marker(READY))
+    with use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)):
+        yield
+
+
+def test_rebuild_start_and_discard(site: Any, ready: Any) -> None:
+    from collective.lancedb.maintenance import manifest
+
+    assert "table 2" in actions.run(site, "rebuild_start", now=1.0)
+    assert manifest.writes_held(site) == "rebuild"
+    with pytest.raises(actions.ActionRefused, match="started already"):
+        actions.run(site, "rebuild_start", now=2.0)
+    assert "discarded" in actions.run(site, "rebuild_discard", now=3.0)
+    assert manifest.writes_held(site) is None
+    with pytest.raises(actions.ActionRefused, match="no rebuild was started"):
+        actions.run(site, "rebuild_discard", now=4.0)
+
+
+def test_rebuild_start_refused_says_why(
+    site: Any, ready: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.catalog import build_store
+    from collective.lancedb.catalog.build_state import Marker
+
+    monkeypatch.setattr(build_store, "load", lambda site: Marker("building"))
+    with pytest.raises(actions.ActionRefused, match="not built yet"):
+        actions.run(site, "rebuild_start", now=1.0)
+
+
+def test_rollback_uses_the_process_backend(
+    site: Any, ready: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend import shared
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.indexing.state import get_writer_state
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    monkeypatch.setattr(shared, "get_backend", lambda root: backend)
+    monkeypatch.setattr(
+        type(site), "_p_jar", type("Jar", (), {"root": lambda s: {}})(), raising=False
+    )
+    with pytest.raises(actions.ActionRefused, match="no previous table"):
+        actions.run(site, "rollback", now=1.0)
+    manifest.record_first_build(site)
+    manifest.record_switch(site, manifest.allocate_seq(site), now=1.0)
+    with pytest.raises(actions.ActionRefused, match="no longer exists"):
+        actions.run(site, "rollback", now=2.0)
+    backend.ensure_table(manifest.previous_table(site))
+    message = actions.run(site, "rollback", now=3.0)
+    assert "table 1 answers again" in message
+    assert "index every document again" in message
+    assert manifest.read(site).active == 1
+    state = get_writer_state(site)
+    assert state is not None
+    assert state.published() is not None

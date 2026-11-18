@@ -41,11 +41,11 @@ def test_site_administrator_sees_status(site: Site) -> None:
         "build_restart",
         "mark_ready",
         "requeue_dead",
+        "rebuild_start",
+        "rebuild_discard",
+        "rollback",
     ):
         assert f'value="{action}"' in browser.contents
-    # Nobody would run these yet: no button.
-    for action in ("rebuild_start", "rollback"):
-        assert f'value="{action}"' not in browser.contents
 
 
 def test_unreadable_item_does_not_break_the_page(

@@ -96,6 +96,70 @@ def _requeue_dead(site: Any, now: float) -> str:
     return f"{count} failed jobs are queued again"
 
 
+_REFUSALS = {
+    "role_none": "this process has the role none",
+    "not_ready": "the index is not built yet",
+    "fresh_pending": "the index is being built again from empty",
+    "schema_mismatch": "the table cannot be copied: build the index again from empty",
+    "no_rebuild": "no rebuild was started",
+    "no_previous": "there is no previous table",
+    "rebuild_in_progress": "a rebuild was started: discard it first",
+    "previous_table_missing": "the previous table no longer exists",
+}
+
+
+def _refused(exc: Exception) -> ActionRefused:
+    reason = getattr(exc, "reason", "")
+    return ActionRefused(_REFUSALS.get(reason, reason))
+
+
+def _rebuild_start(site: Any, now: float) -> str:
+    from collective.lancedb.maintenance import rebuild
+
+    try:
+        seq = rebuild.start(site, now=now)
+    except rebuild.RebuildInProgress:
+        raise ActionRefused(
+            "a rebuild was started already (discard a failed one first)"
+        ) from None
+    except rebuild.RebuildRefused as exc:
+        raise _refused(exc) from None
+    return f"the index is copied into table {seq}; edits are written after the switch"
+
+
+def _rebuild_discard(site: Any, now: float) -> str:
+    from collective.lancedb.maintenance import rebuild
+
+    try:
+        rebuild.discard(site)
+    except rebuild.RebuildRefused as exc:
+        raise _refused(exc) from None
+    return "the rebuild is discarded; its table is no longer used"
+
+
+def _rollback(site: Any, now: float) -> str:
+    from collective.lancedb.backend.errors import BackendError
+    from collective.lancedb.backend.shared import get_backend
+    from collective.lancedb.indexing.state import ensure_writer_state
+    from collective.lancedb.maintenance import rebuild
+
+    try:
+        # Refusals the ZODB answers come first: they need no backend.
+        rebuild.check_rollback(site)
+        backend = get_backend(site._p_jar.root())
+        seq = rebuild.rollback(site, backend, ensure_writer_state(site), now=now)
+    except rebuild.RebuildRefused as exc:
+        raise _refused(exc) from None
+    except BackendError as exc:
+        raise ActionRefused(
+            f"the tables cannot be read ({type(exc).__name__})"
+        ) from None
+    return (
+        f"table {seq} answers again; it lacks the edits made since the switch: "
+        "index every document again"
+    )
+
+
 def _drop_previous(site: Any, now: float) -> str:
     found = manifest.read(site)
     if found is None or found.previous == 0:
@@ -142,6 +206,27 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 "requeue_dead", "Retry failed jobs", False, "request", _requeue_dead
             ),
             Action(
+                "rebuild_start",
+                "Rebuild the index into a new table",
+                True,
+                "request",
+                _rebuild_start,
+            ),
+            Action(
+                "rebuild_discard",
+                "Discard the rebuild",
+                False,
+                "request",
+                _rebuild_discard,
+            ),
+            Action(
+                "rollback",
+                "Go back to the previous table",
+                True,
+                "request",
+                _rollback,
+            ),
+            Action(
                 "drop_previous",
                 "Stop keeping the previous table",
                 True,
@@ -153,12 +238,8 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
 )
 #: The actions the worker runs; the worker takes these names only.
 WORKER_ACTIONS = frozenset(name for name, a in ACTIONS.items() if a.runs == "worker")
-#: Actions not offered yet: those of the rebuild, added with it.
-LATER = (
-    "rebuild_start",
-    "rebuild_discard",
-    "rollback",
-)
+#: Actions not offered yet (their module is not there yet).
+LATER: tuple[str, ...] = ()
 
 
 def get(name: str) -> Action:

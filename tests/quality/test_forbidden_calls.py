@@ -94,6 +94,35 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.backend.fake",
         "collective.lancedb.search.service",
     },
+    # The writer's read of whole rows (text included) is for copying a table
+    # in a rebuild only; searches read text through fetch_texts.
+    "read_records": {
+        "collective.lancedb.backend.interfaces",
+        "collective.lancedb.backend.embedded",
+        "collective.lancedb.backend.readonly",
+        "collective.lancedb.backend.fake",
+        "collective.lancedb.maintenance.rebuild",
+    },
+    # Keeping no old version is only for a table nobody reads yet.
+    "allow_zero_retention": {
+        "collective.lancedb.backend.records",
+        "collective.lancedb.backend.maintenance",
+        "collective.lancedb.maintenance.rebuild",
+    },
+    # The table numbers change in the maintenance package only.
+    **{
+        name: {
+            "collective.lancedb.maintenance.rebuild",
+            "collective.lancedb.maintenance.actions",
+            "collective.lancedb.maintenance.manifest",
+        }
+        for name in (
+            "record_switch",
+            "record_rollback",
+            "record_restart",
+            "allocate_seq",
+        )
+    },
     # Physical deletion leaves no tombstone; ordinary deletes are tombstones.
     "delete_rows": {
         "collective.lancedb.backend.interfaces",
