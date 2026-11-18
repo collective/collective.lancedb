@@ -50,6 +50,23 @@ def new_record() -> PersistentMapping[str, Any]:
     )
 
 
+def state_of(site: Any, *, create: bool = False) -> VectorState | None:
+    """The vector state of ``site``; None when the site has no record.
+
+    A site gets its record the first time vector search is turned on for
+    it (``create=True``); until then nothing is kept for it.
+    """
+    from zope.annotation.interfaces import IAnnotations
+
+    annotations = IAnnotations(site)
+    record = annotations.get(KEY)
+    if record is None:
+        if not create:
+            return None
+        record = annotations[KEY] = new_record()
+    return VectorState(record)
+
+
 class VectorState:
     """Reads and writes one site's record.
 
@@ -111,7 +128,9 @@ class VectorState:
 
     @property
     def truncated_docs(self) -> int:
-        """Documents that were cut at the chunk limit."""
+        """How often a document was cut at the chunk limit when it was
+        embedded, counted up since the record was made: a document embedded
+        again counts again. Not the number of documents cut at present."""
         return int(self._record["truncated_docs"])
 
     @property
@@ -198,6 +217,26 @@ class VectorState:
         """The scan reached the last document: the table may answer."""
         self._set("state", READY)
         self._set("cursor_uid", "")
+
+    def schedule_reset(self) -> None:
+        """A rebuild was accepted: the table is to be emptied and filled again.
+
+        Only the record changes here. Nothing is known about the vectors
+        any more, and what was pending or failed will be embedded anyway.
+        """
+        self._set("state", BUILDING)
+        self._set("contract", None)
+        self._set("cursor_uid", "")
+        self._set("reset_pending", True)
+        self.missed = False
+        for tree in (self.pending, self.failed):
+            if len(tree):
+                tree.clear()
+
+    def finish_reset(self, contract: EmbeddingContract, *, epoch: int | None) -> None:
+        """The table was emptied: it is filled from the first uid."""
+        self.start_building(contract, epoch=epoch)
+        self._set("reset_pending", False)
 
     def see_epoch(self, epoch: int | None) -> bool:
         """Note the epoch of the documents table; True when it changed.

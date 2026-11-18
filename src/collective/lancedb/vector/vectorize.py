@@ -14,6 +14,7 @@ waits.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -22,6 +23,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import islice
+from typing import Any
 from typing import Protocol
 
 from ZODB.POSException import ConflictError
@@ -36,13 +38,24 @@ from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Outcome
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.backend.schema import chunks_table_name
+from collective.lancedb.config import ConfigurationError
 from collective.lancedb.embedding.contract import EmbeddingContract
+from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.interfaces import Vector
+from collective.lancedb.embedding.models import DEFAULT_MODEL
+from collective.lancedb.embedding.models import UnknownModel
 from collective.lancedb.embedding.provider import BATCH_SIZE
+from collective.lancedb.embedding.provider import embedding_threads
+from collective.lancedb.embedding.provider import fastembed_available
+from collective.lancedb.embedding.provider import resolve_spec
+from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import BUILDING
+from collective.lancedb.vector.availability import embed_blocker
 from collective.lancedb.vector.chunker import split
 from collective.lancedb.vector.state import VectorState
+from collective.lancedb.vector.state import state_of
 
 #: Documents embedded in one tick.
 DOCS_PER_TICK = 8
@@ -620,3 +633,240 @@ def _write(
                 rows += single.rows_written
         return stale, rows, unwritten
     return set(result.skipped_stale), result.rows_written, set()
+
+
+# -- rebuilding the chunks table ----------------------------------------------------
+
+#: Details of a rebuild's result (the status page shows them).
+SCHEDULED = "scheduled"
+DONE = "done"
+
+
+def schedule_rebuild(state: VectorState, blocker: str | None) -> tuple[bool, str]:
+    """The first step of a rebuild: (ok, detail).
+
+    Refused while this process could not embed (``blocker``); a mismatch of
+    the model or an unfinished table is no reason to refuse, the rebuild
+    is the way out of both. Only the record is written: the chunks stay
+    until this step is committed, so a lost commit destroys nothing.
+    """
+    if blocker is not None:
+        return False, blocker
+    state.schedule_reset()
+    return True, SCHEDULED
+
+
+def finish_rebuild(
+    context: TickContext, backend: LanceBackend, *, lease_ok: Callable[[], bool]
+) -> tuple[bool, str] | None:
+    """The second step: empty the table for the configured model.
+
+    Runs in a later transaction than the first step, once that one is
+    committed. Returns (ok, detail), or None when there is nothing to
+    report: no rebuild is scheduled, or the lease is not held.
+
+    The lease may have moved since the first step, to a process that
+    cannot embed: then nothing is touched and the step waits. When this
+    step's commit is lost, the record still asks for it and it runs again,
+    emptying a table that is already empty.
+    """
+    state = context.state
+    if not state.reset_pending:
+        return None
+    if context.blocker is not None:
+        return False, context.blocker
+    if context.contract is None:
+        return False, reasons.EMBEDDING_UNAVAILABLE
+    if not lease_ok():
+        return None
+    backend.reset_chunks_table(context.chunks, context.contract.dimension)
+    state.finish_reset(context.contract, epoch=context.epoch)
+    return True, DONE
+
+
+# -- a site ---------------------------------------------------------------------------
+
+#: The registry prefix of the settings, and the action's name in the
+#: requests of the status page.
+_SETTINGS_PREFIX = "collective.lancedb"
+REBUILD_ACTION = "vector_rebuild"
+
+
+def _settings(site: Any) -> tuple[bool, str]:
+    """(vector search is turned on, the id of the configured model)."""
+    registry = getattr(site, "portal_registry", None)
+    records = getattr(registry, "records", {})
+
+    def value(name: str, default: Any) -> Any:
+        key = f"{_SETTINGS_PREFIX}.{name}"
+        return records[key].value if key in records else default
+
+    return bool(value("vector_enabled", False)), str(
+        value("vector_model", DEFAULT_MODEL) or DEFAULT_MODEL
+    )
+
+
+def _blocker(enabled: bool) -> str | None:
+    try:
+        threads = embedding_threads(os.environ)
+    except ConfigurationError:
+        # A value that is not a number: nothing is embedded with it.
+        threads = None
+    return embed_blocker(
+        installed=fastembed_available(), enabled=enabled, threads=threads
+    )
+
+
+def _context(site: Any, state: VectorState) -> TickContext:
+    from collective.lancedb.indexing.state import get_writer_state
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.site import active_table
+    from collective.lancedb.site import site_id_of
+
+    enabled, model_id = _settings(site)
+    blocker = _blocker(enabled)
+    try:
+        contract: EmbeddingContract | None = contract_of(resolve_spec(model_id))
+    except UnknownModel:
+        contract = None
+    provider: TickProvider | None = None
+    if blocker is None and contract is not None:
+        # The worker's way of loading: it may download the model.
+        provider = shared_provider(model_id, allow_download=True)
+    site_id = site_id_of(site)
+    return TickContext(
+        state=state,
+        site_id=site_id,
+        documents=active_table(site),
+        chunks=chunks_table_name(site_id),
+        writes_held=manifest.writes_held(site) is not None,
+        blocker=blocker,
+        contract=contract,
+        epoch=epoch_of(get_writer_state(site)),
+        provider=provider,
+    )
+
+
+def after_apply(
+    site: Any, backend: LanceBackend, batch: WriteBatch, result: BatchResult
+) -> None:
+    """``after_apply_changes`` for ``site`` (``SiteSession.after_apply``).
+
+    Does nothing for a site that never had vector search turned on.
+    """
+    from collective.lancedb.site import site_id_of
+
+    state = state_of(site)
+    if state is None:
+        return
+    after_apply_changes(
+        state, backend, chunks_table_name(site_id_of(site)), batch, result
+    )
+
+
+def tick(
+    site: Any,
+    backend: LanceBackend,
+    *,
+    now: float,
+    clock: Callable[[], float],
+    lease_ok: Callable[[], bool],
+    keepalive: Callable[[], AbstractContextManager[KeepAliveLike]],
+) -> VectorizeReport:
+    """One tick of embedding for ``site`` (in ``SiteSession.after_commit``).
+
+    A scheduled rebuild is finished here first, in its own tick: the table
+    is emptied and the embedding starts over with the next tick.
+    """
+    enabled, _ = _settings(site)
+    state = state_of(site, create=enabled)
+    if state is None:
+        # Never turned on: nothing is kept for the site.
+        return _report(unavailable=reasons.VECTOR_DISABLED)
+    context = _context(site, state)
+    if context.writes_held:
+        return _report()
+    if state.reset_pending:
+        outcome = finish_rebuild(context, backend, lease_ok=lease_ok)
+        if outcome is None:
+            return _report()
+        ok, detail = outcome
+        _record_rebuild(site, ok, detail, now)
+        if ok:
+            return _report(state_changed=True)
+        return _report(unavailable=detail)
+    return run_tick(
+        context, backend, clock=clock, lease_ok=lease_ok, keepalive=keepalive
+    )
+
+
+def _record_rebuild(site: Any, ok: bool, detail: str, now: float) -> None:
+    """Write the result of the rebuild's second step, unless it is the one
+    already recorded (a waiting step would write it again every tick)."""
+    from collective.lancedb.maintenance import requests
+
+    known = requests.results(site).get(REBUILD_ACTION)
+    if known is not None and (known["ok"], known["detail"]) == (ok, detail):
+        return
+    requests.record_result(site, REBUILD_ACTION, ok=ok, detail=detail, now=now)
+
+
+def request_rebuild(site: Any) -> tuple[bool, str]:
+    """The first step of the action ``vector_rebuild`` for ``site``.
+
+    Called by the worker when the action was asked for; the worker commits
+    and records the result. The table is emptied by a later tick.
+    """
+    enabled, _ = _settings(site)
+    blocker = _blocker(enabled)
+    if blocker is not None:
+        return False, blocker
+    state = state_of(site, create=True)
+    assert state is not None
+    return schedule_rebuild(state, None)
+
+
+def retry_failed(site: Any) -> int:
+    """The action ``vector_retry_failed``: make the given-up documents
+    pending again. Returns how many there were."""
+    state = state_of(site)
+    return 0 if state is None else state.retry_failed()
+
+
+def preload_site(site: Any) -> bool:
+    """Start loading the site's model in the background, if it can embed.
+
+    True when a load was started.
+    """
+    enabled, model_id = _settings(site)
+    if _blocker(enabled) is not None:
+        return False
+    try:
+        resolve_spec(model_id)
+    except UnknownModel:
+        return False
+    return shared_provider(model_id, allow_download=True).start_preload()
+
+
+def preload_if_enabled(db: Any) -> int:
+    """Start loading the models of every site that can embed.
+
+    For the worker's process, once after it started, in a thread of its
+    own: the first tick then finds the model loaded, or loading. Returns
+    the number of loads started. Nothing is written to the database.
+    """
+    import transaction
+
+    from collective.lancedb.indexing.plone import PloneSiteSource
+
+    source = PloneSiteSource()
+    started = 0
+    connection = db.open()
+    try:
+        for site_id in source.site_ids(connection):
+            with source.open(connection, site_id) as session:
+                started += preload_site(session.site)
+    finally:
+        transaction.abort()
+        connection.close()
+    return started
