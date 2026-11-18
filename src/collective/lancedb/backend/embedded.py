@@ -34,6 +34,7 @@ from collective.lancedb.backend.predicate import compile_predicate
 from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import MaintenancePolicy
@@ -42,12 +43,17 @@ from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import UidPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
+from collective.lancedb.backend.rows import SOURCE_COLUMNS
 from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import document_record
 from collective.lancedb.backend.rows import document_text
+from collective.lancedb.backend.rows import live_newest
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
+from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import table_schema
@@ -490,6 +496,50 @@ class EmbeddedBackend:
             truncated=len(duplicated) > limit,
             scanned_rows=len(uids),
         )
+
+    def read_records(
+        self,
+        table: TableName,
+        site_id: str,
+        *,
+        after_uid: str | None = None,
+        uids: Sequence[str] | None = None,
+        limit: int,
+    ) -> list[DocumentRecord]:
+        check_read_records(limit)
+        where = f"site_id = {quote_literal(site_id)}"
+        if after_uid is not None:
+            where += f" AND uid > {quote_literal(after_uid)}"
+        if uids is not None:
+            if not uids:
+                self._handle(table)
+                return []
+            where += f" AND {_uid_clause(uids)}"
+
+        def read(handle: Any) -> list[DocumentRecord]:
+            # The small columns first, to choose the uids; the text only for
+            # those. Both reads use one handle, so one version.
+            live = live_newest(self._rows(handle, where, _STATE_COLUMNS))
+            chosen = selected_uids(live, after_uid=after_uid, uids=uids)[:limit]
+            if not chosen:
+                return []
+            rows = self._rows(
+                handle,
+                f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
+                list(SOURCE_COLUMNS),
+            )
+            found = live_newest(rows)
+            return [document_record(found[uid]) for uid in chosen if uid in found]
+
+        return self._read(table, read)
+
+    def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
+        where = f"site_id = {quote_literal(site_id)}"
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _STATE_COLUMNS)
+        )
+        live = live_newest(rows)
+        return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
 
     def fetch_texts(
         self, table: TableName, predicate: Predicate, *, body_limit: int | None = None

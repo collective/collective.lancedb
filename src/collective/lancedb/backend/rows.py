@@ -8,9 +8,11 @@ batch's uids and carries out the plan.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 from typing import Any
@@ -25,6 +27,7 @@ from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import DERIVED_COLUMNS
+from collective.lancedb.backend.schema import DOCUMENTS_SCHEMA
 
 Row = dict[str, Any]
 
@@ -187,6 +190,67 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
             rows.append(document_row(item, when))
         outcomes[item.uid] = Outcome.WRITTEN
     return BatchPlan(outcomes=outcomes, rows=rows, repaired=repaired, cutoffs=cutoffs)
+
+
+#: The columns a record is written from; the derived columns are left out,
+#: so a table whose derived columns differ from the code's can be read.
+SOURCE_COLUMNS: tuple[str, ...] = tuple(DOCUMENTS_SCHEMA.names)
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
+
+
+def document_record(row: Row) -> DocumentRecord:
+    """The record a live row was written from."""
+    return DocumentRecord(
+        site_id=str(row["site_id"]),
+        uid=str(row["uid"]),
+        generation=str(row["generation"]),
+        title=str(row["title"]),
+        description=row["description"],
+        body=str(row["body"]),
+        filters=FilterColumns(
+            tuple(row["allowed_roles_and_users"] or ()),
+            _aware(row["effective"]),
+            _aware(row["expires"]),
+        ),
+    )
+
+
+def check_read_records(limit: int) -> None:
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+
+
+def selected_uids(
+    uids_in_table: Iterable[str],
+    *,
+    after_uid: str | None,
+    uids: Sequence[str] | None,
+) -> list[str]:
+    """The distinct uids a ``read_records`` call may return, in uid order."""
+    wanted = None if uids is None else set(uids)
+    return sorted(
+        {
+            uid
+            for uid in uids_in_table
+            if (after_uid is None or uid > after_uid)
+            and (wanted is None or uid in wanted)
+        }
+    )
+
+
+def live_newest(rows: Iterable[Row]) -> dict[str, Row]:
+    """uid -> its newest row, for the uids whose newest row is not a
+    tombstone (a duplicated uid counts once)."""
+    grouped: dict[str, list[Row]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["uid"]), []).append(row)
+    found = {uid: newest(group) for uid, group in grouped.items()}
+    return {uid: row for uid, row in found.items() if not row["is_deleted"]}
 
 
 def row_state(rows: Sequence[Row]) -> RowState:

@@ -27,6 +27,7 @@ from typing import runtime_checkable
 if TYPE_CHECKING:
     from collective.lancedb.backend.predicate import Predicate
     from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import DocumentRecord
     from collective.lancedb.backend.records import DocumentText
     from collective.lancedb.backend.records import DuplicateReport
     from collective.lancedb.backend.records import MaintenancePolicy
@@ -125,6 +126,33 @@ class LanceBackend(Protocol):
 
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
         """uids that have more than one row."""
+        ...
+
+    # -- reads: the writer's copy of a table ----------------------------------
+
+    def read_records(
+        self,
+        table: TableName,
+        site_id: str,
+        *,
+        after_uid: str | None = None,
+        uids: Sequence[str] | None = None,
+        limit: int,
+    ) -> list[DocumentRecord]:
+        """The live documents of ``site_id``, in uid order, at most ``limit``.
+
+        Not a search: no ``Predicate``, and only for copying a table into
+        another (a rebuild). ``after_uid`` starts after that uid; ``uids``
+        reads only those. Tombstones are left out, and a duplicated uid
+        comes once (its newest row). Only the source columns are read, so a
+        table whose derived columns differ from the code's can be read.
+        An empty list means nothing is left.
+        """
+        ...
+
+    def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
+        """(uid, generation) of every live document of ``site_id``, in uid
+        order: what a copy of the table must hold. No text."""
         ...
 
     # -- reads: text after authorization --------------------------------------

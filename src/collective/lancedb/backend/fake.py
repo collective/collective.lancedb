@@ -31,6 +31,7 @@ from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import predicate_matches
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import MaintenancePolicy
@@ -41,11 +42,15 @@ from collective.lancedb.backend.records import UidPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import document_record
 from collective.lancedb.backend.rows import document_text
+from collective.lancedb.backend.rows import live_newest
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_state
+from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
@@ -252,6 +257,26 @@ class FakeBackend:
             truncated=len(duplicated) > limit,
             scanned_rows=len(state.rows),
         )
+
+    def read_records(
+        self,
+        table: TableName,
+        site_id: str,
+        *,
+        after_uid: str | None = None,
+        uids: Sequence[str] | None = None,
+        limit: int,
+    ) -> list[DocumentRecord]:
+        check_read_records(limit)
+        rows = [row for row in self._table(table).rows if row["site_id"] == site_id]
+        live = live_newest(rows)
+        chosen = selected_uids(live, after_uid=after_uid, uids=uids)
+        return [document_record(live[uid]) for uid in chosen[:limit]]
+
+    def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
+        rows = [row for row in self._table(table).rows if row["site_id"] == site_id]
+        live = live_newest(rows)
+        return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
 
     def fetch_texts(
         self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
