@@ -5,6 +5,9 @@ the layer fixtures made by ``fixtures_factory``. Everything else is built
 from the layer resources (``portal``, ``request``) in the tests.
 """
 
+import importlib
+import sys
+from collections.abc import Callable
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -39,3 +42,47 @@ def file_db(tmp_path: Path) -> Iterator[Any]:
     db = DB(FileStorage(str(tmp_path / "Data.fs")))
     yield db
     db.close()
+
+
+def drifted_modules() -> list[str]:
+    """The add-on's modules that their package no longer names: a test took
+    a module out of sys.modules and imported it again, and its package kept
+    the new copy. Code that imports ``from package import module`` would
+    then use another module than the one tests patch."""
+    found = []
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith("collective.lancedb."):
+            continue
+        parent, _, child = name.rpartition(".")
+        package = sys.modules.get(parent)
+        if package is not None and getattr(package, child, module) is not module:
+            found.append(name)
+    return sorted(found)
+
+
+@pytest.fixture(autouse=True)
+def modules_stay_whole() -> Iterator[None]:
+    """After each test (and the undoing of its monkeypatch), every module of
+    the add-on is the one its package names."""
+    yield
+    drifted = drifted_modules()
+    assert not drifted, f"modules left out of step with their package: {drifted}"
+
+
+@pytest.fixture
+def reimport(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[Any]]:
+    """Import modules afresh for one test: they are taken out of sys.modules
+    and imported again, and both sys.modules and the attributes of their
+    packages are put back afterwards."""
+
+    def run(*names: str) -> list[Any]:
+        for name in names:
+            parent, _, child = name.rpartition(".")
+            package = sys.modules.get(parent)
+            if package is not None and hasattr(package, child):
+                # Recorded so that the undo gives the package its module back.
+                monkeypatch.setattr(package, child, getattr(package, child))
+            monkeypatch.delitem(sys.modules, name, raising=False)
+        return [importlib.import_module(name) for name in names]
+
+    return run

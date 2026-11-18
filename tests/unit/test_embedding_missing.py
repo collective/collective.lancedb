@@ -6,9 +6,9 @@ tests run, and mean the same, in every environment.
 
 from __future__ import annotations
 
-import importlib
 import sys
 import types
+from typing import Any
 
 import pytest
 
@@ -37,8 +37,9 @@ def no_library(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(provider_module, "_providers", {})
 
 
-def test_package_imports_without_fastembed(monkeypatch: pytest.MonkeyPatch) -> None:
-    names = [
+def test_package_imports_without_fastembed(reimport: Any) -> None:
+    # Imported afresh, and put back afterwards with their packages' names.
+    reimport(
         "collective.lancedb.embedding.interfaces",
         "collective.lancedb.embedding.models",
         "collective.lancedb.embedding.provider",
@@ -46,11 +47,7 @@ def test_package_imports_without_fastembed(monkeypatch: pytest.MonkeyPatch) -> N
         "collective.lancedb.vector.chunker",
         "collective.lancedb.vector.hybrid",
         "collective.lancedb.vector.service",
-    ]
-    for name in names:
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    for name in names:
-        importlib.import_module(name)
+    )
     assert all(sys.modules.get(name) is None for name in LIBRARY)
 
 

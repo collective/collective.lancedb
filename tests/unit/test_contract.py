@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import dataclasses
-import importlib
 import sys
+from typing import Any
 
 import pytest
 
@@ -62,15 +62,16 @@ def test_any_changed_field_is_model_mismatch(change: dict[str, object]) -> None:
     assert check(recorded, CURRENT) == "model_mismatch"
 
 
-def test_contract_needs_no_model_load(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_contract_needs_no_model_load(
+    monkeypatch: pytest.MonkeyPatch, reimport: Any
+) -> None:
     # With the embedding library impossible to import, the contract of the
     # configured model can still be made and compared.
     for name in ("fastembed", "onnxruntime", "tokenizers", "numpy"):
         monkeypatch.setitem(sys.modules, name, None)
-    for name in ("models", "contract"):
-        monkeypatch.delitem(sys.modules, f"collective.lancedb.embedding.{name}")
-    models = importlib.import_module("collective.lancedb.embedding.models")
-    contract = importlib.import_module("collective.lancedb.embedding.contract")
+    models, contract = reimport(
+        "collective.lancedb.embedding.models", "collective.lancedb.embedding.contract"
+    )
     made = contract.contract_of(models.spec_of(models.DEFAULT_MODEL))
     assert dataclasses.astuple(made) == dataclasses.astuple(CURRENT)
     assert contract.check(None, made) == "chunks_not_built"
