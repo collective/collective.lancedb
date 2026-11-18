@@ -59,6 +59,7 @@ WARNINGS: frozenset[str] = frozenset(
         "vectorize_failed",
         "vector_missed",
         "vector_backlog_stalled",
+        "vector_reembedding",
     }
 )
 #: What the status shows of a rebuild (spec 08 8.1).
@@ -450,6 +451,7 @@ def _vector_items(c: _Collector) -> None:
         "pending": None,
         "failed": None,
         "missed": None,
+        "distrusted": None,
         "backlog_stalled": False,
         "after_apply_failures": None,
         "last_error": None,
@@ -512,6 +514,9 @@ def _vector_items(c: _Collector) -> None:
             "pending": pending,
             "failed": failed,
             "missed": state.missed,
+            # What was written could not all be noted: every document is
+            # embedded again, whatever the generation of its chunks.
+            "distrusted": state.distrusted,
             "backlog_stalled": pending > 0 and blocker is not None,
             "after_apply_failures": state.after_apply_failures,
             "last_error": state.last_error,
@@ -524,6 +529,8 @@ def _vector_items(c: _Collector) -> None:
         c.warn("vectorize_failed")
     if state.missed:
         c.warn("vector_missed")
+    if state.distrusted:
+        c.warn("vector_reembedding")
     if shown["backlog_stalled"]:
         c.warn("vector_backlog_stalled")
     _vector_chunks(c, shown)

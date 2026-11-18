@@ -61,6 +61,7 @@ user names.
 | `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
 | `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed), or all embedded again (see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
+| `vector_reembedding` | Some documents written could not be noted for embedding (a failure while noting them): every document is being embedded again (`vector.distrusted`). It ends by itself when that pass is over. |
 
 ## After upgrading the add-on
 

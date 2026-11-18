@@ -207,6 +207,7 @@ is never loaded by the page):
 | `chunks` | Rows of the vectors table (0 before vector search ran once). |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
+| `distrusted` | Documents were written that could not be noted for embedding: every document is embedded again, whatever its vectors say, until that pass is over. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
 | `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
@@ -229,6 +230,7 @@ Warnings about the record are shown whenever the site has one:
 | `vectorize_failed` | Some documents were set aside after failed embeddings: **Retry failed embeddings**. |
 | `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again, or all embedded again. |
 | `vector_backlog_stalled` | Documents wait, but this process cannot embed (vector search is off, or the extra or the thread count is missing). |
+| `vector_reembedding` | Every document is being embedded again (`distrusted`), after a failure while noting what was written. It ends by itself. |
 
 ## When keeping the vectors in line fails
 
