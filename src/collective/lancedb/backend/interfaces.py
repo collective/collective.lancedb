@@ -128,6 +128,11 @@ class LanceBackend(Protocol):
         """Rows not yet in an index (the largest count over the indexes)."""
         ...
 
+    def fragment_count(self, table: TableName) -> int:
+        """The table's fragments: each write adds one, maintenance compacts
+        them (spec 01, spec 03 5.1). ``TableMissing`` without the table."""
+        ...
+
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
         """uids that have more than one row."""
         ...

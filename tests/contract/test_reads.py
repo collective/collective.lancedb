@@ -137,3 +137,26 @@ def test_maintain_without_callback_is_not_interrupted(harness: Any) -> None:
     )
     assert not report.interrupted
     assert not any(step.skipped for step in report.steps)
+
+
+def test_fragment_count_grows_by_one_per_write_and_drops_after_maintain(
+    harness: Any,
+) -> None:
+    # One row at a time leaves one fragment per write (spec 03 r1.9 5.1);
+    # maintenance compacts them.
+    backend, table = harness.backend, harness.table
+    harness.write(harness.record("u0"))
+    start = backend.fragment_count(table)
+    for number in range(1, 26):
+        harness.write(harness.record(f"u{number}"))
+    assert backend.fragment_count(table) == start + 25
+    backend.maintain(table, MaintenancePolicy(retention_seconds=900))
+    assert backend.fragment_count(table) == 1
+
+
+def test_fragment_count_of_a_missing_table(harness: Any) -> None:
+    from collective.lancedb.backend.errors import TableMissing
+    from collective.lancedb.backend.interfaces import TableName
+
+    with pytest.raises(TableMissing):
+        harness.backend.fragment_count(TableName("documents__nowhere"))

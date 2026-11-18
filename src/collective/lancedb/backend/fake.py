@@ -81,6 +81,8 @@ class _Table:
     rows: list[Row] = field(default_factory=list)
     version: int = 1
     unindexed: int = 0
+    #: As LanceDB: each write of rows adds one, compaction makes one.
+    fragments: int = 0
 
     def by_uid(self, uids: Sequence[str]) -> dict[str, list[Row]]:
         wanted = set(uids)
@@ -172,6 +174,7 @@ class FakeBackend:
             if plan.repaired:
                 state.rows.extend(dict(row) for row in plan.repaired)
                 state.version += 1
+                state.fragments += 1
                 state.unindexed += len(plan.repaired)
                 self._fail_point("repair_delete")
                 state.rows = [
@@ -189,6 +192,7 @@ class FakeBackend:
                 state.rows = [row for row in state.rows if row["uid"] not in written]
                 state.rows.extend(dict(row) for row in plan.rows)
                 state.version += 1
+                state.fragments += 1
                 state.unindexed += len(plan.rows)
             return BatchResult(
                 outcomes=plan.outcomes,
@@ -256,6 +260,9 @@ class FakeBackend:
 
     def count_rows(self, table: TableName) -> int:
         return len(self._table(table).rows)
+
+    def fragment_count(self, table: TableName) -> int:
+        return self._table(table).fragments
 
     def unindexed_rows(self, table: TableName) -> int:
         return self._table(table).unindexed
@@ -362,6 +369,7 @@ class FakeBackend:
                 state.rows = [row for row in state.rows if row["uid"] not in replaced]
                 state.rows.extend(plan.rows)
                 state.version += 1
+                state.fragments += 1
                 state.unindexed += len(plan.rows)
             return ChunkSetsResult(
                 rows_removed=removed,
@@ -396,6 +404,7 @@ class FakeBackend:
                     for row in state.rows
                 ]
                 state.version += 1
+                state.fragments += 1
             return len(changes)
 
     def chunk_generations(
@@ -464,6 +473,13 @@ class FakeBackend:
                 ran = name == "cleanup" or (name == "index" and state.unindexed > 0)
                 if name == "index" and ran:
                     state.unindexed = 0
+                    state.version += 1
+                if (
+                    name == "compact"
+                    and state.fragments > policy.compact_fragments_above
+                ):
+                    ran = True
+                    state.fragments = 1
                     state.version += 1
                 steps.append(StepResult(name, ran, False, 0.0, None))
             return MaintenanceReport(

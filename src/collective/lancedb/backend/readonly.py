@@ -42,6 +42,7 @@ TABLE_NAMES = frozenset(
         "name",
         "schema",
         "search",
+        "stats",
         "tokenize",
         "version",
     }

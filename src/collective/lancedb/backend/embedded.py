@@ -502,6 +502,13 @@ class EmbeddedBackend:
 
         return self._read(table, read)
 
+    def fragment_count(self, table: TableName) -> int:
+        # The table's own statistics: a read, allowed to readers too.
+        return self._read(
+            table,
+            lambda handle: int(handle.stats()["fragment_stats"]["num_fragments"]),
+        )
+
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
         def read(handle: Any) -> list[str]:
             column = handle.search().select(["uid"]).limit(None).to_arrow()["uid"]
