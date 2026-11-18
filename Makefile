@@ -177,6 +177,23 @@ check-forbidden: ## Check for content that must not be published (WORDS=<file> [
 	@test -n "$(WORDS)" || { echo "WORDS=<word list> is required" >&2; exit 2; }
 	@python3 scripts/check_forbidden.py --words "$(WORDS)" $(if $(ALLOW),--allow "$(ALLOW)") --history
 
+# --- Distribution -------------------------------------------------------------
+
+TWINE_VERSION := 6.1.0
+
+.PHONY: dist
+dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and check them
+	@test -z "$$(git status --porcelain)" || { echo "the tree has changes: build from a clean checkout" >&2; exit 2; }
+	@test ! -e dist || { echo "dist/ exists: run make clean first" >&2; exit 2; }
+	@$(UV) build --quiet --sdist --wheel --out-dir dist .
+	@python3 scripts/check_dist.py dist/*.tar.gz dist/*.whl
+	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
+
+.PHONY: smoke-wheel
+smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])
+	@test -n "$(WHEEL)" || { echo "WHEEL=<file> is required" >&2; exit 2; }
+	@UV="$(CURDIR)/$(UV)" bash scripts/smoke_wheel.sh "$(WHEEL)" "$(PLONE_VERSION)" "$(PYTHON_VERSION)" "$(EXTRAS)"
+
 .PHONY: ci
 ci: lint lock-check typecheck test ## Run the checks of one combination (CI also runs cooldown-check)
 
@@ -274,4 +291,4 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
-	@rm -rf .venv .series build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt
+	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt

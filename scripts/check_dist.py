@@ -1,0 +1,151 @@
+"""Check a built sdist and wheel before they are published.
+
+    python scripts/check_dist.py dist/<name>.tar.gz dist/<name>.whl
+
+- every file of the package that is not Python (ZCML, XML, page
+  templates, DTML, translations) is in both;
+- nothing of the development tree is (tests, probes, benchmarks, raw
+  measurements, local notes, series environments, pinned tools);
+- the wheel's metadata names the license, its file, the Python versions
+  and the ``vector`` extra.
+
+It prints the sha256 of both files, to compare with the files uploaded.
+Exit status 1 when a check fails. It reads the archives only; nothing is
+extracted.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import subprocess
+import sys
+import tarfile
+import zipfile
+from collections.abc import Iterable
+from email.parser import HeaderParser
+from pathlib import Path
+from pathlib import PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: Paths (relative to the project root) that must never be shipped.
+EXCLUDED = (
+    "tests/",
+    "bench/",
+    "probes/",
+    "docs/",
+    "scripts/",
+    "news/",
+    ".local/",
+    ".series/",
+    ".tools/",
+    ".github/",
+    ".venv/",
+)
+
+#: Header -> expected value (None: present with any value).
+METADATA: dict[str, str | None] = {
+    "License-Expression": "GPL-2.0-only",
+    "License-File": "LICENSE",
+    "Requires-Python": None,
+}
+EXTRAS = ("vector",)
+
+
+def package_data_files(root: Path = ROOT) -> list[str]:
+    """The tracked files under src/ that are not Python, relative to src/."""
+    listed = subprocess.run(
+        ["git", "ls-files", "src"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    return sorted(
+        str(PurePosixPath(name).relative_to("src"))
+        for name in listed
+        if not name.endswith(".py")
+    )
+
+
+def sdist_names(path: Path) -> list[str]:
+    """Names inside the sdist, without its top directory."""
+    with tarfile.open(path) as archive:
+        return [
+            name.split("/", 1)[1]
+            for name in archive.getnames()
+            if "/" in name and not name.endswith("/")
+        ]
+
+
+def wheel_names(path: Path) -> list[str]:
+    with zipfile.ZipFile(path) as archive:
+        return archive.namelist()
+
+
+def wheel_metadata(path: Path) -> list[tuple[str, str]]:
+    with zipfile.ZipFile(path) as archive:
+        [name] = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+        text = archive.read(name).decode("utf-8")
+    return list(HeaderParser().parsestr(text).items())
+
+
+def missing(expected: Iterable[str], names: Iterable[str], prefix: str) -> list[str]:
+    present = set(names)
+    return [name for name in expected if prefix + name not in present]
+
+
+def excluded(names: Iterable[str]) -> list[str]:
+    return sorted(
+        name
+        for name in names
+        if any(name.startswith(part) or f"/{part}" in f"/{name}" for part in EXCLUDED)
+    )
+
+
+def metadata_problems(headers: list[tuple[str, str]]) -> list[str]:
+    problems = []
+    for key, value in METADATA.items():
+        found = [v for k, v in headers if k == key]
+        if not found:
+            problems.append(f"metadata: no {key}")
+        elif value is not None and value not in found:
+            problems.append(f"metadata: {key} is {found}, not {value!r}")
+    extras = {v for k, v in headers if k == "Provides-Extra"}
+    problems.extend(f"metadata: no extra {e!r}" for e in EXTRAS if e not in extras)
+    return problems
+
+
+def check(sdist: Path, wheel: Path, data: list[str]) -> list[str]:
+    problems: list[str] = []
+    in_sdist = sdist_names(sdist)
+    in_wheel = wheel_names(wheel)
+    problems.extend(f"sdist lacks src/{n}" for n in missing(data, in_sdist, "src/"))
+    problems.extend(f"wheel lacks {n}" for n in missing(data, in_wheel, ""))
+    problems.extend(f"sdist ships {n}" for n in excluded(in_sdist))
+    problems.extend(f"wheel ships {n}" for n in excluded(in_wheel))
+    problems.extend(metadata_problems(wheel_metadata(wheel)))
+    return problems
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("sdist", type=Path)
+    parser.add_argument("wheel", type=Path)
+    args = parser.parse_args(argv)
+    problems = check(args.sdist, args.wheel, package_data_files())
+    for path in (args.sdist, args.wheel):
+        print(f"sha256 {sha256(path)}  {path.name}")
+    for problem in problems:
+        print(problem)
+    print("ok" if not problems else f"{len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
