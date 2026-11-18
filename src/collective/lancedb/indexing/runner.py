@@ -31,6 +31,8 @@ _worker: IndexWorker | None = None
 _lock = threading.Lock()
 _warned_fork = False
 _warned_pair = False
+#: The thread loading the embedding model (kept for tests to join).
+_preload_thread: threading.Thread | None = None
 
 
 def on_database_opened(event: Any) -> None:
@@ -109,7 +111,30 @@ def start_worker(db: Any) -> IndexWorker | None:
             worker = IndexWorker(db, PloneSiteSource(), current_settings())
             worker.start()
             _worker = worker
+            _start_preload(db)
         return _worker
+
+
+def _start_preload(db: Any) -> None:
+    """Load the embedding model once, in a daemon thread: a download or a
+    load takes tens of seconds, and the worker's ticks must not wait for it
+    (they only start the load again later, spec 09 4.3). Nothing is loaded
+    without the extra, the embedding threads or vector search switched on."""
+    global _preload_thread
+
+    def run() -> None:
+        from collective.lancedb.indexing import plone
+
+        try:
+            plone._vectorize().preload_if_enabled(db)
+        except Exception:
+            logger.exception("loading the embedding model failed")
+
+    thread = threading.Thread(
+        target=run, name="collective.lancedb-preload", daemon=True
+    )
+    _preload_thread = thread
+    thread.start()
 
 
 def current_worker() -> IndexWorker | None:
