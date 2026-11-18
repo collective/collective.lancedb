@@ -107,6 +107,9 @@ class Session:
 
     after_commit_hook: Any = None
 
+    def after_apply(self, backend: Any, batch: Any, result: Any) -> None:
+        return None
+
     def after_commit(self, backend: Any, state: Any, **kwargs: Any) -> bool:
         if self.after_commit_hook is not None:
             self.after_commit_hook()

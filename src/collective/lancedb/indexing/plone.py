@@ -8,6 +8,7 @@ on who triggered the work.
 
 from __future__ import annotations
 
+import importlib
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -19,10 +20,12 @@ from datetime import datetime
 from typing import Any
 
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.records import BatchResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Tombstone
+from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.indexing.lease import KeepAlive
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
@@ -42,6 +45,12 @@ EXTRACTOR_VERSION = "extract-1"
 #: stored as no date at all.
 _FLOOR_YEAR = 1001
 _CEILING_YEAR = 2499
+
+
+def _vectorize() -> Any:
+    """The vector side of the worker (spec 09 6.3), imported when first
+    used: a process that writes keywords only never loads it."""
+    return importlib.import_module("collective.lancedb.vector.vectorize")
 
 
 def resolve_object(site: Any, uid: str) -> Any:
@@ -201,6 +210,11 @@ class PloneSession:
         from collective.lancedb.catalog.build import mark_table_created
 
         mark_table_created(self.site)
+
+    def after_apply(self, backend: Any, batch: WriteBatch, result: BatchResult) -> None:
+        # The documents written wait for embedding; deletions and ACL
+        # changes reach the chunks. Chunk failures are handled inside.
+        _vectorize().after_apply(self.site, backend, batch, result)
 
     def on_build_finished(self) -> None:
         from zope.event import notify

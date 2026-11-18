@@ -85,6 +85,13 @@ class Session:
     after: Callable[..., bool] | None = None
     #: The settings a test gave the worker's schedule: the site's default.
     upkeep: UpkeepSettings | None = None
+    #: Called by after_apply with (session, backend, batch, result).
+    on_apply: Callable[..., None] | None = None
+
+    def after_apply(self, backend: Any, batch: Any, result: Any) -> None:
+        self.calls.append("after_apply")
+        if self.on_apply is not None:
+            self.on_apply(self, backend, batch, result)
 
     def upkeep_settings(self) -> UpkeepSettings:
         settings: UpkeepSettings = (
@@ -161,6 +168,7 @@ class Sites:
         self.on_previous: Callable[[], None] | None = None
         self.after: Callable[..., bool] | None = None
         self.upkeep: UpkeepSettings | None = None
+        self.on_apply: Callable[..., None] | None = None
 
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
@@ -184,6 +192,7 @@ class Sites:
             self.on_previous,
             self.after,
             self.upkeep,
+            self.on_apply,
         )
 
 

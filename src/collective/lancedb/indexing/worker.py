@@ -37,6 +37,7 @@ from ZODB.POSException import ConflictError
 
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.records import BatchResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
@@ -129,6 +130,16 @@ class SiteSession(Protocol):
         ...
 
     def on_table_created(self) -> None: ...
+
+    def after_apply(
+        self, backend: LanceBackend, batch: WriteBatch, result: BatchResult
+    ) -> None:
+        """Right after a successful ``apply``, in the tick's transaction,
+        before the work is completed (the place for writes that follow the
+        documents, such as the chunks of vector search). It handles its
+        own failures; only a ConflictError goes up, and the tick is
+        aborted like on any other conflict."""
+        ...
 
     def on_build_finished(self) -> None: ...
 
@@ -1022,7 +1033,30 @@ class IndexWorker:
         if result.rows_written:
             session.state.publish(table, result.version, now=now)
             counters.last_write_at = now
+        self._after_apply(session, backend, batch, result)
         return result
+
+    def _after_apply(
+        self,
+        session: SiteSession,
+        backend: LanceBackend,
+        batch: WriteBatch,
+        result: BatchResult,
+    ) -> None:
+        # The hook may write to LanceDB too, after a write that may have
+        # used up the lease: checked again. Too little left aborts the tick
+        # rather than committing without the hook, which records what
+        # still has to follow the documents; the next tick writes the same
+        # generations again and calls it then.
+        self._check_write_time(self.clock())
+        try:
+            session.after_apply(backend, batch, result)
+        except ConflictError:
+            raise
+        except Exception as exc:
+            # A bug in the hook: the keyword writes go on (spec 02 15).
+            logger.exception("the site's after_apply failed")
+            self._counters.last_error = type(exc).__name__
 
     def _sweep(
         self,

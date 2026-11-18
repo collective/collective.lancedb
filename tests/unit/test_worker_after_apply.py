@@ -1,0 +1,164 @@
+"""The worker's ``after_apply`` hook (spec 02 section 15, Phase 4).
+
+The hook runs in the tick's transaction right after a successful
+``apply``, before the work is completed. Its own failures do not stop the
+keyword writes, except a ConflictError, which aborts the tick like any
+other conflict. Before it runs the lease is checked again; when too little
+is left the tick is aborted rather than committed without the hook.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import transaction
+from persistent.mapping import PersistentMapping
+from tests.unit.test_worker import T0
+from tests.unit.test_worker import World
+from tests.unit.test_worker import put_docs
+from tests.unit.test_worker import request_build
+from tests.unit.test_worker import world  # noqa: F401
+from ZODB.POSException import ConflictError
+
+from collective.lancedb.backend.fake import FakeBackend
+from collective.lancedb.indexing import lease
+from collective.lancedb.indexing.worker import WorkerSettings
+
+
+def record_calls(world: World) -> list[tuple[Any, Any]]:  # noqa: F811
+    seen: list[tuple[Any, Any]] = []
+
+    def on_apply(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        seen.append((batch, result))
+
+    world.sites.on_apply = on_apply
+    return seen
+
+
+def pending(world: World) -> int:  # noqa: F811
+    count: int = world.read("/a")["outbox"].stats().pending
+    return count
+
+
+def test_after_apply_gets_the_batch_and_result(world: World) -> None:  # noqa: F811
+    seen = record_calls(world)
+    world.save("/a", "u1")
+    world.worker().tick()
+    ((batch, result),) = seen
+    assert [record.uid for record in batch.upserts] == ["u1"]
+    assert result.rows_written == 1
+
+
+def test_after_apply_runs_for_build_page_rows(world: World) -> None:  # noqa: F811
+    seen = record_calls(world)
+    uids = put_docs(world, "/a", 3)
+    request_build(world, "/a")
+    worker = world.worker()
+    while worker.tick():
+        pass
+    written = {record.uid for batch, _ in seen for record in batch.upserts}
+    assert written == set(uids)
+
+
+class Refusing(FakeBackend):
+    def apply(self, table: Any, batch: Any) -> Any:
+        from collective.lancedb.backend.errors import BackendError
+
+        raise BackendError("write failed")
+
+
+def test_after_apply_not_called_when_apply_fails(world: World) -> None:  # noqa: F811
+    seen = record_calls(world)
+    world.backend = Refusing()
+    world.save("/a", "u1")
+    world.worker().tick()
+    assert seen == []
+    assert pending(world) == 1
+
+
+def test_conflict_in_after_apply_aborts_the_tick_and_keeps_the_jobs(
+    world: World,  # noqa: F811
+) -> None:
+    raised: list[str] = []
+
+    def conflict_once(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        if not raised:
+            raised.append("once")
+            raise ConflictError("chunks state")
+
+    world.sites.on_apply = conflict_once
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    status = worker.status()
+    assert status.conflicts == 1
+    assert pending(world) == 1
+    assert world.read("/a")["state"].published() is None
+    worker.tick()
+    assert pending(world) == 0
+    assert world.read("/a")["state"].published() is not None
+
+
+def test_other_error_in_after_apply_keeps_keyword_writes(
+    world: World,  # noqa: F811
+) -> None:
+    def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        raise ValueError("a bug in the hook")
+
+    world.sites.on_apply = broken
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    assert set(world.rows("/a", "u1")) == {"u1"}
+    assert pending(world) == 0
+    assert world.read("/a")["state"].published() is not None
+    assert worker.status().last_error == "ValueError"
+    assert worker.status().conflicts == 0
+
+
+class LeaseLostDuringApply(FakeBackend):
+    """The write succeeds, and meanwhile another process took the lease."""
+
+    def __init__(self, world: World) -> None:  # noqa: F811
+        super().__init__()
+        self.world = world
+        self.armed = False
+
+    def apply(self, table: Any, batch: Any) -> Any:
+        result = super().apply(table, batch)
+        if self.armed:
+            self.armed = False
+            self.world.clock.now = T0 + 45  # less than the write margin left
+            manager = transaction.TransactionManager()
+            connection = self.world.db.open(transaction_manager=manager)
+            connection.root()[lease.LEASE_KEY] = PersistentMapping(
+                {"owner": "another-process", "until": T0 + 50, "acquired_at": T0}
+            )
+            manager.commit()
+            connection.close()
+        return result
+
+
+def test_after_apply_waits_for_a_lease_check(world: World) -> None:  # noqa: F811
+    seen = record_calls(world)
+    backend = LeaseLostDuringApply(world)
+    world.backend = backend
+    worker = world.worker(worker_settings=WorkerSettings(lease_ttl=60, write_margin=20))
+    world.save("/a", "u0")
+    worker.tick()
+    assert len(seen) == 1
+    world.save("/a", "u1")
+    generation = world.read("/a")["outbox"].claim(10, now=10**18)[0].generation
+    backend.armed = True
+    worker.tick()
+    # The row is in LanceDB, but the hook did not run and nothing committed.
+    assert world.rows("/a", "u1")["u1"].generation == generation
+    assert len(seen) == 1
+    assert pending(world) == 1
+    # Once the other lease expired, the next tick writes the same
+    # generation again and the hook runs for it.
+    world.clock.now = T0 + 51
+    worker.tick()
+    assert pending(world) == 0
+    assert [record.uid for record in seen[-1][0].upserts] == ["u1"]
+    assert seen[-1][0].upserts[0].generation == generation
