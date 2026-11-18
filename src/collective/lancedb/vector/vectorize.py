@@ -148,8 +148,9 @@ def after_apply_changes(
     for update in batch.filter_updates:
         if update.uid not in written:
             continue
-        if state.is_unreflected(update.uid):
-            # Its chunks are vectors of an older body. They get neither the
+        if state.is_unreflected(update.uid) or state.distrusted:
+            # Its chunks are vectors of an older body, or may be: after a
+            # lost note nobody knows which bodies were written. They get neither the
             # new ACL nor keep the old one: they go, and come back with the
             # document's filters when its body is embedded.
             removed.append(update.uid)
@@ -433,10 +434,13 @@ class _Scan:
         # Such a uid is passed over; the pending set, a retry or its next
         # edit takes care of it.
         passed = {uid for uid, _ in keys if state.is_unreflected(uid)}
+        # While the pending set is not trusted, the generations are not
+        # either: every document is embedded again.
         candidates = [
             uid
             for uid, generation in keys
-            if uid not in passed and generations.get(uid) != generation
+            if uid not in passed
+            and (state.distrusted or generations.get(uid) != generation)
         ]
         return cls(keys, candidates, passed, complete=len(records) < CURSOR_SCAN)
 
@@ -772,20 +776,53 @@ def after_apply(
     )
 
 
-def mark_missed(site: Any, error: BaseException | str) -> None:
-    """Note that ``after_apply`` failed for ``site`` and was rolled back.
+def mark_missed(
+    site: Any,
+    error: BaseException | str,
+    batch: WriteBatch | None = None,
+    result: BatchResult | None = None,
+) -> None:
+    """Keep what a failed ``after_apply`` owed to the chunks.
 
-    For the worker, after an error in the hook that it caught: what the
-    hook should have noted is lost, so the chunks are compared with the
-    documents again, starting with the next tick. Only the site's record
-    is written; no table is touched. Nothing happens for a site without a
-    record.
+    For the worker, after an error in the hook that it caught: the hook's
+    own writes were undone, so what it noted is gone, and a later ACL
+    update must not make old chunks pass for a body that was never
+    embedded. Only the site's record is written; no table is touched.
+    Nothing happens for a site without a record, or without chunks.
+
+    With the ``batch`` and its ``result``, every uid the batch wrote is
+    made pending: a body to embed, and also a delete or an ACL update,
+    since nobody knows whether the hook reached the chunks before it
+    failed. The tick removes the chunks of a document that is gone and
+    writes the others anew with the document's present filters.
+
+    Without them, which bodies were written is unknown: the pending set is
+    marked as incomplete, and every document is embedded again.
+
+    Should this raise, nothing has taken over what the batch owes: the
+    caller must not commit the batch as done.
     """
     state = state_of(site)
     if state is None:
         return
     name = error if isinstance(error, str) else type(error).__name__
-    state.chunk_write_failed(name)
+    if batch is None or result is None:
+        state.count_failure(name)
+        state.distrust()
+        return
+    mark_missed_changes(state, batch, result, name)
+
+
+def mark_missed_changes(
+    state: VectorState, batch: WriteBatch, result: BatchResult, error: str
+) -> None:
+    """What ``mark_missed`` notes for a batch (the record only)."""
+    if state.state == ABSENT:
+        return
+    state.count_failure(error)
+    for uid, outcome in result.outcomes.items():
+        if outcome is Outcome.WRITTEN:
+            state.add_pending(uid)
 
 
 #: The detail of a request for a site that has no record (the add-on is

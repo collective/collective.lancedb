@@ -46,6 +46,7 @@ def new_record() -> PersistentMapping[str, Any]:
             "truncated_docs": 0,
             "after_apply_failures": 0,
             "last_error": None,
+            "distrusted": False,
         }
     )
 
@@ -161,6 +162,13 @@ class VectorState:
         value = self._record["last_error"]
         return None if value is None else str(value)
 
+    @property
+    def distrusted(self) -> bool:
+        """The pending set may be incomplete: bodies were written that
+        nobody could note. Until every document was embedded again, the
+        generation of a document's chunks proves nothing."""
+        return bool(self._record.get("distrusted", False))
+
     # -- documents not embedded yet -----------------------------------------------
 
     @property
@@ -234,6 +242,9 @@ class VectorState:
         """The scan reached the last document: the table may answer."""
         self._set("state", READY)
         self._set("cursor_uid", "")
+        if self.distrusted:
+            # Every document was looked at without trusting its generation.
+            self._record["distrusted"] = False
 
     def schedule_reset(self) -> None:
         """A rebuild was accepted: the table is to be emptied and filled again.
@@ -290,6 +301,22 @@ class VectorState:
 
     def chunk_write_failed(self, error: str) -> None:
         """A write to the chunks table failed beside a keyword write."""
+        self.count_failure(error)
+        self.missed = True
+
+    def count_failure(self, error: str) -> None:
         self._record["after_apply_failures"] = self.after_apply_failures + 1
         self._set("last_error", error)
+
+    def distrust(self) -> None:
+        """Bodies were written that nobody could note as pending.
+
+        Nothing happens for a site without chunks. Otherwise every document
+        is embedded again, from the first: a scan that is under way does
+        not count, it trusted the generations so far.
+        """
+        if self.state == ABSENT:
+            return
+        if not self.distrusted:
+            self._record["distrusted"] = True
         self.missed = True
