@@ -90,3 +90,73 @@ def test_rows_of_an_aborted_tick_are_not_counted(world: World) -> None:  # noqa:
     worker.tick()
     assert worker.status().conflicts == 1
     assert not upkeep.due(CHUNKS, now=world.clock())
+
+
+def test_rows_of_an_aborted_tick_are_not_counted_with_the_next_one(
+    world: World,  # noqa: F811
+) -> None:
+    upkeep = schedule(1)
+    upkeep.seed(CHUNKS, 0, now=world.clock(), fragments=1)
+    world.backend.ensure_chunks_table(CHUNKS, 4)
+    aborted: list[bool] = []
+
+    def first_aborts(session: Any, backend: Any, batch: Any, result: Any) -> Any:
+        if session.site_id != "/a":
+            return {}
+        if not aborted:
+            aborted.append(True)
+            with world.edit() as sites:
+                sites["/a"]["state"].bump_epoch()
+            return {CHUNKS: 1}
+        return {}  # the next tick writes nothing to the chunks
+
+    world.sites.on_apply = first_aborts
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()
+    assert worker.status().conflicts == 1
+    worker.tick()  # commits; its after_apply wrote no chunk row
+    assert world.read("/a")["outbox"].stats().pending == 0
+    assert not upkeep.due(CHUNKS, now=world.clock())
+
+
+def test_a_new_worker_takes_the_writes_from_the_fragments(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    # Fragments left by single writes, nothing unindexed: after a restart
+    # only the fragments tell that the table is due.
+    from tests.unit.test_worker import T0
+
+    from collective.lancedb.backend.records import DocumentRecord
+    from collective.lancedb.backend.records import FilterColumns
+    from collective.lancedb.backend.records import MaintenancePolicy
+    from collective.lancedb.backend.records import WriteBatch
+
+    table = documents_table_name("/a")
+    counting.ensure_table(table)
+    for number in range(6):
+        record = DocumentRecord(
+            "/a",
+            f"u{number}",
+            f"{number:016x}",
+            "T",
+            None,
+            "B",
+            FilterColumns(("a",), None, None),
+        )
+        counting.apply(table, WriteBatch(upserts=(record,), indexed_at=world_now(T0)))
+    counting.maintain(table, MaintenancePolicy(retention_seconds=900))
+    assert counting.unindexed_rows(table) == 0
+    assert counting.fragment_count(table) == 6
+    counting.maintained.clear()
+    worker = world.worker(upkeep=schedule(5))
+    worker.tick()
+    assert table in counting.maintained
+
+
+def world_now(seconds: float) -> Any:
+    from datetime import UTC
+    from datetime import datetime
+
+    return datetime.fromtimestamp(seconds, UTC)

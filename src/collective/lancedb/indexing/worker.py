@@ -1232,7 +1232,14 @@ class IndexWorker:
             max_seconds=settings.keepalive_max_seconds,
             clock=self.clock,
         ) as keep:
-            policy = MaintenancePolicy(retention_seconds=upkeep.retention_seconds)
+            # Compact whenever more than one fragment is left, not only above
+            # the default threshold: what maintenance leaves, the next writes
+            # add to, and each write's cost and memory grow with the
+            # fragments (spec 03 r1.9 5.1).
+            policy = MaintenancePolicy(
+                retention_seconds=upkeep.retention_seconds,
+                compact_fragments_above=1,
+            )
             report = backend.maintain(
                 table,
                 policy,

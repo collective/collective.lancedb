@@ -2,12 +2,15 @@
 
 A table is due when the rows written since its last maintenance reach
 ``optimize_rows``, when the writes reach ``optimize_writes``, or when rows
-have waited unindexed for ``optimize_max_age`` seconds. Each write leaves
-a fragment: one row at a time, the rows stay far from ``optimize_rows``
-while small fragments pile up, and every write then costs more time and
-memory. Counts live in the worker's memory; after a start, ``seed`` takes
-the table's unindexed rows and its fragments as the counts, so a restart
-does not lose the reason to maintain.
+have waited unindexed for ``optimize_max_age`` seconds. A write of
+documents not written since the last maintenance leaves a fragment
+(writing the same document again does not add one): written one document
+at a time, the rows stay far from ``optimize_rows`` while small fragments
+pile up, and every write then costs more time and memory. The writes are
+counted either way, as the bound. Counts live in the worker's memory;
+after a start, ``seed`` takes the table's unindexed rows and its
+fragments as the counts, so a restart does not lose the reason to
+maintain.
 
 This module imports neither Plone nor lancedb.
 """

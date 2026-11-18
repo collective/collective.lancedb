@@ -45,3 +45,30 @@ def test_same_uid_in_work_and_cursor_is_written_once(
         "d002": 1,
     }
     assert world.read("/a")["outbox"].count_states()["pending"] == 0
+
+
+def test_fragments_stay_below_the_warning_after_a_time_triggered_maintenance(
+    world: World,  # noqa: F811
+    real: EmbeddedBackend,
+) -> None:
+    # The review's case: 18 single writes, maintenance by time (too few
+    # fragments for the default compaction), then 140 more single writes,
+    # just short of the 150 that trigger maintenance by count. The status
+    # page warns above 150 fragments; maintenance that works must not leave
+    # it there.
+    from collective.lancedb.indexing.upkeep import UpkeepSchedule
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=3600))
+    worker = world.worker(upkeep=upkeep)
+    table = documents_table_name("/a")
+    for number in range(18):
+        world.save("/a", f"u{number:03d}")
+        worker.tick()
+    assert real.fragment_count(table) >= 18
+    world.clock.now += 3601  # the hourly trigger
+    worker.tick()
+    for number in range(18, 158):
+        world.save("/a", f"u{number:03d}")
+        worker.tick()
+    assert real.fragment_count(table) <= UpkeepSettings().optimize_writes
