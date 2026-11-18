@@ -59,7 +59,7 @@ user names.
 | `embedding_unavailable` | Vector search is turned on, but this process could not load the model (`vector.engine_failure` says why). |
 | `model_cache_not_set` | Vector search is turned on, but `FASTEMBED_CACHE_PATH` is not set: the model would land in a temporary directory. |
 | `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
-| `vector_missed` | The vectors are compared with every document again (after the documents table went back to older rows, or a write to the vectors failed). |
+| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed), or all embedded again (see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
 
 ## After upgrading the add-on

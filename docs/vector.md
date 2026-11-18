@@ -206,9 +206,9 @@ is never loaded by the page):
 | `cursor` | Whether a pass over every document is under way. |
 | `chunks` | Rows of the vectors table (0 before vector search ran once). |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
-| `missed`, `backlog_stalled` | The vectors are to be compared with the documents again; documents wait while this process cannot embed. |
-| `after_apply_failures`, `last_error` | Failed deletions or permission updates of vectors, and the type of the last error. |
-| `truncated_docs` | Documents cut at 256 chunks. |
+| `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
+| `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
+| `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
 
 Warnings about this host and its settings are shown only while vector
@@ -227,8 +227,36 @@ Warnings about the record are shown whenever the site has one:
 | Warning | Meaning |
 |---|---|
 | `vectorize_failed` | Some documents were set aside after failed embeddings: **Retry failed embeddings**. |
-| `vector_missed` | The vectors are being compared with the documents again. |
+| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again, or all embedded again. |
 | `vector_backlog_stalled` | Documents wait, but this process cannot embed (vector search is off, or the extra or the thread count is missing). |
+
+## When keeping the vectors in line fails
+
+After each keyword write, the worker notes which documents are to be
+embedded and applies deletions and permission updates to the vectors. A
+failure there does not stop the keyword index; it is counted in
+`vector.after_apply_failures`. What happens next depends on what failed:
+
+- **A deletion or a permission update of vectors failed.** Every document
+  is compared with its vectors again (`vector.missed`), and those that
+  differ are embedded again. Vectors of a deleted document may stay in the
+  table; they are never shown, since the document is gone.
+- **The step itself failed.** Its notes are undone, and the documents of
+  that write wait to be embedded instead (`vector.pending`), the deleted
+  and the re-permitted ones included: the worker removes the vectors of
+  documents that are gone and writes the others again with their present
+  text and permissions. Nothing is skipped because of a later permission
+  update.
+- **The step failed and the write is not known.** No vector is taken as up
+  to date: every document is embedded again, as when turning vector search
+  on, and searches answer `chunks_not_built` until that is done.
+- **Recording the failure failed too.** The worker gives up that round
+  without marking the keyword work as done, and tries it again in the next
+  one. While this lasts, the site's keyword index does not advance either.
+  The error is in the log and in `worker.last_error` on the status page,
+  not under `vector`. This points to a defect, not to a setting: once it
+  is removed, the waiting work is written, and **Build the vectors again**
+  makes sure of the vectors.
 
 ## Building the vectors again
 
