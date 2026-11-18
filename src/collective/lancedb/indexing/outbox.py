@@ -217,6 +217,11 @@ class OutboxStats:
 class Outbox(Persistent):
     """The work of one site."""
 
+    #: When the rows were put back to older text (a rollback, spec 08-F2):
+    #: none of them is trusted until a whole build started afterwards ends.
+    #: A class attribute, so that outboxes stored before it read None.
+    rows_distrusted_at: int | None = None
+
     def __init__(self) -> None:
         #: job_id -> record
         self.jobs = OOBTree()
@@ -628,7 +633,24 @@ class Outbox(Persistent):
         return len(moved)
 
     def finish_build(self) -> None:
+        build = self.build
+        distrusted = self.rows_distrusted_at
+        if (
+            build is not None
+            and distrusted is not None
+            and build["started_at"] >= distrusted
+        ):
+            # A whole build that started after the rows were distrusted
+            # wrote every document's current text: they are trusted again.
+            self.rows_distrusted_at = None
         self.build = None
+
+    def distrust_rows(self, *, now: int) -> None:
+        """No row's text is trusted from now on (a rollback put the rows
+        back): ACL changes are written with the text, and no text is shown,
+        until a whole build started afterwards ends. A failed build, or the
+        chunks of vector search being checked again, do not end it."""
+        self.rows_distrusted_at = now
 
     def fail_build(self, reason: str) -> None:
         """Stop the build; it starts again with ``request_build``."""
@@ -649,7 +671,10 @@ class Outbox(Persistent):
         return frozenset(unsettled)
 
     def rows_untrusted(self) -> bool:
-        """Whether a restarted build runs (the rows' text cannot be trusted)."""
+        """Whether the rows' text cannot be trusted: a restarted build runs,
+        or the rows were put back to older text (``distrust_rows``)."""
+        if self.rows_distrusted_at is not None:
+            return True
         build = self.build
         return build is not None and bool(build.get("restart"))
 

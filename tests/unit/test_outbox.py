@@ -422,3 +422,55 @@ def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     assert "u1" not in outbox.dead_by_uid
     assert len(outbox.dead) == 0
     assert outbox.body_unsettled(["u1"]) == frozenset({"u1"})  # a new job waits
+
+
+# -- rows distrusted after a rollback (spec 08-F2) ----------------------------
+
+
+def test_distrusted_rows_are_untrusted_and_acl_changes_become_upserts(
+    conn: Any,
+) -> None:
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW)
+    assert outbox.rows_untrusted()
+    outbox.add("u1", "security_update", now=NOW)
+    commit(conn)
+    (work,) = box(conn).claim(10, now=NOW + 1)
+    # The row may hold older text: the change is written with the text.
+    assert work.kind == "upsert"
+
+
+def test_whole_build_started_after_the_distrust_ends_it(conn: Any) -> None:
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW)
+    assert outbox.request_build(now=NOW + 1)
+    assert outbox.rows_untrusted()
+    outbox.finish_build()
+    assert not outbox.rows_untrusted()
+
+
+def test_failed_build_keeps_the_rows_distrusted(conn: Any) -> None:
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW)
+    outbox.request_build(now=NOW + 1)
+    outbox.fail_build("BackendWriteError")
+    assert outbox.rows_untrusted()
+    # Started again and ended: trusted again.
+    outbox.request_build(now=NOW + 2)
+    outbox.finish_build()
+    assert not outbox.rows_untrusted()
+
+
+def test_build_started_before_the_distrust_does_not_end_it(conn: Any) -> None:
+    outbox = box(conn)
+    outbox.request_build(now=NOW)
+    outbox.distrust_rows(now=NOW + 1)
+    outbox.finish_build()
+    assert outbox.rows_untrusted()
+
+
+def test_outbox_made_before_the_distrust_existed_trusts_its_rows(conn: Any) -> None:
+    outbox = box(conn)
+    # An outbox stored by an earlier version has no such attribute.
+    outbox.__dict__.pop("rows_distrusted_at", None)
+    assert not outbox.rows_untrusted()
