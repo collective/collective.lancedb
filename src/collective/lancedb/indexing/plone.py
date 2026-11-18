@@ -467,11 +467,11 @@ def bind_new_store(site: Any, db: Any, settings: Any) -> Any:
         or held.owner != worker.writer_id
         or held.until <= time.time()
     ):
-        raise StoreBindRefused("this process's worker does not hold the lease")
+        raise StoreBindRefused("lease_not_held")
     owner = worker.writer_id
     connection = site._p_jar
     if not bind_store(db, settings, mode="new", owner=owner, connection=connection):
-        raise StoreBindRefused("the store was not bound")
+        raise StoreBindRefused("not_bound")
     app = connection.root()["Application"]
     previous = getSite()
     try:
@@ -483,4 +483,88 @@ def bind_new_store(site: Any, db: Any, settings: Any) -> Any:
         setSite(previous)
     binding = read_binding(connection.root())
     assert binding is not None
+    return binding
+
+
+#: The modes of ``recover_store``.
+RECOVERY_MODES = ("new", "adopt")
+
+
+def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
+    """Bind the store again where no worker can take the lease (spec 02 7.1
+    (5)): the directory was lost, or restored on its own, or a binding's
+    commit failed and the process started again. Called by the
+    administrator's actions ``store_rebind_new`` (``mode="new"``) and
+    ``store_adopt`` (``mode="adopt"``), in a writer process's request;
+    commits, and returns the new ``StoreBinding``.
+
+    A worker whose directory does not match the record never takes the
+    lease, and binding needs it. Here the lease is taken in the name of
+    this process's worker, in a transaction of its own, so that the worker
+    goes on writing with it once the store matches; refused while another
+    process holds it. The caller's transaction is then begun again, to read
+    the root after the lease's commit, and the binding (with every site's
+    build started over for ``new``) is written and committed in it.
+
+    ``StoreBindRefused`` with its reason: ``not_writer``, ``no_worker``,
+    ``store_ok`` (``adopt`` on a matching store), ``lease_held``,
+    ``not_bound``, ``conflict`` (the binding's commit failed: the lease is
+    kept, so pressing again in this process works; after a restart, once
+    the lease expired).
+    """
+    import transaction
+    from ZODB.POSException import ConflictError
+
+    from collective.lancedb.config import Role
+    from collective.lancedb.indexing import lease
+    from collective.lancedb.indexing.runner import current_worker
+    from collective.lancedb.store import StoreBindRefused
+    from collective.lancedb.store import StoreCheck
+    from collective.lancedb.store import bind_store
+    from collective.lancedb.store import check_store
+    from collective.lancedb.store import read_binding
+
+    if mode not in RECOVERY_MODES:
+        raise ValueError(f"unknown mode {mode!r}")
+    if settings.role is not Role.WRITER:
+        raise StoreBindRefused("not_writer")
+    worker = current_worker()
+    if worker is None:
+        raise StoreBindRefused("no_worker")
+    if mode == "adopt" and check_store(db, settings).check is StoreCheck.OK:
+        raise StoreBindRefused("store_ok")
+    # The lease first, committed on its own: the one way to hold it while
+    # the store does not match. Nothing else is written yet.
+    taken = lease.acquire(
+        db,
+        worker.writer_id,
+        now=worker.clock(),
+        ttl=worker.worker_settings.lease_ttl,
+    )
+    if taken is None:
+        raise StoreBindRefused("lease_held")
+    # Read again after the lease's commit: writing the root in a
+    # transaction begun before it would conflict.
+    transaction.abort()
+    transaction.begin()
+    try:
+        if mode == "new":
+            binding = bind_new_store(site, db, settings)
+        else:
+            if not bind_store(
+                db,
+                settings,
+                mode="adopt",
+                owner=worker.writer_id,
+                connection=site._p_jar,
+            ):
+                raise StoreBindRefused("not_bound")
+            binding = read_binding(site._p_jar.root())
+        transaction.commit()
+    except ConflictError:
+        transaction.abort()
+        raise StoreBindRefused("conflict") from None
+    except BaseException:
+        transaction.abort()
+        raise
     return binding

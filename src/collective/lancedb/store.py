@@ -242,7 +242,12 @@ def _versions() -> tuple[str | None, str | None]:
 
 
 class StoreBindRefused(RuntimeError):
-    """The store could not be bound (another process holds the lease)."""
+    """The store was not bound; ``reason`` says why (a fixed name, shown on
+    the status page)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def bind_store(

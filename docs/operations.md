@@ -423,8 +423,10 @@ the tables.
 The tables could always be built again from the site's content, but a
 writer refuses a directory that does not match the one recorded in the
 ZODB (see [zeo.md](zeo.md)). Restoring the ZODB alone, or losing the
-directory, therefore needs the directory to be bound again, and that is
-not yet offered as a documented command.
+directory, therefore needs the directory to be bound again: the status
+page's action **Bind a new store** (every index is built again) or, when
+the directory's tables are the right ones, **Adopt the directory** (see
+[zeo.md](zeo.md) for which one and when).
 
 ## Duplicated rows
 

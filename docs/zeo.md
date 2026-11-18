@@ -33,12 +33,28 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
   marker matches the record; a process pointed at another directory (an
   empty disk, a forgotten mount, an old copy) does not become the writer.
   The status page shows the result of this check under `worker.store`.
-- Binding the site to another directory (keeping the directory's tables,
-  or starting a new store whose tables are built again) exists in the code
-  but is not yet offered as a documented command. Until it is, a site
-  whose directory was lost or restored on its own cannot be bound again;
-  keep the ZODB and the directory together (see
-  [operations.md](operations.md)).
+- When the check fails, the process still starts and serves pages,
+  including the status page; only its worker does not write. Binding the
+  site again is an action on the status page, in a `writer` process, and
+  nothing else does it (the check is never relaxed on its own):
+  - **Bind a new store** (`store_rebind_new`): the directory was lost, or
+    its marker is missing (`store_marker_missing`), or it belongs to
+    another store (`store_id_mismatch`) whose tables you do not want. A new
+    store id is written, and every site builds its index again from the
+    beginning, in the same commit.
+  - **Adopt the directory** (`store_adopt`): the directory's tables are the
+    right ones (`store_id_mismatch` after restoring a copy, or a directory
+    with tables but nothing recorded). Its id is recorded and the tables
+    are kept; no build starts.
+  - The action takes the writer lease for this process's worker first.
+    While another process holds a valid lease it is refused
+    (`lease_held`): if that process writes normally, act there instead;
+    after a process was stopped without giving the lease back, wait for the
+    lease to expire (60 seconds by default) and press again. If the action
+    fails on a conflict, press it again.
+  - Keep the ZODB and the directory together all the same (see
+    [operations.md](operations.md)): binding a new store builds every
+    index again.
 
 ## File systems
 
