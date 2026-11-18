@@ -110,7 +110,7 @@ class Session:
     def after_apply(self, backend: Any, batch: Any, result: Any) -> None:
         return None
 
-    def after_apply_failed(self, error: BaseException) -> None:
+    def after_apply_failed(self, error: BaseException, batch: Any, result: Any) -> None:
         return None
 
     def after_commit(self, backend: Any, state: Any, **kwargs: Any) -> bool:

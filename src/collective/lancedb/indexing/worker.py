@@ -153,10 +153,14 @@ class SiteSession(Protocol):
         aborted like on any other conflict."""
         ...
 
-    def after_apply_failed(self, error: BaseException) -> None:
-        """``after_apply`` raised ``error`` (not a ConflictError) and what it
-        wrote was undone; the tick goes on. In the tick's transaction: the
-        place to note that derived data must be checked again."""
+    def after_apply_failed(
+        self, error: BaseException, batch: WriteBatch, result: BatchResult
+    ) -> None:
+        """``after_apply`` raised ``error`` (not a ConflictError) for
+        ``batch`` and ``result`` (those it was given), and what it wrote was
+        undone. In the tick's transaction, before the work is completed:
+        record durably what the batch still owes to derived data. Should
+        this raise, the tick is aborted: nothing else keeps it."""
         ...
 
     def on_build_finished(self) -> None: ...
@@ -1108,12 +1112,17 @@ class IndexWorker:
             logger.exception("the site's after_apply failed")
             self._counters.last_error = type(exc).__name__
             try:
-                session.after_apply_failed(exc)
+                session.after_apply_failed(exc, batch, result)
             except ConflictError:
                 raise
             except Exception as again:
+                # Nothing recorded what the batch owes: the work must not be
+                # completed. The next tick writes it again (spec 02 15 (c));
+                # a failure that stays stops the site's keyword writes too,
+                # which last_error and the log show.
                 logger.exception("the site's after_apply_failed failed")
                 self._counters.last_error = type(again).__name__
+                raise _Abort from again
 
     def _sweep(
         self,

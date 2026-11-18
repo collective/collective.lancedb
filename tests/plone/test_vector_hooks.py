@@ -283,4 +283,9 @@ def test_failed_after_apply_marks_the_chunks_missed(
     assert vectorize.missed
     assert all(site.getId() == rig.portal.getId() for site, _ in vectorize.missed)
     assert {e for _, e in vectorize.missed} == {error}
+    # With the batch that failed, not only the error.
+    assert all(
+        batch is not None and result is not None
+        for batch, result in vectorize.missed_batches
+    )
     assert rig.worker.status().last_error == "ValueError"

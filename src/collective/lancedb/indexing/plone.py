@@ -221,10 +221,13 @@ class PloneSession:
         # changes reach the chunks. Chunk failures are handled inside.
         _vectorize().after_apply(self.site, backend, batch, result)
 
-    def after_apply_failed(self, error: BaseException) -> None:
-        # What after_apply would have noted is lost: the chunks are checked
-        # against the documents again (the error's type is kept for Status).
-        _vectorize().mark_missed(self.site, error)
+    def after_apply_failed(
+        self, error: BaseException, batch: WriteBatch, result: BatchResult
+    ) -> None:
+        # What after_apply would have noted for the batch is kept (the
+        # documents it wrote wait for embedding again); not only a flag,
+        # which a later ACL update could pass by.
+        _vectorize().mark_missed(self.site, error, batch, result)
 
     def on_build_finished(self) -> None:
         from zope.event import notify

@@ -32,6 +32,7 @@ class StandIn:
         self.rebuilds: list[Any] = []
         self.apply_error: BaseException | None = None
         self.missed: list[tuple[Any, Any]] = []
+        self.missed_batches: list[tuple[Any, Any]] = []
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
 
@@ -40,8 +41,15 @@ class StandIn:
         if self.apply_error is not None:
             raise self.apply_error
 
-    def mark_missed(self, site: Any, error: BaseException | str) -> None:
+    def mark_missed(
+        self,
+        site: Any,
+        error: BaseException | str,
+        batch: Any = None,
+        result: Any = None,
+    ) -> None:
         self.missed.append((site, error))
+        self.missed_batches.append((batch, result))
 
     def tick(self, site: Any, backend: Any, **kwargs: Any) -> VectorizeReport:
         self.ticks.append({"site": site, **kwargs})

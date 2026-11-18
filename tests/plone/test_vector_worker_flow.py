@@ -333,3 +333,86 @@ def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
     transaction.begin()
     assert state_of(world.portal).state == "ready"
     assert service.search_unavailable_reason(world.portal) is None
+
+
+def block_embedding(vector: Vector, how: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Make this process unable to embed; returns how to undo it."""
+    portal = vector.rig.portal
+    if how == "off":
+        portal.portal_registry["collective.lancedb.vector_enabled"] = False
+        transaction.commit()
+
+        def undo() -> None:
+            portal.portal_registry["collective.lancedb.vector_enabled"] = True
+            transaction.commit()
+
+    elif how == "no_extra":
+        monkeypatch.setattr(vectorize, "fastembed_available", lambda: False)
+
+        def undo() -> None:
+            monkeypatch.setattr(vectorize, "fastembed_available", lambda: True)
+
+    else:
+        monkeypatch.delenv(THREADS_ENV)
+
+        def undo() -> None:
+            monkeypatch.setenv(THREADS_ENV, "2")
+
+    return undo
+
+
+@pytest.mark.parametrize("when", ["before_pending", "after_pending"])
+@pytest.mark.parametrize("how", ["off", "no_extra", "no_threads"])
+def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+    when: str,
+    how: str,
+) -> None:
+    # 09-F4, as Codex's probe ran it: the hook fails for body B (before or
+    # after it noted the document as pending), the worker undoes its writes
+    # and goes on; an ACL-only update follows while embedding is blocked.
+    # Once embedding is possible again, B must be embedded: the ACL update
+    # must not let the old chunks pass for it.
+    from collective.lancedb.indexing.plone import PloneSession
+
+    uid = uid_of(rig, "doc1")
+    undo = block_embedding(vector, how, monkeypatch)
+    vector.model.calls.clear()
+    original = PloneSession.after_apply
+    failed: list[bool] = []
+
+    def fail_once(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        mine = any(record.uid == uid for record in batch.upserts)
+        if mine and not failed and when == "before_pending":
+            failed.append(True)
+            raise RuntimeError("after_apply failed before noting the body")
+        original(session, backend, batch, result)
+        if mine and not failed:
+            failed.append(True)
+            raise RuntimeError("after_apply failed after noting the body")
+
+    monkeypatch.setattr(PloneSession, "after_apply", fail_once)
+    edit(rig, "doc1", "BODY_B_AFTER_EDIT")
+    rig.tick()
+    assert failed
+    assert rig.worker.status().last_error == "RuntimeError"
+    transaction.begin()
+    rig.portal["doc1"].reindexObjectSecurity()
+    transaction.commit()
+    rig.tick()
+    undo()
+    vector.until_ready()
+    texts = [
+        text
+        for kind, batch in vector.model.calls
+        if kind == "passages"
+        for text in batch
+    ]
+    assert any("BODY_B_AFTER_EDIT" in text for text in texts)
+    # Only what the failed batch owed was embedded again: the batch was
+    # kept, not replaced by distrusting (and embedding again) every
+    # document.
+    assert all("BODY_B_AFTER_EDIT" in text for text in texts)
+    assert vector.chunk_generation(uid) == vector.document_generation(uid)

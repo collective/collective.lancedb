@@ -132,30 +132,45 @@ def test_failed_after_apply_is_undone_and_reported_to_the_session(
     worker.tick()
     site = world.read("/a")
     assert "half" not in site
-    assert site["apply_failed"] == ("ValueError",)
+    # The session hears which batch failed, to keep what it owed.
+    assert site["apply_failed"] == (("ValueError", ("u1",)),)
     assert site["outbox"].stats().pending == 0  # the keyword write went on
     assert site["state"].published() is not None
 
 
-def test_failure_of_after_apply_failed_keeps_keyword_writes(
+def test_failure_of_after_apply_failed_aborts_the_tick(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # Nothing took over what the batch owed: the work is not completed,
+    # and the next tick writes it again and calls the hook again (spec 02
+    # r1.36 15 (c)). Seen in last_error and the log.
     from tests.unit.test_worker import Session
 
     def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
         raise ValueError("a bug in the hook")
 
-    def report_broken(self: Any, error: BaseException) -> None:
-        raise KeyError("cannot record")
+    reports: list[str] = []
+
+    def report_broken(self: Any, error: BaseException, batch: Any, result: Any) -> None:
+        reports.append(type(error).__name__)
+        if len(reports) == 1:
+            raise KeyError("cannot record")
 
     monkeypatch.setattr(Session, "after_apply_failed", report_broken)
     world.sites.on_apply = broken
     world.save("/a", "u1")
     worker = world.worker()
     worker.tick()
-    assert pending(world) == 0
+    assert pending(world) == 1
+    assert world.read("/a")["state"].published() is None
     assert worker.status().last_error == "KeyError"
+    assert any("after_apply_failed" in r.message for r in caplog.records)
+    # The next tick: the same batch again, and this time it is recorded.
+    worker.tick()
+    assert pending(world) == 0
+    assert reports == ["ValueError", "ValueError"]
 
 
 def test_conflict_from_after_apply_failed_aborts_the_tick(
@@ -167,7 +182,9 @@ def test_conflict_from_after_apply_failed_aborts_the_tick(
     def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
         raise ValueError("a bug in the hook")
 
-    def report_conflict(self: Any, error: BaseException) -> None:
+    def report_conflict(
+        self: Any, error: BaseException, batch: Any, result: Any
+    ) -> None:
         raise ConflictError("chunks state")
 
     monkeypatch.setattr(Session, "after_apply_failed", report_conflict)

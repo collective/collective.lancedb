@@ -30,7 +30,7 @@ def test_after_apply_takes_what_the_session_passes() -> None:
 
 
 def test_mark_missed_takes_what_the_session_passes() -> None:
-    bind("mark_missed", "site", ValueError("a bug"))
+    bind("mark_missed", "site", ValueError("a bug"), "batch", "result")
 
 
 def test_tick_takes_what_the_session_passes() -> None:
