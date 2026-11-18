@@ -179,3 +179,78 @@ def test_rollback_without_previous_is_refused(site: Site) -> None:
 def test_refused_action_shows_the_reason(site: Site) -> None:
     browser = site.post("drop_previous", confirm="1")
     assert "refused (there is no previous table)" in browser.contents
+
+
+#: Actions that need the site's records of its tables and failed with a
+#: server error without them (checked before the fix).
+NEED_RECORDS = ("rebuild_start", "rebuild_discard", "build_restart")
+#: Actions that read the record and failed with a server error when it
+#: could not be read.
+READ_RECORD = (
+    "rebuild_start",
+    "rollback",
+    "drop_previous",
+    "build_restart",
+    "mark_ready",
+)
+MISSING = "apply the profile of collective.lancedb again"
+BROKEN = "the record of the site's tables cannot be read"
+
+
+def _ready(site: Site) -> None:
+    from collective.lancedb.catalog.build_state import READY
+
+    from ..catalog.conftest import set_marker
+
+    set_marker(site.portal, READY, table_created=True)
+
+
+def _post_as_writer(site: Site, tmp_path: Any, name: str) -> Any:
+    from collective.lancedb.backend import shared
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+
+    with (
+        use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)),
+        shared.use_backend(FakeBackend()),
+    ):
+        return site.post(name, confirm="1")
+
+
+@pytest.mark.parametrize("name", NEED_RECORDS)
+def test_action_without_records_is_refused_with_the_fix(
+    site: Site, tmp_path: Any, name: str
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    _ready(site)
+    annotations = IAnnotations(site.portal)
+    for key in (manifest.MANIFEST_KEY, manifest.REBUILD_KEY):
+        del annotations[key]
+    transaction.commit()
+    browser = _post_as_writer(site, tmp_path, name)
+    assert browser.headers["status"].startswith("200")
+    assert f"refused ({MISSING})" in browser.contents
+    transaction.begin()
+    # Refused before anything was written: the index is still ready.
+    assert build_store.load(site.portal).state == "ready"
+    assert manifest.MANIFEST_KEY not in IAnnotations(site.portal)
+
+
+@pytest.mark.parametrize("name", READ_RECORD)
+def test_action_with_unreadable_records_is_refused(
+    site: Site, tmp_path: Any, name: str
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    _ready(site)
+    IAnnotations(site.portal)[manifest.MANIFEST_KEY]["active"] = "not a number"
+    transaction.commit()
+    browser = _post_as_writer(site, tmp_path, name)
+    assert browser.headers["status"].startswith("200")
+    assert f"refused ({BROKEN}" in browser.contents
+    transaction.begin()
+    assert build_store.load(site.portal).state == "ready"
+    assert IAnnotations(site.portal)[manifest.MANIFEST_KEY]["active"] == "not a number"

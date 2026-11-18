@@ -96,6 +96,13 @@ def _requeue_dead(site: Any, now: float) -> str:
     return f"{count} failed jobs are queued again"
 
 
+#: The site lacks the records of its tables (made by the profile).
+RECORDS_MISSING = "apply the profile of collective.lancedb again"
+#: The record of the tables is there but cannot be read (manifest_broken).
+RECORD_BROKEN = (
+    "the record of the site's tables cannot be read; see the warning manifest_broken"
+)
+
 _REFUSALS = {
     "role_none": "this process has the role none",
     "not_ready": "the index is not built yet",
@@ -252,4 +259,10 @@ def get(name: str) -> Action:
 def run(site: Any, name: str, *, now: float | None = None) -> str:
     """Run ``name`` (permission, CSRF and confirmation are the caller's)."""
     action = get(name)
-    return action.runner(site, time.time() if now is None else now)
+    try:
+        return action.runner(site, time.time() if now is None else now)
+    except manifest.ManifestMissing:
+        # Made at install; a site installed before they existed lacks them.
+        raise ActionRefused(RECORDS_MISSING) from None
+    except manifest.ManifestBroken:
+        raise ActionRefused(RECORD_BROKEN) from None

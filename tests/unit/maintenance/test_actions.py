@@ -133,3 +133,22 @@ def test_rollback_uses_the_process_backend(
     state = get_writer_state(site)
     assert state is not None
     assert state.published() is not None
+
+
+@pytest.mark.parametrize("name", ["rebuild_start", "rebuild_discard", "build_restart"])
+def test_site_without_records_is_refused_with_the_fix(
+    bare_site: Any, name: str
+) -> None:
+    with pytest.raises(actions.ActionRefused, match="apply the profile"):
+        actions.run(bare_site, name, now=1.0)
+
+
+@pytest.mark.parametrize("name", ["rollback", "drop_previous", "build_restart"])
+def test_unreadable_record_is_refused(site: Any, name: str) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.maintenance import manifest
+
+    IAnnotations(site)[manifest.MANIFEST_KEY]["active"] = "not a number"
+    with pytest.raises(actions.ActionRefused, match="manifest_broken"):
+        actions.run(site, name, now=1.0)
