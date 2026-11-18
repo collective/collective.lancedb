@@ -15,8 +15,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 from typing import Generic
 
+from collective.lancedb import reasons
+from collective.lancedb.embedding.contract import contract_of
+from collective.lancedb.embedding.models import UnknownModel
+from collective.lancedb.embedding.provider import EmbeddingUnavailable
+from collective.lancedb.embedding.provider import resolve_spec
+from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -100,3 +107,64 @@ def vector_text(node: TextQuery) -> str:
     Operators and quotes are left out; a leaf written twice counts once.
     """
     return " ".join(leaf.text for leaf in positive_leaves(node))
+
+
+# -- a site: may it answer? ---------------------------------------------------------
+
+
+def search_unavailable_reason(site: Any) -> str | None:
+    """Why ``site`` cannot answer a vector or hybrid search now; None when
+    it can.
+
+    Only searches ask this. Nothing is written, in the ZODB or elsewhere;
+    the model is loaded if it is not, from local files only.
+    """
+    reason, _ = search_provider(site)
+    return reason
+
+
+def search_provider(site: Any) -> tuple[str | None, Any]:
+    """(reason, provider): the reason as ``search_unavailable_reason`` gives
+    it, and with no reason the loaded provider to embed the query with.
+
+    The reasons are looked for in a fixed order. What an administrator
+    decides comes first (not installed, turned off), then what the record
+    alone tells (not built, another model), and only then what depends on
+    this host (no thread count, a model that cannot be loaded).
+    """
+    from collective.lancedb.vector.availability import READY
+    from collective.lancedb.vector.availability import contract_reason
+    from collective.lancedb.vector.state import state_of
+    from collective.lancedb.vector.vectorize import current_blocker
+    from collective.lancedb.vector.vectorize import vector_settings
+
+    enabled, model_id = vector_settings(site)
+    blocker = current_blocker(enabled)
+    if blocker in (reasons.VECTOR_NOT_INSTALLED, reasons.VECTOR_DISABLED):
+        return blocker, None
+    state = state_of(site)
+    try:
+        current = contract_of(resolve_spec(model_id))
+    except UnknownModel:
+        # Whatever is stored was not made with a model nobody knows.
+        current = None
+    if state is None:
+        return reasons.CHUNKS_NOT_BUILT, None
+    if current is None:
+        if state.state != READY:
+            return reasons.CHUNKS_NOT_BUILT, None
+        return reasons.MODEL_MISMATCH, None
+    reason = contract_reason(state.state, state.contract, current)
+    if reason is not None:
+        return reason, None
+    if blocker is not None:
+        return blocker, None
+    try:
+        # A request never downloads, and does not wait for a load that
+        # another thread has in progress.
+        provider = shared_provider(model_id, allow_download=False)
+        if provider.state() != "loaded":
+            provider.preload()
+    except EmbeddingUnavailable as exc:
+        return exc.reason, None
+    return None, provider

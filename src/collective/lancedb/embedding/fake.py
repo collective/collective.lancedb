@@ -53,6 +53,8 @@ class FakeEmbeddingProvider:
         self.engine_state = "loaded"
         #: How often a load in the background was asked for.
         self.preloads = 0
+        #: Raised by ``preload``: a model that cannot be loaded.
+        self.load_error: Exception | None = None
 
     @property
     def model_id(self) -> str:
@@ -72,6 +74,11 @@ class FakeEmbeddingProvider:
     def start_preload(self) -> bool:
         self.preloads += 1
         return True
+
+    def preload(self) -> None:
+        if self.load_error is not None:
+            raise self.load_error
+        self.engine_state = "loaded"
 
     # -- TokenBoundaries ----------------------------------------------------------
 

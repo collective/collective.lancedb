@@ -698,7 +698,7 @@ _SETTINGS_PREFIX = "collective.lancedb"
 REBUILD_ACTION = "vector_rebuild"
 
 
-def _settings(site: Any) -> tuple[bool, str]:
+def vector_settings(site: Any) -> tuple[bool, str]:
     """(vector search is turned on, the id of the configured model)."""
     registry = getattr(site, "portal_registry", None)
     records = getattr(registry, "records", {})
@@ -712,7 +712,9 @@ def _settings(site: Any) -> tuple[bool, str]:
     )
 
 
-def _blocker(enabled: bool) -> str | None:
+def current_blocker(enabled: bool) -> str | None:
+    """Why this process may not embed now (``embed_blocker`` with what the
+    process has: the library, the site's setting, the thread count)."""
     try:
         threads = embedding_threads(os.environ)
     except ConfigurationError:
@@ -729,8 +731,8 @@ def _context(site: Any, state: VectorState) -> TickContext:
     from collective.lancedb.site import active_table
     from collective.lancedb.site import site_id_of
 
-    enabled, model_id = _settings(site)
-    blocker = _blocker(enabled)
+    enabled, model_id = vector_settings(site)
+    blocker = current_blocker(enabled)
     try:
         contract: EmbeddingContract | None = contract_of(resolve_spec(model_id))
     except UnknownModel:
@@ -848,8 +850,8 @@ def request_rebuild(site: Any) -> tuple[bool, str]:
     state = state_of(site)
     if state is None:
         return False, NO_RECORD
-    enabled, _ = _settings(site)
-    return schedule_rebuild(state, _blocker(enabled))
+    enabled, _ = vector_settings(site)
+    return schedule_rebuild(state, current_blocker(enabled))
 
 
 def retry_failed(site: Any) -> int:
@@ -864,8 +866,8 @@ def preload_site(site: Any) -> bool:
 
     True when a load was started.
     """
-    enabled, model_id = _settings(site)
-    if _blocker(enabled) is not None:
+    enabled, model_id = vector_settings(site)
+    if current_blocker(enabled) is not None:
         return False
     try:
         resolve_spec(model_id)
