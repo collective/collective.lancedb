@@ -289,6 +289,12 @@ again, it embeds the documents that waited, without starting over.
   (`vector.missed`, then `vector.state` is `building`):
   - **vector and hybrid searches answer `503` with `chunks_not_built` until
     the comparison is done.** Keyword search is not paused.
+  - The pause does not begin with going back itself. It begins when a
+    worker that can embed (extra installed, vector search on, thread count
+    set, model loaded) has noticed the change and recorded the start of
+    the comparison. Until then, and for as long as no such worker runs,
+    vector and hybrid searches go on answering from the vectors as they
+    are.
   - How long: the worker compares 500 documents per round, and embeds
     again only the documents whose rows differ from their chunks (at most
     8 per round, fewer when they are long). The pause is therefore about
