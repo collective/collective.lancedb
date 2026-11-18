@@ -181,6 +181,43 @@ def _vector_retry_failed(site: Any, now: float) -> str:
     return f"{count} documents set aside will be embedded again"
 
 
+#: What to do when binding the store again is refused (spec 02 7.1 (5)).
+_STORE_REFUSALS = {
+    "not_writer": "run it in a process with the role writer",
+    "no_worker": ("this process has no indexing worker: run it in the writer process"),
+    "store_ok": "the directory already matches the record: nothing to adopt",
+    "lease_held": (
+        "another process holds the lease: if it writes normally, act there;"
+        " if that process was stopped, wait until its lease expires"
+        " (60 seconds by default) and press again"
+    ),
+    "worker_blocked": (
+        "the worker of this process is stopped for another reason"
+        " (worker.blocked_reason): remove what stops the worker first"
+    ),
+    "not_bound": "the directory could not be adopted: bind a new store instead",
+    "conflict": "another write came in between: press again",
+}
+
+
+def _recover_store(mode: str) -> Callable[[Any, float], str]:
+    def run(site: Any, now: float) -> str:
+        from collective.lancedb.config import current_settings
+        from collective.lancedb.indexing import plone as plone_session
+        from collective.lancedb.store import StoreBindRefused
+
+        try:
+            # It commits on its own: the lease first, then the binding.
+            binding = plone_session.recover_store(
+                site, site._p_jar.db(), current_settings(), mode=mode
+            )
+        except StoreBindRefused as exc:
+            raise ActionRefused(_STORE_REFUSALS.get(exc.reason, exc.reason)) from None
+        return f"bound to the store {binding.store_id}"
+
+    return run
+
+
 def _drop_previous(site: Any, now: float) -> str:
     found = manifest.read(site)
     if found is None or found.previous == 0:
@@ -282,6 +319,31 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 False,
                 "request",
                 _vector_retry_failed,
+            ),
+            Action(
+                "store_rebind_new",
+                "Bind a new store",
+                True,
+                "request",
+                _recover_store("new"),
+                note=(
+                    "The directory gets a new, empty store: every site's"
+                    " index is built again from the beginning, and searches"
+                    " answer not_built until each build ends. The tables now"
+                    " in the directory are no longer used."
+                ),
+            ),
+            Action(
+                "store_adopt",
+                "Adopt the directory",
+                True,
+                "request",
+                _recover_store("adopt"),
+                note=(
+                    "The directory is recorded as the store: the tables in"
+                    " the directory are used as they are, and nothing is"
+                    " built again. Only when they are the right tables."
+                ),
             ),
             Action(
                 "drop_previous",

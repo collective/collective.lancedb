@@ -24,6 +24,8 @@ EXPECTED = {
     "rollback": (True, "request"),
     "vector_retry_failed": (False, "request"),
     "vector_rebuild": (True, "worker"),
+    "store_rebind_new": (True, "request"),
+    "store_adopt": (True, "request"),
 }
 
 
@@ -207,3 +209,42 @@ def test_vector_rebuild_is_asked_of_the_worker_and_says_what_it_costs(
     assert "vector.state" in action.outcome_in
     assert "asked" in actions.run(site, "vector_rebuild", now=3.0)
     assert requests.pending(site) == {"vector_rebuild": 3.0}
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("not_writer", "role writer"),
+        ("no_worker", "no indexing worker"),
+        ("store_ok", "already matches"),
+        ("lease_held", "wait until its lease expires"),
+        ("worker_blocked", "remove what stops the worker"),
+        ("not_bound", "could not be adopted"),
+        ("conflict", "press again"),
+    ],
+)
+def test_store_recovery_refusals_say_what_to_do(
+    site: Any, monkeypatch: pytest.MonkeyPatch, reason: str, words: str
+) -> None:
+    from collective.lancedb.indexing import plone as plone_session
+    from collective.lancedb.store import StoreBindRefused
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise StoreBindRefused(reason)
+
+    monkeypatch.setattr(plone_session, "recover_store", refuse)
+    monkeypatch.setattr(
+        type(site), "_p_jar", type("Jar", (), {"db": lambda s: None})(), raising=False
+    )
+    for name in ("store_rebind_new", "store_adopt"):
+        with pytest.raises(actions.ActionRefused, match=words):
+            actions.run(site, name, now=1.0)
+
+
+def test_store_recovery_actions_are_confirmed_and_explained() -> None:
+    new = actions.ACTIONS["store_rebind_new"]
+    adopt = actions.ACTIONS["store_adopt"]
+    assert (new.confirm, new.runs) == (True, "request")
+    assert (adopt.confirm, adopt.runs) == (True, "request")
+    assert "every site's index is built again" in new.note
+    assert "the tables in the directory are used as they are" in adopt.note

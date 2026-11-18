@@ -96,6 +96,8 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Rebuild the index into a new table** | Copies the current table into a new one and switches to it (see below). Saved documents wait until the switch. | yes |
 | **Discard the rebuild** | Forgets a rebuild, running or failed. Its table is left for **Delete tables no longer used**. | no |
 | **Go back to the previous table** | Makes the table kept after the last switch the current one again. | yes |
+| **Bind a new store** | Gives the LanceDB directory a new, empty store when it no longer matches the site's record: every site's index is built again (see [zeo.md](zeo.md)). In the writer process only. | yes |
+| **Adopt the directory** | Records the directory as the store, keeping its tables, when they are the right ones (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
 | **Build the vectors again** | Asks the worker to empty the vectors table and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
 
