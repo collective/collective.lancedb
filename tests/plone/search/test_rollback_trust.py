@@ -121,3 +121,55 @@ def test_rollback_is_refused_while_a_build_runs(world: World) -> None:  # noqa: 
     transaction.abort()
     assert manifest.active_table(world.portal) != old
     assert not get_outbox(world.portal).rows_untrusted()
+
+
+def test_going_forward_again_distrusts_the_table_taken_back(
+    world: World,  # noqa: F811
+) -> None:
+    """Pressing the button again takes the other table back: it holds A,
+    and a later grant must not show it either."""
+    # A is indexed; a rebuild switches tables: both hold A.
+    old = manifest.active_table(world.portal)
+    rebuild.start(world.portal, now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if manifest.active_table(world.portal) != old:
+            break
+    newer = manifest.active_table(world.portal)
+    assert newer != old
+    # Back to the first table; the text becomes B and every document is
+    # indexed again, to the end: the rows are trusted again.
+    transaction.begin()
+    rebuild.rollback(
+        world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
+    )
+    transaction.commit()
+    world.edit_text("<p>The public plans</p>")
+    world.drain()
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if get_outbox(world.portal).build_progress() is None:
+            break
+    world.drain()
+    assert not get_outbox(world.portal).rows_untrusted()
+    # Forward again: the newer table still holds A.
+    transaction.begin()
+    rebuild.rollback(
+        world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
+    )
+    transaction.commit()
+    assert manifest.active_table(world.portal) == newer
+    assert get_outbox(world.portal).rows_untrusted()
+    world.grant(NEW)
+    world.drain()
+    response = world.search(NEW)
+    assert item_of(world, response) is not None
+    no_secret(world, response)
+    rows = world.rows_for(NEW)
+    assert rows
+    assert all(SECRET not in row.body for row in rows.values())

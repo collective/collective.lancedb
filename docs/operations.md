@@ -304,8 +304,11 @@ do not end it; only a whole build started after going back does. Going
 forward again with the same button starts it again.
 
 What stays possible meanwhile: searches still find documents by the words
-of the older text of their rows. Only users the catalog allows now get
-them, and without a snippet.
+of the older text of their rows, for users whose access was already in
+those rows and whom the catalog allows now, without a snippet. A user who
+gained access without the document being indexed again (joining a group,
+for example) can tell from the results whether a word was in the older
+text.
 
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or

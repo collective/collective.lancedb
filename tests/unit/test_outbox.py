@@ -474,3 +474,48 @@ def test_outbox_made_before_the_distrust_existed_trusts_its_rows(conn: Any) -> N
     # An outbox stored by an earlier version has no such attribute.
     outbox.__dict__.pop("rows_distrusted_at", None)
     assert not outbox.rows_untrusted()
+
+
+def test_build_asked_after_the_distrust_ends_it_whatever_the_clocks(
+    conn: Any,
+) -> None:
+    # The build is asked on a host whose clock is behind the rollback's.
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW + 60_000_000)
+    outbox.request_build(now=NOW)
+    outbox.finish_build()
+    assert not outbox.rows_untrusted()
+
+
+def test_build_asked_before_the_distrust_does_not_end_it_whatever_the_clocks(
+    conn: Any,
+) -> None:
+    # The build was asked on a host whose clock is ahead of the rollback's:
+    # its start time is later, but it began before the rows were distrusted.
+    outbox = box(conn)
+    outbox.request_build(now=NOW + 60_000_000)
+    outbox.distrust_rows(now=NOW)
+    outbox.finish_build()
+    assert outbox.rows_untrusted()
+
+
+def test_stopped_build_from_before_the_distrust_does_not_end_it(conn: Any) -> None:
+    # (b) A record made before the distrust, stopped by an error, with a
+    # later start time: ending it does not trust the rows.
+    outbox = box(conn)
+    outbox.request_build(now=NOW + 60_000_000)
+    outbox.fail_build("BackendWriteError")
+    outbox.distrust_rows(now=NOW)
+    outbox.finish_build()
+    assert outbox.rows_untrusted()
+
+
+def test_build_asked_before_a_second_distrust_does_not_end_it(conn: Any) -> None:
+    # (c) The rows were distrusted again after the build was asked for: it
+    # saw the first mark, not the current one.
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW)
+    outbox.request_build(now=NOW + 1)
+    outbox.distrust_rows(now=NOW + 2)
+    outbox.finish_build()
+    assert outbox.rows_untrusted()

@@ -558,6 +558,10 @@ class Outbox(Persistent):
                 "error": None,
                 "restart": restart or (current is not None and keep_restart),
                 "retry_uids": (),
+                # The distrust this build was asked under: only its end, with
+                # the same distrust still in place, trusts the rows again.
+                # Decided by order, never by the clocks of the hosts.
+                "distrust_seen": self.rows_distrusted_at,
             }
         )
         return True
@@ -634,14 +638,11 @@ class Outbox(Persistent):
 
     def finish_build(self) -> None:
         build = self.build
-        distrusted = self.rows_distrusted_at
-        if (
-            build is not None
-            and distrusted is not None
-            and build["started_at"] >= distrusted
-        ):
-            # A whole build that started after the rows were distrusted
-            # wrote every document's current text: they are trusted again.
+        seen = None if build is None else build.get("distrust_seen")
+        if seen is not None and seen == self.rows_distrusted_at:
+            # A whole build asked after the rows were distrusted, and not
+            # distrusted again since, wrote every document's current text:
+            # they are trusted again.
             self.rows_distrusted_at = None
         self.build = None
 
