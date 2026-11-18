@@ -119,18 +119,23 @@ def after_apply_changes(
     chunks: TableName,
     batch: WriteBatch,
     result: BatchResult,
-) -> None:
+) -> Mapping[TableName, int]:
     """Note what a written batch of documents means for the chunks.
+
+    Returns the rows it wrote to the chunks table (removed, or given new
+    filters), by table; empty when it wrote none. The caller counts them
+    towards the upkeep of that table once the transaction is committed.
 
     Called in the transaction of the write, after the documents table took
     the batch. A site that never had vector search is left alone.
 
     A failing write to the chunks table does not fail the keyword write it
     comes with: it is counted and a comparison of all chunks is asked for.
-    A ``ConflictError`` is never caught.
+    A ``ConflictError`` is never caught. Rows written before the failure
+    are still returned.
     """
     if state.state == ABSENT:
-        return
+        return {}
     written = {
         uid for uid, outcome in result.outcomes.items() if outcome is Outcome.WRITTEN
     }
@@ -158,16 +163,18 @@ def after_apply_changes(
             updates.append(update)
     if state.reset_pending:
         # The table is about to be emptied.
-        return
+        return {}
+    rows = 0
     try:
         if removed:
-            backend.delete_chunks(chunks, removed)
+            rows += backend.delete_chunks(chunks, removed)
         if updates:
-            backend.update_chunk_filters(chunks, updates)
+            rows += backend.update_chunk_filters(chunks, updates)
     except ConflictError:
         raise
     except Exception as exc:
         state.chunk_write_failed(type(exc).__name__)
+    return {chunks: rows} if rows else {}
 
 
 # -- the embedding tick ---------------------------------------------------------
@@ -761,17 +768,18 @@ def _context(site: Any, state: VectorState) -> TickContext:
 
 def after_apply(
     site: Any, backend: LanceBackend, batch: WriteBatch, result: BatchResult
-) -> None:
+) -> Mapping[TableName, int]:
     """``after_apply_changes`` for ``site`` (``SiteSession.after_apply``).
 
-    Does nothing for a site that never had vector search turned on.
+    Does nothing, and returns no rows, for a site that never had vector
+    search turned on.
     """
     from collective.lancedb.site import site_id_of
 
     state = state_of(site)
     if state is None:
-        return
-    after_apply_changes(
+        return {}
+    return after_apply_changes(
         state, backend, chunks_table_name(site_id_of(site)), batch, result
     )
 
