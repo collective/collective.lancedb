@@ -1,0 +1,229 @@
+"""The worker with the real vectorize on a site with vector search on.
+
+The worker ticks the site through the Plone session: after_apply notes what
+was written, after_commit embeds with a fake model. Shown here: a table
+switch keeps the chunks, a rollback has them checked against the table
+taken back (spec 09 6.6), and the after_apply contract of spec 02
+section 15 (02-F2) with real chunk writes.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+import transaction
+from tests.plone.test_rebuild_worker import Rig
+from tests.plone.test_rebuild_worker import edit
+from tests.plone.test_rebuild_worker import rig  # noqa: F401
+from ZODB.POSException import ConflictError
+
+from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.schema import chunks_table_name
+from collective.lancedb.config import use_settings
+from collective.lancedb.embedding.fake import FakeEmbeddingProvider
+from collective.lancedb.embedding.models import DEFAULT_MODEL
+from collective.lancedb.embedding.provider import THREADS_ENV
+from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.maintenance import manifest
+from collective.lancedb.maintenance import rebuild
+from collective.lancedb.site import site_id_of
+from collective.lancedb.vector import vectorize
+from collective.lancedb.vector.state import ensure_record
+from collective.lancedb.vector.state import state_of
+
+pytestmark = [
+    pytest.mark.plone,
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
+
+
+class Vector:
+    def __init__(self, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+        self.rig = rig
+        self.model = FakeEmbeddingProvider(
+            model_id=DEFAULT_MODEL, dimension=384, max_tokens=512, prefix_tokens=5
+        )
+        monkeypatch.setattr(vectorize, "fastembed_available", lambda: True)
+        monkeypatch.setattr(
+            vectorize, "shared_provider", lambda model_id, **kwargs: self.model
+        )
+        monkeypatch.setenv(THREADS_ENV, "2")
+        self.chunks = chunks_table_name(site_id_of(rig.portal))
+
+    def switch_on(self) -> None:
+        portal = self.rig.portal
+        # What the add-on's install does; nothing when the record exists.
+        ensure_record(portal)
+        portal.portal_registry["collective.lancedb.vector_enabled"] = True
+        transaction.commit()
+
+    def state(self) -> Any:
+        transaction.begin()
+        found = state_of(self.rig.portal)
+        assert found is not None
+        return found
+
+    def until_ready(self, limit: int = 100) -> None:
+        for _ in range(limit):
+            self.rig.tick()
+            state = self.state()
+            ready = state.state == "ready" and not len(state.pending)
+            if ready and not self.rig.worker.tick():
+                transaction.begin()
+                return
+        raise AssertionError(f"vector search did not get ready: {self.state().state}")
+
+    def embedded(self) -> int:
+        return sum(len(texts) for kind, texts in self.model.calls if kind == "passages")
+
+    def chunk_generation(self, uid: str) -> str | None:
+        return self.rig.backend.chunk_generations(self.chunks, [uid]).get(uid)
+
+    def document_generation(self, uid: str) -> str:
+        table = manifest.active_table(self.rig.portal)
+        return str(self.rig.backend.row_states(table, [uid])[uid].generation)
+
+
+@pytest.fixture
+def vector(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Vector:  # noqa: F811
+    found = Vector(rig, monkeypatch)
+    found.switch_on()
+    found.until_ready()
+    return found
+
+
+def uid_of(rig: Rig, name: str) -> str:  # noqa: F811
+    uid: str = rig.portal[name].UID()
+    return uid
+
+
+def test_every_document_is_embedded_once_on(rig: Rig, vector: Vector) -> None:  # noqa: F811
+    for number in range(3):
+        uid = uid_of(rig, f"doc{number}")
+        assert vector.chunk_generation(uid) == vector.document_generation(uid)
+    assert rig.worker.status().last_error is None
+
+
+def test_rebuild_switch_keeps_chunks_and_skips_them_by_generation(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+) -> None:
+    embedded = vector.embedded()
+    old = manifest.active_table(rig.portal)
+    rig.start()
+    rig.until_switched()
+    assert manifest.active_table(rig.portal) != old
+    vector.until_ready()
+    # The copy kept every generation: nothing was embedded again.
+    assert vector.embedded() == embedded
+    for number in range(3):
+        uid = uid_of(rig, f"doc{number}")
+        assert vector.chunk_generation(uid) == vector.document_generation(uid)
+
+
+def test_rollback_rescans_chunks_against_the_restored_table(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+) -> None:
+    uid = uid_of(rig, "doc1")
+    before_switch = vector.document_generation(uid)
+    rig.start()
+    rig.until_switched()
+    edit(rig, "doc1", "Edited after the switch")
+    vector.until_ready()
+    assert vector.chunk_generation(uid) != before_switch  # the edit's chunks
+    # The previous table comes back: it has doc1 as it was at the switch.
+    transaction.begin()
+    with use_settings(rig.settings):
+        rebuild.rollback(
+            rig.portal, rig.backend, ensure_writer_state(rig.portal), now=time.time()
+        )
+    transaction.commit()
+    assert vector.document_generation(uid) == before_switch
+    embedded = vector.embedded()
+    # The next tick sees the epoch move and compares every document again
+    # (vector search answers chunks_not_built until it is done): only doc1
+    # differs, and is embedded again from the table taken back.
+    vector.until_ready()
+    assert vector.chunk_generation(uid) == before_switch
+    assert vector.embedded() > embedded
+    for number in (0, 2):
+        other = uid_of(rig, f"doc{number}")
+        assert vector.chunk_generation(other) == vector.document_generation(other)
+
+
+class FailingChunks:
+    """Makes the chunk writes of after_apply fail with ``error``."""
+
+    def __init__(self, rig: Rig, error: BaseException) -> None:  # noqa: F811
+        self.rig = rig
+        self.error = error
+        self.armed = True
+        self.original = rig.backend.delete_chunks
+
+    def __call__(self, table: Any, uids: Any) -> int:
+        if self.armed:
+            self.armed = False
+            raise self.error
+        result: int = self.original(table, uids)
+        return result
+
+
+def delete(rig: Rig, name: str) -> None:  # noqa: F811
+    from plone import api
+
+    transaction.begin()
+    api.content.delete(obj=rig.portal[name])
+    transaction.commit()
+
+
+def test_chunk_failure_in_after_apply_keeps_keyword_writes(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = uid_of(rig, "doc2")
+    failing = FailingChunks(rig, BackendError("chunks table broken"))
+    monkeypatch.setattr(rig.backend, "delete_chunks", failing)
+    delete(rig, "doc2")
+    rig.tick()
+    # The keyword side wrote the delete and completed the work.
+    table = manifest.active_table(rig.portal)
+    assert rig.backend.row_states(table, [uid])[uid].is_deleted
+    assert rig.worker.status().conflicts == 0
+    state = vector.state()
+    assert state.after_apply_failures == 1
+    assert state.last_error == "BackendError"
+    # The comparison it asked for already ran in the same worker tick
+    # (after_commit): the chunks match the documents again.
+    assert not state.missed
+    assert state.state == "ready"
+
+
+def test_conflict_error_from_after_apply_aborts_the_tick(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = uid_of(rig, "doc2")
+    failing = FailingChunks(rig, ConflictError("vector record"))
+    monkeypatch.setattr(rig.backend, "delete_chunks", failing)
+    conflicts = rig.worker.status().conflicts
+    delete(rig, "doc2")
+    rig.tick()
+    assert rig.worker.status().conflicts == conflicts + 1
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    transaction.begin()
+    assert get_outbox(rig.portal).count_states()["pending"] >= 1
+    # The next tick writes the same delete again and completes it.
+    vector.until_ready()
+    transaction.begin()
+    assert get_outbox(rig.portal).count_states()["pending"] == 0
+    table = manifest.active_table(rig.portal)
+    assert rig.backend.row_states(table, [uid])[uid].is_deleted
+    assert vector.chunk_generation(uid) is None
