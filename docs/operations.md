@@ -31,7 +31,7 @@ user names.
 | Warning | Meaning |
 |---|---|
 | `manifest_missing` | The site has no record of the code that built its table (installed before the record existed, or never built). It is recorded at the end of the next build. |
-| `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`. |
+| `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`, and the actions that need the record are refused. It is not repaired by itself (nor by applying the profile again): an administrator has to look into it. |
 | `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; **Rebuild the index into a new table** or, for the text extraction alone, **Index every document again** brings it up to date. |
 | `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. |
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
