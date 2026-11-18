@@ -10,7 +10,6 @@ from typing import Any
 from collective.lancedb.backend.freshness import Freshness
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
-from collective.lancedb.backend.schema import documents_table_name
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +23,13 @@ def site_id_of(site: Any) -> str:
 
 
 def active_table(site: Any) -> TableName:
-    """The table searches and writes use for ``site``."""
-    return documents_table_name(site_id_of(site))
+    """The table searches and writes use for ``site``: the number the
+    manifest records (table 1 when nothing is recorded), so a rebuild's
+    switch or a build restart moves searches and the worker together.
+    ``ManifestBroken`` when the record cannot be read."""
+    from collective.lancedb.maintenance import manifest
+
+    return manifest.active_table(site)
 
 
 @dataclass(frozen=True)

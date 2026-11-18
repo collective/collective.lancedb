@@ -161,3 +161,32 @@ def test_pair_is_compared_once_a_writer_bound_the_store(
     search_twice(portal)
     warnings = [r for r in caplog.records if "the writer uses" in r.getMessage()]
     assert len(warnings) == 1
+
+
+def test_active_table_without_manifest_is_the_first_table(integration: Any) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance.manifest import MANIFEST_KEY
+
+    portal = integration["portal"]
+    IAnnotations(portal).pop(MANIFEST_KEY, None)  # a site from before spec 08
+    assert active_table(portal) == documents_table_name(site_id_of(portal))
+    assert active_table(portal) == documents_table_name(site_id_of(portal), 1)
+
+
+def test_active_table_follows_the_manifest_and_a_broken_one_raises(
+    integration: Any,
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.maintenance import manifest
+
+    portal = integration["portal"]
+    manifest.record_first_build(portal)
+    manifest.record_switch(portal, manifest.allocate_seq(portal), now=1.0)
+    assert active_table(portal) == documents_table_name(site_id_of(portal), 2)
+    IAnnotations(portal)[manifest.MANIFEST_KEY]["active"] = "two"
+    with pytest.raises(manifest.ManifestBroken):
+        active_table(portal)  # never falls back to table 1

@@ -56,6 +56,8 @@ def test_fresh_pending_reads_as_not_built_in_gate(
     entrance.calls.clear()
     assert search_gate(portal) == Gate(None, reasons.NOT_BUILT)
     assert entrance.calls == []
+    # The worker's reset tick makes the new table and clears the mark.
+    entrance.backend.ensure_table(active_table(portal))
     manifest.clear_fresh_pending(portal)
     assert search_gate(portal).reason is None
 
