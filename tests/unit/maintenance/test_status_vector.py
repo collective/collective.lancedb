@@ -221,3 +221,34 @@ def test_chunk_rows_without_a_database_are_unreadable(
     # No ZODB connection here: the count is unreadable, the rest is shown.
     assert "vector.chunks" in collector.unreadable
     assert collector.values["vector"]["chunks"] is None
+
+
+def test_search_reason_is_what_a_search_would_answer(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    assert collect(site).values["vector"]["search_reason"] == "vector_disabled"
+    host["enabled"] = True
+    host["env"].update(
+        COLLECTIVE_LANCEDB_EMBEDDING_THREADS="2", FASTEMBED_CACHE_PATH="/models"
+    )
+    # Never turned on yet: nothing is embedded.
+    assert collect(site).values["vector"]["search_reason"] == "chunks_not_built"
+
+
+def test_search_reason_never_loads_the_model(
+    site: Any, host: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import service
+
+    seen: list[Any] = []
+    real = service.search_unavailable_reason
+
+    def spy(site: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return real(site, **kwargs)
+
+    monkeypatch.setattr(service, "search_unavailable_reason", spy)
+    ensure_record(site)
+    collect(site)
+    assert seen and all(not kwargs.get("load") for kwargs in seen)
