@@ -238,8 +238,9 @@ def assert_leases_apart(
 
 def ended(cluster: Cluster, name: str, timeout: float) -> int:
     """The process's return code once it ended; a failure with its stacks
-    when it has not ended within ``timeout`` (stopped for good, not slow:
-    the bound is the longest the product lets it take)."""
+    when it has not ended within ``timeout``. The timeout is the test's
+    own limit, set well above what the product takes (for SIGTERM, its
+    WAIT_SECONDS), not a bound the product promises."""
     try:
         return cluster.processes[name].wait(timeout)
     except subprocess.TimeoutExpired:
@@ -533,3 +534,13 @@ def test_a_stalled_holder_is_taken_over(short_lease: Cluster) -> None:
     assert stalled < b[0][0]
     assert a[0][1] < b[0][0]
     assert_leases_apart(a, b)
+    # a, running again, finds the lease taken and lets it go. Its thread
+    # ticks every poll_max_interval (0.3 s) at the most and a lease lasts
+    # one ttl: within two ttl, or it is stuck (its stacks say where).
+    if not cluster.wait_until(
+        lambda: not cluster.lines("a")[-1].get("holds"), 2 * cluster.ttl
+    ):
+        pytest.fail(
+            f"a still says it holds the lease {2 * cluster.ttl} s after b took"
+            " it; its stacks:\n" + cluster.stacks("a")
+        )
