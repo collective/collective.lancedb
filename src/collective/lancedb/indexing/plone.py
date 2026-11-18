@@ -268,14 +268,30 @@ class PloneSession:
         requested: frozenset[str] = frozenset(),
     ) -> bool:
         """Runs in the worker's transaction: no commit or abort here, and a
-        ConflictError goes up to the worker."""
-        if "drop_unused" not in requested:
-            return False
+        ConflictError goes up to the worker. True when a step was done (the
+        worker goes on without waiting)."""
+        from collective.lancedb.maintenance import manifest
+        from collective.lancedb.maintenance import rebuild
         from collective.lancedb.maintenance import requests
 
-        detail = self._drop_unused(backend, lease_ok, keepalive)
-        self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
-        return True
+        did = False
+        if "drop_unused" in requested:
+            detail = self._drop_unused(backend, lease_ok, keepalive)
+            self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
+            did = True
+        # A running rebuild (writes are held for it) goes one step further
+        # in every tick; a failed one waits for the administrator.
+        if manifest.writes_held(self.site) == "rebuild":
+            progress = rebuild.advance(
+                self.site,
+                backend,
+                state,
+                now=now,
+                lease_ok=lease_ok,
+                keepalive=keepalive,
+            )
+            did = progress.progressed or did
+        return did
 
     def _drop_unused(
         self,
