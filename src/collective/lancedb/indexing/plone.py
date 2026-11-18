@@ -269,6 +269,16 @@ class PloneSession:
 
         return manifest.previous_table(self.site)
 
+    def derived_tables(self) -> tuple[TableName, ...]:
+        """The chunks table, for a site with a vector record (made by the
+        install; the table itself may not exist yet)."""
+        from collective.lancedb.backend.schema import chunks_table_name
+        from collective.lancedb.vector.state import state_of
+
+        if state_of(self.site) is None:
+            return ()
+        return (chunks_table_name(self.site_id),)
+
     def upkeep_settings(self) -> UpkeepSettings:
         """The saved settings; the built-in values where none are saved."""
         from collective.lancedb.maintenance.status import SETTINGS_PREFIX

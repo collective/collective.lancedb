@@ -160,3 +160,37 @@ def world_now(seconds: float) -> Any:
     from datetime import datetime
 
     return datetime.fromtimestamp(seconds, UTC)
+
+
+def mark(world: World, **values: Any) -> None:  # noqa: F811
+    with world.edit() as sites:
+        sites["/a"].update(values)
+
+
+def test_a_derived_table_that_does_not_exist_is_skipped(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    mark(world, derived=(CHUNKS,), requests=("optimize",))
+    worker = world.worker(upkeep=schedule(5))
+    world.save("/a", "u1")
+    for _ in range(3):
+        worker.tick()
+    assert worker.status().last_error is None
+    assert CHUNKS not in counting.maintained
+
+
+def test_a_derived_table_is_seeded_after_a_start_without_a_write(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    from collective.lancedb.backend.records import MaintenancePolicy
+
+    counting.ensure_chunks_table(CHUNKS, 4)
+    counting._tables[CHUNKS].fragments = 7
+    counting.maintain(CHUNKS, MaintenancePolicy(retention_seconds=900))
+    mark(world, derived=(CHUNKS,))
+    worker = world.worker(upkeep=schedule(5))
+    worker.tick()
+    worker.tick()
+    assert CHUNKS in counting.maintained

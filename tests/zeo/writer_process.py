@@ -100,6 +100,9 @@ class Session:
     def record_result(self, action: str, *, ok: bool, detail: str) -> None:
         return None
 
+    def derived_tables(self) -> tuple[Any, ...]:
+        return ()
+
     def upkeep_settings(self) -> Any:
         from collective.lancedb.indexing.upkeep import UpkeepSettings
 

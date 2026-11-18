@@ -466,3 +466,65 @@ def test_acl_updates_alone_bring_the_chunks_table_to_maintenance(
         rig.tick()
     assert vector.embedded() == embedded
     assert vector.chunks in maintained
+
+
+@pytest.mark.parametrize("path", ["idle", "manual", "restart"])
+def test_chunks_table_is_maintained_without_another_chunk_write(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    # The chunks table is the site's like its documents table: its time
+    # trigger, an administrator's optimize and a restart with many
+    # fragments reach it, also with no new write to it (spec 03 r1.11 5.1).
+    from collective.lancedb.indexing.plone import PloneSession
+    from collective.lancedb.indexing.plone import PloneSiteSource
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+    from collective.lancedb.indexing.worker import IndexWorker
+    from collective.lancedb.maintenance import actions
+
+    maintained: list[Any] = []
+    original = rig.backend.maintain
+
+    def maintain(table: Any, policy: Any, **kwargs: Any) -> Any:
+        maintained.append(table)
+        return original(table, policy, **kwargs)
+
+    monkeypatch.setattr(rig.backend, "maintain", maintain)
+    # An ordinary ACL-only update: after_apply writes the chunks once.
+    transaction.begin()
+    rig.portal["doc1"].manage_permission(
+        "Access contents information", ("Manager",), acquire=0
+    )
+    rig.portal["doc1"].reindexObjectSecurity()
+    transaction.commit()
+    rig.tick()
+    assert rig.worker.upkeep.seeded(vector.chunks)
+    maintained.clear()
+    if path == "restart":
+        rig.worker.stop()
+        # An existing, fragmented chunks table when the process starts.
+        rig.backend._tables[vector.chunks].fragments = 200
+        rig.worker = IndexWorker(
+            rig.db,
+            PloneSiteSource(),
+            rig.settings,
+            backend_for=lambda root: rig.backend,
+        )
+        assert not rig.worker.upkeep.seeded(vector.chunks)
+    elif path == "idle":
+        # Past the age trigger, with no further write to any table.
+        monkeypatch.setattr(
+            PloneSession,
+            "upkeep_settings",
+            lambda self: UpkeepSettings(optimize_max_age=0),
+        )
+    else:
+        # Nothing is due by rows, writes or age: only the request.
+        transaction.begin()
+        with use_settings(rig.settings):
+            actions.run(rig.portal, "optimize", now=time.time())
+        transaction.commit()
+    rig.tick(4)
+    assert vector.chunks in maintained

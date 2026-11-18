@@ -100,6 +100,10 @@ class Session:
         written = tuple(sorted(result.outcomes))
         self.site["apply_failed"] = (*failed, (type(error).__name__, written))
 
+    def derived_tables(self) -> tuple[TableName, ...]:
+        derived: tuple[TableName, ...] = tuple(self.site.get("derived", ()))
+        return derived
+
     def upkeep_settings(self) -> UpkeepSettings:
         settings: UpkeepSettings = (
             self.site.get("upkeep") or self.upkeep or UpkeepSettings()

@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -196,6 +197,12 @@ class SiteSession(Protocol):
 
     def upkeep_settings(self) -> UpkeepSettings:
         """The site's maintenance settings, read on every tick."""
+        ...
+
+    def derived_tables(self) -> Sequence[TableName]:
+        """The site's tables besides the documents table (the chunks
+        table of vector search), maintained like it. Read on every tick;
+        a table that does not exist is skipped."""
         ...
 
     def after_commit(
@@ -673,6 +680,7 @@ class IndexWorker:
                 # carried over (spec 02 15).
                 requested: frozenset[str] = frozenset()
                 upkeep_settings = self.upkeep.settings
+                derived: Sequence[TableName] = ()
                 held = session.writes_held()
                 reset = session.table_needs_reset()
                 if reset:
@@ -689,6 +697,7 @@ class IndexWorker:
                         # to a site whose table record is wrong.
                         raise _Abort
                     upkeep_settings = session.upkeep_settings()
+                    derived = tuple(session.derived_tables())
                     if held is None:
                         session.begin_tick(int(self.clock() * 1_000_000))
                     requested = self._take_requests(session, site_id)
@@ -746,7 +755,8 @@ class IndexWorker:
         if self._lease is not None and not self._halted and held is None:
             # A held table is not maintained: an optimize asked for meanwhile
             # waits until writing goes on.
-            if site_id in self._optimize_requested:
+            asked = site_id in self._optimize_requested
+            if asked:
                 self._optimize_requested.discard(site_id)
                 self.upkeep.request(table)
             self._after_commit(
@@ -756,6 +766,8 @@ class IndexWorker:
             # after the commit (the chunks table): after the documents
             # table, one table maintained per tick. Each entry is a write.
             for other, other_rows in [*self._apply_written, *written.items()]:
+                # Written now, so it exists, whatever was remembered.
+                self._table_absent_until.pop(other, None)
                 if self._lease is None or self._halted:
                     break
                 self._after_commit(
@@ -766,6 +778,22 @@ class IndexWorker:
                     other,
                     other_rows,
                     upkeep_settings,
+                )
+            # The site's derived tables are the site's like its documents
+            # table, also when nothing was written to them now: they are
+            # seeded after a start, and their time trigger and a requested
+            # optimize reach them. Only once they exist: a site may have the
+            # record of vector search before its first chunk.
+            now = self.clock()
+            for other in derived:
+                if not self._table_exists(backend, other, now):
+                    continue
+                if asked:
+                    self.upkeep.request(other)
+                if self._lease is None or self._halted:
+                    break
+                self._after_commit(
+                    connection, manager, site_id, backend, other, 0, upkeep_settings
                 )
         return worked
 
