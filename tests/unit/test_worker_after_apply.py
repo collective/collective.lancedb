@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import transaction
 from persistent.mapping import PersistentMapping
 from tests.unit.test_worker import T0
@@ -162,3 +163,66 @@ def test_after_apply_waits_for_a_lease_check(world: World) -> None:  # noqa: F81
     assert pending(world) == 0
     assert [record.uid for record in seen[-1][0].upserts] == ["u1"]
     assert seen[-1][0].upserts[0].generation == generation
+
+
+def test_after_apply_gets_a_batch_that_wrote_no_row(world: World) -> None:  # noqa: F811
+    # An ACL-only change of a document the table has no row of: nothing is
+    # written to the documents table, and the hook still hears of it.
+    seen = record_calls(world)
+    world.save("/a", "u0")
+    worker = world.worker()
+    worker.tick()  # the table exists
+    with world.edit() as sites:
+        sites["/a"]["docs"]["f1"] = PersistentMapping({"title": "F", "acl": ["a"]})
+        sites["/a"]["outbox"].add("f1", "security_update", now=int(world.clock() * 1e6))
+    worker.tick()
+    batch, result = seen[-1]
+    assert [update.uid for update in batch.filter_updates] == ["f1"]
+    assert result.rows_written == 0
+
+
+class Stop(BaseException):
+    """Like KeyboardInterrupt or SystemExit: never swallowed."""
+
+
+def test_base_exception_from_after_apply_is_not_swallowed(
+    world: World,  # noqa: F811
+) -> None:
+    def stop(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        raise Stop()
+
+    world.sites.on_apply = stop
+    world.save("/a", "u1")
+    worker = world.worker()
+    with pytest.raises(Stop):
+        worker.tick()
+    assert pending(world) == 1
+    assert world.read("/a")["state"].published() is None
+
+
+def test_after_apply_runs_inside_the_tick_transaction(
+    world: World,  # noqa: F811
+) -> None:
+    def note(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        session.site["noted"] = [r.uid for r in batch.upserts]
+
+    world.sites.on_apply = note
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    site = world.read("/a")
+    # Committed with the completion of the work, in one transaction.
+    assert site["noted"] == ["u1"]
+    assert site["outbox"].stats().pending == 0
+
+    def note_then_conflict(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        session.site["noted"] = ["lost"]
+        raise ConflictError("chunks state")
+
+    world.sites.on_apply = note_then_conflict
+    world.save("/a", "u2")
+    worker.tick()
+    site = world.read("/a")
+    # Aborted with the tick: neither the hook's write nor the completion.
+    assert site["noted"] == ["u1"]
+    assert site["outbox"].stats().pending == 1
