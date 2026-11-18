@@ -52,8 +52,9 @@ _CEILING_YEAR = 2499
 
 
 def _vectorize() -> Any:
-    """The vector side of the worker (spec 09 6.3), imported when first
-    used: a process that writes keywords only never loads it."""
+    """The vector side of the worker (spec 09 6.3), looked up in this one
+    place. It is imported with the first write; it loads no embedding
+    library until vector search is switched on."""
     return importlib.import_module("collective.lancedb.vector.vectorize")
 
 

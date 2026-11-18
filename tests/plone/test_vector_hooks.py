@@ -216,3 +216,14 @@ def test_vector_rebuild_with_the_real_module_records_a_result(rig: Rig) -> None:
         (False, "vector_disabled"),
         (False, "embedding_unavailable"),
     }
+
+
+def test_real_vectorize_takes_writes_without_error(rig: Rig) -> None:  # noqa: F811
+    # The real module, on a site that never had vector search: the hooks
+    # run on every write and every tick, and fail nothing.
+    api.content.create(container=rig.portal, type="Document", id="extra", title="X")
+    transaction.commit()
+    rig.settle()
+    status = rig.worker.status()
+    assert status.last_error is None
+    assert status.rows_written > 0

@@ -6,9 +6,8 @@ Tests of the worker's side use this stand-in, which records the calls and
 returns the report (the real ``VectorizeReport``) a test sets, so that they
 check the seams and not the embedding itself.
 
-``tests/conftest.py`` also gives a fresh one to the Plone session, for each
-test, until the module has those functions, so that the rest of the tests
-run the worker as usual.
+The rest of the tests run the real module
+(``tests/quality/test_vectorize_seams.py`` checks that).
 """
 
 from __future__ import annotations
