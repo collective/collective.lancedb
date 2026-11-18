@@ -1,0 +1,244 @@
+"""What is embedded for a site, and what is still to do.
+
+One persistent mapping per site (in the site's annotations) holds the
+state of its chunks table: whether it is complete, the contract of the
+vectors in it, how far the first embedding got, and which documents were
+written but are not embedded yet.
+
+A document counts as embedded only when its uid is neither pending nor
+failed. The generation of its chunks says nothing about that: an ACL
+update moves the generation without any text being embedded.
+
+Only the worker and the requests of the status page write here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import MutableMapping
+from typing import Any
+
+from BTrees.OOBTree import OOBTree
+from persistent.mapping import PersistentMapping
+
+from collective.lancedb.embedding.contract import EmbeddingContract
+from collective.lancedb.embedding.contract import from_record
+from collective.lancedb.embedding.contract import to_record
+from collective.lancedb.vector.availability import ABSENT
+from collective.lancedb.vector.availability import BUILDING
+from collective.lancedb.vector.availability import READY
+
+#: The key of the mapping in the site's annotations.
+KEY = "collective.lancedb.vector"
+
+
+def new_record() -> PersistentMapping[str, Any]:
+    """The record of a site that never had vector search."""
+    return PersistentMapping(
+        {
+            "state": ABSENT,
+            "contract": None,
+            "cursor_uid": "",
+            "pending": OOBTree(),
+            "failed": OOBTree(),
+            "reset_pending": False,
+            "missed": False,
+            "epoch_seen": None,
+            "truncated_docs": 0,
+            "after_apply_failures": 0,
+            "last_error": None,
+        }
+    )
+
+
+class VectorState:
+    """Reads and writes one site's record.
+
+    A value is assigned only when it changes: every assignment to the
+    persistent mapping makes the transaction write it again.
+    """
+
+    def __init__(self, record: MutableMapping[str, Any]) -> None:
+        self._record = record
+
+    def _set(self, name: str, value: Any) -> None:
+        if self._record[name] != value:
+            self._record[name] = value
+
+    # -- plain fields -------------------------------------------------------------
+
+    @property
+    def state(self) -> str:
+        """``absent``, ``building`` or ``ready``."""
+        return str(self._record["state"])
+
+    @property
+    def contract(self) -> EmbeddingContract | None:
+        """What the stored vectors were made with; None when not recorded."""
+        return from_record(self._record["contract"])
+
+    @property
+    def cursor_uid(self) -> str:
+        """While building: the last uid the scan of the documents reached."""
+        return str(self._record["cursor_uid"])
+
+    @cursor_uid.setter
+    def cursor_uid(self, value: str) -> None:
+        self._set("cursor_uid", value)
+
+    @property
+    def reset_pending(self) -> bool:
+        """A rebuild was accepted and the chunks table is not emptied yet."""
+        return bool(self._record["reset_pending"])
+
+    @reset_pending.setter
+    def reset_pending(self, value: bool) -> None:
+        self._set("reset_pending", value)
+
+    @property
+    def missed(self) -> bool:
+        """The chunks must be compared with the documents once more."""
+        return bool(self._record["missed"])
+
+    @missed.setter
+    def missed(self, value: bool) -> None:
+        self._set("missed", value)
+
+    @property
+    def epoch_seen(self) -> int | None:
+        """The epoch of the documents table when it was last looked at."""
+        value = self._record["epoch_seen"]
+        return None if value is None else int(value)
+
+    @property
+    def truncated_docs(self) -> int:
+        """Documents that were cut at the chunk limit."""
+        return int(self._record["truncated_docs"])
+
+    @property
+    def after_apply_failures(self) -> int:
+        """Writes to the chunks table that failed beside a keyword write."""
+        return int(self._record["after_apply_failures"])
+
+    @property
+    def last_error(self) -> str | None:
+        """The type name of the last such failure."""
+        value = self._record["last_error"]
+        return None if value is None else str(value)
+
+    # -- documents not embedded yet -----------------------------------------------
+
+    @property
+    def pending(self) -> OOBTree:
+        """uid -> failed attempts, for documents written and not embedded."""
+        return self._record["pending"]
+
+    @property
+    def failed(self) -> OOBTree:
+        """uid -> the step that failed, for documents that are given up."""
+        return self._record["failed"]
+
+    def is_unreflected(self, uid: str) -> bool:
+        """Whether the chunks of ``uid`` do not stand for its present body."""
+        return uid in self.pending or uid in self.failed
+
+    def add_pending(self, uid: str) -> None:
+        """A body was written: embed it, with a fresh count of attempts."""
+        if uid in self.failed:
+            del self.failed[uid]
+        if self.pending.get(uid) != 0:
+            self.pending[uid] = 0
+
+    def embedded(self, uid: str) -> None:
+        """The present body of ``uid`` is in the chunks table."""
+        if uid in self.pending:
+            del self.pending[uid]
+
+    def drop(self, uid: str) -> None:
+        """The document is gone: nothing is left to embed."""
+        for tree in (self.pending, self.failed):
+            if uid in tree:
+                del tree[uid]
+
+    def note_failure(self, uid: str, stage: str, *, limit: int) -> bool:
+        """Count a failed attempt; True when the uid was given up.
+
+        After ``limit`` attempts the uid moves from pending to failed, where
+        it stays until a new body is written or a retry is asked for.
+        """
+        attempts = int(self.pending.get(uid, 0)) + 1
+        if attempts >= limit:
+            if uid in self.pending:
+                del self.pending[uid]
+            self.failed[uid] = stage
+            return True
+        self.pending[uid] = attempts
+        return False
+
+    def retry_failed(self) -> int:
+        """Make every given-up uid pending again; returns how many."""
+        uids = list(self.failed)
+        for uid in uids:
+            self.add_pending(uid)
+        return len(uids)
+
+    def count_truncated(self, documents: int) -> None:
+        if documents:
+            self._record["truncated_docs"] = self.truncated_docs + documents
+
+    # -- the life of the chunks table -----------------------------------------------
+
+    def start_building(self, contract: EmbeddingContract, *, epoch: int | None) -> None:
+        """The chunks table exists and is being filled from the first uid."""
+        self._set("contract", to_record(contract))
+        self._set("state", BUILDING)
+        self._set("cursor_uid", "")
+        self._set("epoch_seen", epoch)
+
+    def finish_building(self) -> None:
+        """The scan reached the last document: the table may answer."""
+        self._set("state", READY)
+        self._set("cursor_uid", "")
+
+    def see_epoch(self, epoch: int | None) -> bool:
+        """Note the epoch of the documents table; True when it changed.
+
+        A changed epoch means the documents table was put back to an older
+        version, and writes to the chunks table may be lost with it: the
+        chunks are compared with the documents again.
+        """
+        seen = self._record["epoch_seen"]
+        if epoch == seen:
+            return False
+        self._record["epoch_seen"] = epoch
+        if seen is None:
+            # The first look is not a change.
+            return False
+        self.missed = True
+        return True
+
+    def bump_epoch(self) -> None:
+        """Ask for the chunks to be compared with the documents again.
+
+        For whoever replaces the documents table by an older one, in the
+        same transaction. Nothing happens for a site without chunks.
+        """
+        if self.state != ABSENT:
+            self.missed = True
+
+    def restart_if_missed(self) -> bool:
+        """Start the scan over when a comparison is due; True when it did.
+
+        Pending and failed uids stay as they are: they are not embedded.
+        """
+        if not self.missed or self.state == ABSENT:
+            return False
+        self._set("state", BUILDING)
+        self._set("cursor_uid", "")
+        self.missed = False
+        return True
+
+    def chunk_write_failed(self, error: str) -> None:
+        """A write to the chunks table failed beside a keyword write."""
+        self._record["after_apply_failures"] = self.after_apply_failures + 1
+        self._set("last_error", error)
+        self.missed = True
