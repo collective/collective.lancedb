@@ -2,8 +2,9 @@
 
 The worker's side of vector search calls three functions of that module:
 ``after_apply``, ``tick`` and ``preload_if_enabled``. Tests of the worker's
-side use this stand-in, which records the calls and returns the report a
-test sets, so that they check the seams and not the embedding itself.
+side use this stand-in, which records the calls and returns the report (the
+real ``VectorizeReport``) a test sets, so that they check the seams and not
+the embedding itself.
 
 ``tests/conftest.py`` also gives a fresh one to the Plone session, for each
 test, until the module has those functions, so that the rest of the tests
@@ -12,29 +13,12 @@ run the worker as usual.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
-from dataclasses import field
 from typing import Any
 
+from collective.lancedb.vector.vectorize import VectorizeReport
 
-@dataclass(frozen=True)
-class VectorizeReport:
-    """The shape the real module returns (spec 09 r1.12 6.3)."""
-
-    done: int = 0
-    skipped: int = 0
-    failed: Mapping[str, str] = field(default_factory=dict)
-    unavailable: str | None = None
-    cursor_moved: bool = False
-    state_changed: bool = False
-    written: Mapping[Any, int] = field(default_factory=dict)
-
-    @property
-    def progressed(self) -> bool:
-        if self.unavailable is not None:
-            return False
-        return self.done + self.skipped > 0 or self.cursor_moved or self.state_changed
+#: A tick that did nothing.
+NOTHING = VectorizeReport(done=0, skipped=0, failed={}, unavailable=None)
 
 
 class StandIn:
@@ -44,7 +28,7 @@ class StandIn:
         self.applied: list[tuple[Any, Any, Any]] = []
         self.ticks: list[dict[str, Any]] = []
         self.preloads: list[Any] = []
-        self.report = VectorizeReport()
+        self.report = NOTHING
         self.on_tick: Any = None
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> None:
