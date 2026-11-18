@@ -89,6 +89,7 @@ def test_a_missing_template_is_found(tmp_path: Path) -> None:
         ".series/6.0/x",
         ".tools/bin/uv",
         "scripts/check_forbidden.py",
+        ".github/release-checklist.md",
     ],
 )
 def test_development_files_are_refused(tmp_path: Path, name: str) -> None:
@@ -145,19 +146,3 @@ def test_main_prints_sha256_and_fails_on_a_problem(
     out = capsys.readouterr().out
     assert f"sha256 {check_dist.sha256(s)}  s.tar.gz" in out
     assert "problem(s)" in out
-
-
-def test_package_data_patterns_cover_every_data_file() -> None:
-    # Checked without building: a new kind of file under src/ must be added
-    # to the package data, or the wheel ships without it.
-    import fnmatch
-    import tomllib
-
-    with open(ROOT / "pyproject.toml", "rb") as file:
-        patterns = tomllib.load(file)["tool"]["setuptools"]["package-data"]["*"]
-    uncovered = [
-        name
-        for name in check_dist.package_data_files()
-        if not any(fnmatch.fnmatch(Path(name).name, p) for p in patterns)
-    ]
-    assert uncovered == []

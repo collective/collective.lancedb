@@ -57,7 +57,7 @@ fi
 
 cp -r "$root/scripts/smoke" "$work/smoke"
 printf '[pytest]\naddopts = -p no:cacheprovider\n' > "$work/smoke/pytest.ini"
-"$python" -m pip list --disable-pip-version-check 2>/dev/null \
-    | grep -iE '^(collective\.lancedb|lancedb|pylance|Products\.CMFPlone|plone\.restapi) '
+# Every installed version, for the checklist.
+"$python" -m pip freeze --disable-pip-version-check --all
 cd "$work/smoke"
 "$python" -I -m pytest -q -c "$work/smoke/pytest.ini" "$work/smoke"

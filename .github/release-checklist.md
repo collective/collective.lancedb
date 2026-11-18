@@ -10,34 +10,37 @@ Replace `<version>` with the version (for example `1.0.0a1`).
 ## 1. Content that must not be published
 
 Checked on the working tree, every commit to be pushed, and **the unpacked
-sdist and wheel that will be uploaded**.
+sdist and wheel that will be uploaded**. The numbers follow the release
+specification.
 
-- [ ] Word list: `make check-forbidden WORDS=<list> ALLOW=<allow list>`
+- [ ] 1. Word list: `make check-forbidden WORDS=<list> ALLOW=<allow list>`
       (tree and history), and `python3 scripts/check_forbidden.py --words
       <list> <directory>` on the unpacked sdist and wheel. 0 matches.
-- [ ] Numbers: every number in the docs, the README, comments and tests is
+- [ ] 2. Numbers: every number in the docs, the README, comments and tests is
       listed with its source (`docs/compat/`, `docs/bench/`, or a public
       URL). None without a source.
-- [ ] Text of earlier projects' documents: the comparison script finds no
+- [ ] 3. Text of earlier projects' documents: the comparison script finds no
       match of 8 words or more; the English docs were read chapter by
       chapter.
-- [ ] Secrets: gitleaks on the tree, the history, the unpacked sdist and
+- [ ] 4. Secrets: gitleaks on the tree, the history, the unpacked sdist and
       wheel. 0 findings.
-- [ ] Reused files: each is listed with what was rewritten, and the word
+- [ ] 5. Reused files: each is listed with what was rewritten, and the word
       and text checks above covered it.
-- [ ] Language: no non-ASCII text outside the allowed places (listed).
+- [ ] 6. Language: no non-ASCII text outside the allowed places (listed).
+- [ ] 7. Record and report: the results above are written into the filled-in
+      checklist and reported; any open item stops the release.
 
 ## 2. Other checks
 
-- [ ] CI is green with and without the `vector` extra; every supported
+- [ ] 1. CI is green with and without the `vector` extra; every supported
       combination runs in CI.
-- [ ] The evidence of the earlier gates is in `docs/` and their results
+- [ ] 2. The evidence of the earlier gates is in `docs/` and their results
       are recorded.
-- [ ] `make ci-container` is green for every supported combination
+- [ ] 3. `make ci-container` is green for every supported combination
       (`PLONE_SERIES`, `PYTHON_VERSION`), on the tagged commit, from an
       empty cache. Commit sha and CI run noted.
-- [ ] `make test-model` (not run in CI).
-- [ ] Distribution files, from a clean clone of the tag: `make dist`
+- [ ] 4. `make test-model` (not run in CI).
+- [ ] 5. Distribution files, from a clean clone of the tag: `make dist`
       (builds with the pinned uv, then `scripts/check_dist.py` and
       `twine check --strict`): templates, ZCML, XML, DTML and translations
       are in both files; tests, probes, benchmarks, raw measurements,
@@ -45,22 +48,26 @@ sdist and wheel that will be uploaded**.
       `License-Expression: GPL-2.0-only`, `License-File`,
       `Requires-Python` and the `vector` extra. **Write down the sha256 of
       both files.**
-- [ ] Install from the wheel: `make smoke-wheel WHEEL=dist/<wheel>
+- [ ] 6. Install from the wheel: `make smoke-wheel WHEEL=dist/<wheel>
       PLONE_SERIES=<series> PYTHON_VERSION=<python>` for every supported
-      combination, and once with `EXTRAS=vector` on Plone 6.2. Each run
+      combination, and once with `EXTRAS=vector` on Plone 6.2. The wheel
+      (not an editable install) goes into an empty environment; each run
+      checks that the package is imported from that environment's
+      site-packages (not from `src/`), that Plone starts (the ZCML loads),
       installs the profile, builds the index, searches once, renders the
-      status page and uninstalls. Outputs noted.
-- [ ] `tests/quality/test_dependency_ranges.py` is green; the fastembed
+      status page (the templates are in the wheel) and uninstalls. The
+      installed versions and the outputs are noted.
+- [ ] 7. `tests/quality/test_dependency_ranges.py` is green; the fastembed
       range matches the documented one.
-- [ ] Docs tests are green; `twine check` renders the README; the README
+- [ ] 8. Docs tests are green; `twine check` renders the README; the README
       carries the alpha notice.
-- [ ] `pyproject.toml` has the version `<version>`; `CHANGES.md` has its
+- [ ] 9. `pyproject.toml` has the version `<version>`; `CHANGES.md` has its
       section; `news/` has no fragments left.
-- [ ] No open question that blocks the release.
-- [ ] Profile version in `profiles/default/metadata.xml` noted. Before the
+- [ ] 10. No open question that blocks the release.
+- [ ] 11. The package name is still free on PyPI (checked again just before).
+- [ ] 12. Profile version in `profiles/default/metadata.xml` noted. Before the
       first release there is no upgrade step; after it, a changed profile
       has a higher version and an upgrade step with a test.
-- [ ] The package name is still free on PyPI (checked again just before).
 
 ## 3. Steps (people, not agents)
 
