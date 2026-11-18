@@ -1,10 +1,12 @@
 """A writer process for the ZEO tests: connects to a ZEO server and runs
 the worker against a real LanceDB directory until SIGTERM.
 
-    python writer_process.py <host:port> <lancedb dir> <ttl> <log file> [main]
+    python writer_process.py <host:port> <lancedb dir> <ttl> <log file> [mode]
 
 By default the worker ticks in its own thread, as in Zope; with ``main``
-the loop runs on the main thread, as in a script. Every 0.1 s a reporter
+the loop runs on the main thread, as in a script; ``slow-scan`` is the
+thread mode with a duplicate scan that takes three times the lease's
+lifetime (it logs when the scan starts and ends). Every 0.1 s a reporter
 thread appends one JSON line: the time, whether the worker holds the lease,
 and how many rows it wrote so far. The SIGTERM handler is the one the
 product installs.
@@ -120,6 +122,22 @@ class Sites:
         )
 
 
+class SlowScanBackend(EmbeddedBackend):
+    """A duplicate scan longer than the lease: only the keepalive keeps it."""
+
+    def __init__(self, directory: Path, seconds: float, write: Any) -> None:
+        super().__init__(directory)
+        self.seconds = seconds
+        self.write = write
+
+    def find_duplicate_uids(self, table: Any, *, limit: int) -> Any:
+        self.write({"event": "scan_start"})
+        time.sleep(self.seconds)
+        found = super().find_duplicate_uids(table, limit=limit)
+        self.write({"event": "scan_end"})
+        return found
+
+
 def slow_commits() -> None:
     """Hold the ZEO client's commit lock longer: wait before tpc_finish."""
     from ZEO.ClientStorage import ClientStorage
@@ -138,7 +156,17 @@ def main() -> int:
     mode = sys.argv[5] if len(sys.argv) > 5 else "thread"
     host, port = address.split(":")
     db = ZEO.DB((host, int(port)))
-    backend = EmbeddedBackend(Path(directory))
+    out = open(log, "a", encoding="utf-8")  # noqa: SIM115
+
+    def write(line: dict[str, Any]) -> None:
+        out.write(json.dumps({"t": time.time(), **line}) + "\n")
+        out.flush()
+
+    backend = (
+        SlowScanBackend(Path(directory), 3 * float(ttl), write)
+        if mode == "slow-scan"
+        else EmbeddedBackend(Path(directory))
+    )
     settings = Settings(role=Role.WRITER, uri=Path(directory), client_home=Path("/"))
     margin = float(ttl) / 3
     worker = IndexWorker(
@@ -156,11 +184,6 @@ def main() -> int:
     # The test asks for the stacks (SIGUSR1) when this process does not end.
     stacks = open(f"{log}.stacks", "w", encoding="utf-8")  # noqa: SIM115
     faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
-    out = open(log, "a", encoding="utf-8")  # noqa: SIM115
-
-    def write(line: dict[str, Any]) -> None:
-        out.write(json.dumps({"t": time.time(), **line}) + "\n")
-        out.flush()
 
     def report() -> None:
         while not worker.stopped.is_set():

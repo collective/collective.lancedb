@@ -388,3 +388,46 @@ def test_sigterm_handler_does_not_touch_zodb(long_lease: Cluster) -> None:
         worker.stop(5)
         db.close()
         backend.close()
+
+
+def test_long_scan_does_not_cause_a_takeover(short_lease: Cluster) -> None:
+    from collective.lancedb.indexing import lease
+
+    cluster = short_lease
+    # An earlier writer left an expired lease: the next one takes it over
+    # and scans for duplicates two lifetimes later, for three lifetimes.
+    db = connect(cluster.address)
+    lease.acquire(db, "earlier-process", now=time.time() - 10 * cluster.ttl, ttl=1)
+    db.close()
+    add_jobs(cluster.address, ["u1", "u2"])  # the scanned table exists
+    cluster.start("a", mode="slow-scan")
+    assert cluster.wait_until(lambda: cluster.holding("a"), 30)
+    cluster.start("b")
+
+    def scan_ended() -> bool:
+        return any(line.get("event") == "scan_end" for line in cluster.lines("a"))
+
+    assert cluster.wait_until(scan_ended, 60), report_scan(cluster)
+    events = {
+        line["event"]: line["t"] for line in cluster.lines("a") if "event" in line
+    }
+    started, ended = events["scan_start"], events["scan_end"]
+    assert ended - started >= 3 * cluster.ttl - 0.5
+    # The keepalive extended the lease all along: b never held it during
+    # the scan, and a still holds it after.
+    assert not [t for t in cluster.holding("b") if started <= t <= ended]
+    assert cluster.wait_until(
+        lambda: any(t > ended for t in cluster.holding("a")), 10
+    ), report_scan(cluster)
+
+
+def report_scan(cluster: Cluster) -> str:
+    from collective.lancedb.indexing import lease
+
+    db = connect(cluster.address)
+    try:
+        held = lease.read(db)
+    finally:
+        db.close()
+    tails = {name: cluster.lines(name)[-5:] for name in cluster.processes}
+    return f"lease={held} tails={tails}"
