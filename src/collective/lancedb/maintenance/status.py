@@ -36,6 +36,7 @@ WARNINGS: frozenset[str] = frozenset(
         "orphan_tables",
         "unverified_pair",
         "pair_out_of_range",
+        "pair_differs_from_writer",
         "writer_blocked",
         "keepalive_exceeded",
         "retention_below_reader_bound",
@@ -199,6 +200,27 @@ def _zodb_items(c: _Collector) -> None:
     c.item("index_type", read_index_type)
     c.item("build_state", lambda: plain(build_store.load(c.site)))
     c.item("published", read_published)
+
+    def read_pair() -> object:
+        # Hosts with different lancedb and pylance pairs open the same
+        # tables (spec 03 4.5): logged once by the search, shown here for as
+        # long as it lasts.
+        from collective.lancedb.compat import check_installed
+        from collective.lancedb.store import read_binding
+
+        own = check_installed()
+        binding = read_binding(c.site._p_jar.root())
+        writer = None
+        if binding is not None and binding.lancedb and binding.pylance:
+            writer = {"lancedb": binding.lancedb, "pylance": binding.pylance}
+            if (binding.lancedb, binding.pylance) != (own.lancedb, own.pylance):
+                c.warn("pair_differs_from_writer")
+        return {
+            "this_process": {"lancedb": own.lancedb, "pylance": own.pylance},
+            "writer": writer,
+        }
+
+    c.item("pair", read_pair)
 
 
 def _manifest_items(c: _Collector) -> None:

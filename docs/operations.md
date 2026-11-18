@@ -37,8 +37,9 @@ user names.
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
 | `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why). Writing goes on to the current table; **Discard the rebuild**, then start again. |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
-| `unverified_pair` | The installed lancedb and pylance versions are not a pair that was checked together, though each is in the supported range. |
-| `pair_out_of_range` | A version is outside the supported range; this process does not write. |
+| `unverified_pair` | The installed lancedb and pylance versions are not a pair that was checked together, though each is in the supported range. The process also logs it once at start-up (a warning). |
+| `pair_out_of_range` | A version is outside the supported range; this process does not write. The process also logs it once at start-up (an error). |
+| `pair_differs_from_writer` | This process has another lancedb and pylance pair than the writer recorded when it bound the directory (`pair` shows both): hosts with different versions open the same tables. Searches go on. The first search of the process also logs it once. Install the same versions on every host. |
 | `writer_blocked` | The worker of this process does not write (`worker.blocked_reason`, or this site in `worker.site_blocked`). |
 | `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |

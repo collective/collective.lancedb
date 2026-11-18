@@ -102,3 +102,32 @@ def test_site_without_profile_touches_nothing(
     monkeypatch.setattr(outbox, "get_outbox", touched)
     report = status.collect_status(portal)
     assert report == status.StatusReport({"installed": False}, (), ())
+
+
+def test_pair_differing_from_the_writer_is_shown(site: Site) -> None:
+    from collective.lancedb.compat import check_installed
+    from collective.lancedb.store import STORE_KEY
+
+    own = check_installed()
+    root = site.portal._p_jar.root()
+    binding = {"store_id": "s", "path": "/x", "bound_at": "t"}
+    root[STORE_KEY] = {**binding, "lancedb": own.lancedb, "pylance": own.pylance}
+    transaction.commit()
+    report = status.collect_status(site.portal)
+    assert "pair_differs_from_writer" not in report.warnings
+    assert report.values["pair"]["writer"] == {
+        "lancedb": own.lancedb,
+        "pylance": own.pylance,
+    }
+    root[STORE_KEY] = {**binding, "lancedb": "0.0.1", "pylance": own.pylance}
+    transaction.commit()
+    report = status.collect_status(site.portal)
+    assert "pair_differs_from_writer" in report.warnings
+    # Shown for as long as it lasts, not once.
+    assert "pair_differs_from_writer" in status.collect_status(site.portal).warnings
+
+
+def test_no_writer_pair_before_the_store_is_bound(site: Site) -> None:
+    report = status.collect_status(site.portal)
+    assert report.values["pair"]["writer"] is None
+    assert "pair_differs_from_writer" not in report.warnings
