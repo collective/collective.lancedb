@@ -519,3 +519,14 @@ def test_build_asked_before_a_second_distrust_does_not_end_it(conn: Any) -> None
     outbox.distrust_rows(now=NOW + 2)
     outbox.finish_build()
     assert outbox.rows_untrusted()
+
+
+def test_second_distrust_at_the_same_time_is_still_told_apart(conn: Any) -> None:
+    # Two rollbacks with the same time value (two hosts' clocks): the
+    # build asked between them must not end the second one.
+    outbox = box(conn)
+    outbox.distrust_rows(now=NOW)
+    outbox.request_build(now=NOW + 1)
+    outbox.distrust_rows(now=NOW)
+    outbox.finish_build()
+    assert outbox.rows_untrusted()

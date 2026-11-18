@@ -221,6 +221,8 @@ class Outbox(Persistent):
     #: none of them is trusted until a whole build started afterwards ends.
     #: A class attribute, so that outboxes stored before it read None.
     rows_distrusted_at: int | None = None
+    #: One more for each distrust: told apart even at the same time value.
+    rows_distrust_serial: int = 0
 
     def __init__(self) -> None:
         #: job_id -> record
@@ -561,7 +563,11 @@ class Outbox(Persistent):
                 # The distrust this build was asked under: only its end, with
                 # the same distrust still in place, trusts the rows again.
                 # Decided by order, never by the clocks of the hosts.
-                "distrust_seen": self.rows_distrusted_at,
+                "distrust_seen": (
+                    self.rows_distrust_serial
+                    if self.rows_distrusted_at is not None
+                    else None
+                ),
             }
         )
         return True
@@ -639,7 +645,11 @@ class Outbox(Persistent):
     def finish_build(self) -> None:
         build = self.build
         seen = None if build is None else build.get("distrust_seen")
-        if seen is not None and seen == self.rows_distrusted_at:
+        if (
+            seen is not None
+            and self.rows_distrusted_at is not None
+            and seen == self.rows_distrust_serial
+        ):
             # A whole build asked after the rows were distrusted, and not
             # distrusted again since, wrote every document's current text:
             # they are trusted again.
@@ -652,6 +662,7 @@ class Outbox(Persistent):
         until a whole build started afterwards ends. A failed build, or the
         chunks of vector search being checked again, do not end it."""
         self.rows_distrusted_at = now
+        self.rows_distrust_serial += 1
 
     def fail_build(self, reason: str) -> None:
         """Stop the build; it starts again with ``request_build``."""
