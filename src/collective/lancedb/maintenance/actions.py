@@ -172,6 +172,14 @@ def _rollback(site: Any, now: float) -> str:
     )
 
 
+def _vector_retry_failed(site: Any, now: float) -> str:
+    """Documents set aside after failed embeddings wait again (ZODB only)."""
+    from collective.lancedb.vector.vectorize import retry_failed
+
+    count = retry_failed(site)
+    return f"{count} documents set aside will be embedded again"
+
+
 def _drop_previous(site: Any, now: float) -> str:
     found = manifest.read(site)
     if found is None or found.previous == 0:
@@ -254,6 +262,13 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                     "The previous table lacks the edits made since the switch:"
                     " use Index every document again afterwards."
                 ),
+            ),
+            Action(
+                "vector_retry_failed",
+                "Retry failed embeddings",
+                False,
+                "request",
+                _vector_retry_failed,
             ),
             Action(
                 "drop_previous",

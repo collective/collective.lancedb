@@ -95,6 +95,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Rebuild the index into a new table** | Copies the current table into a new one and switches to it (see below). Saved documents wait until the switch. | yes |
 | **Discard the rebuild** | Forgets a rebuild, running or failed. Its table is left for **Delete tables no longer used**. | no |
 | **Go back to the previous table** | Makes the table kept after the last switch the current one again. | yes |
+| **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
 
 Next to each button, the page shows a request the worker has not taken
 yet, or the last result, in words; see

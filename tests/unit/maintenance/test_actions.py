@@ -22,6 +22,7 @@ EXPECTED = {
     "rebuild_start": (True, "request"),
     "rebuild_discard": (False, "request"),
     "rollback": (True, "request"),
+    "vector_retry_failed": (False, "request"),
 }
 
 
@@ -171,3 +172,20 @@ def test_scheduled_actions_name_where_their_outcome_shows() -> None:
     for name, action in actions.ACTIONS.items():
         if action.outcome_in:
             assert action.runs == "worker", name
+
+
+def test_vector_retry_failed_runs_in_the_request(site: Any) -> None:
+    from collective.lancedb.vector.state import ensure_record
+
+    assert actions.run(site, "vector_retry_failed", now=1.0) == (
+        "0 documents set aside will be embedded again"
+    )
+    record = ensure_record(site)
+    record.failed["u1"] = "embedding_failed"
+    record.failed["u2"] = "chunking_failed"
+    message = actions.run(site, "vector_retry_failed", now=2.0)
+    assert message == "2 documents set aside will be embedded again"
+    assert len(record.failed) == 0
+    assert set(record.pending) == {"u1", "u2"}
+    # Run in the request: nothing is asked of the worker.
+    assert requests.pending(site) == {}
