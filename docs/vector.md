@@ -90,7 +90,7 @@ it; after a failure it tries again after 60 seconds.
 |---|---|---|---|
 | `collective.lancedb.vector_enabled` | registry, **LanceDB search** settings | off | Embeds the documents and offers `mode=vector` and `mode=hybrid`. |
 | `collective.lancedb.vector_model` | registry, **LanceDB search** settings | `intfloat/multilingual-e5-small` | The embedding model. Checked when saved; in a process without the extra, only the default model is accepted. Changing it needs the vectors to be built again. |
-| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment, every host | not set | The number of threads used to embed, 1 or more. **Not set: nothing is embedded, and vector and hybrid searches answer `embedding_unavailable`.** A value that is not a whole number of at least 1 is refused as a configuration error: this process then embeds nothing and answers vector searches with `embedding_unavailable`, and the download command exits with status 2. |
+| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment, every host | not set | The number of threads used to embed, 1 or more. **Not set: nothing is embedded, and vector and hybrid searches answer `embedding_unavailable`.** A value that is not a whole number of at least 1 is a configuration error: the process does not start, as with a misspelt role, and the download command exits with status 2. |
 | `FASTEMBED_CACHE_PATH` | environment, every host | not set | Where the model files are. |
 
 See also [configuration.md](configuration.md).

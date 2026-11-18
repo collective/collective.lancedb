@@ -49,9 +49,9 @@ writer's embedding and for the queries of vector and hybrid searches (see
 
 There is no default, because the right number depends on the host: when
 the variable is not set, or set to an empty value, nothing is embedded. A
-value that is not a whole number of at least 1 is refused as a
-configuration error; it is never read as a number. Such a process
-embeds nothing and answers vector searches with `embedding_unavailable`.
+value that is not a whole number of at least 1 is a configuration error:
+the process does not start, as with a misspelt role, so that a typing
+mistake does not quietly turn vector search off.
 
 ## `collective.lancedb.retention_seconds`
 

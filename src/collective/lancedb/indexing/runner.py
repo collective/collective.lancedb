@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import os
 import threading
 from typing import Any
 
@@ -22,6 +23,7 @@ from collective.lancedb.compat import VERIFIED_PAIRS
 from collective.lancedb.compat import check_installed
 from collective.lancedb.config import Role
 from collective.lancedb.config import current_settings
+from collective.lancedb.embedding.provider import embedding_threads
 from collective.lancedb.indexing.worker import IndexWorker
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,10 @@ def on_database_opened(event: Any) -> None:
     """``IDatabaseOpenedWithRoot``: check the settings, keep the database."""
     global _db
     current_settings()  # ConfigurationError stops the start-up here
+    # A wrong thread count stops it too, in every process: a typing mistake
+    # must not quietly turn vector search off (spec 09 4.3). Not set is no
+    # mistake: vector search then just does not run.
+    embedding_threads(os.environ)
     _db = event.database
     warn_pair_once()
 
