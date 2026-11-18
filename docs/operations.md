@@ -45,7 +45,7 @@ user names.
 | `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |
 | `segments_high` | A full-text index has many segments; an optimization merges them. Not shown in this version: the segment counts cannot be read yet. |
-| `fragments_high` | A table (the documents table, or the vectors table) has more fragments (`tables.fragments`) than the writes that should have started an optimization: the optimization does not run or does not finish. Look at its last result next to **Optimize the table**, and press it. |
+| `fragments_high` | A table (the documents table, or the chunks table of vector search) has more fragments (`tables.fragments`) than its optimization usually leaves plus two rounds of the writes that start one. A guide, not a proof: an optimization may have been missed or may not finish. Look at the last result next to **Optimize the table**, and press it. |
 | `reader_stale` | This process reads an older version of the table than the writer published, for longer than the grace. Waiting a little longer (`catching_up`) is not a warning. |
 | `duplicates_found` | The last duplicate scan found uids with more than one row. |
 | `outbox_dead` | Some jobs failed for good; **Retry failed jobs** queues them again. |
@@ -87,7 +87,7 @@ that the worker runs are only asked for: it takes them on its next round.
 
 | Action | What it does | Confirm |
 |---|---|---|
-| **Optimize the table** | Asks the worker to optimize the table now. | no |
+| **Optimize the table** | Asks the worker to optimize the site's tables now: the documents table and, with vector search, its chunks table. | no |
 | **Look for duplicated rows** | Asks the worker to scan the table for duplicated uids. | no |
 | **Delete tables no longer used** | Asks the worker to delete this site's numbered tables that are neither the current one, the previous one kept for going back, nor one being built. | yes |
 | **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. | yes |
@@ -125,9 +125,14 @@ is why the number of writes counts too, and why every optimization the
 worker runs joins the fragments, however few. The
 chunks table of vector search is counted the same way, its permission
 changes and deletions included. The status page shows each table's
-`fragments`, and warns (`fragments_high`) when there are more than the
-writes that should have started an optimization: the optimization then
-does not run or does not finish (see its last result on the page).
+`fragments`. An optimization joins the small fragments only: fragments
+of 100,000 rows or more stay, so a large table keeps about one per
+100,000 rows after a working optimization, and gains one per write until
+the next. The warning `fragments_high` comes when a table holds more than
+that plus two rounds of 150 writes. It is a guide, not a proof: an
+optimization may have been missed or may not finish (see its last result
+on the page), but a table with uneven fragments can also cross it while
+the optimizations work.
 
 ## The site's tables
 
@@ -457,10 +462,10 @@ measurement, an optimization took well under a tenth of a second on a
 table of 100,000 documents.
 
 The status page shows the fragments of each table (`fragments`) and
-warns (`fragments_high`) when there are clearly more than the table's
-size and the schedule above leave between optimizations. That is a hint
-to look, not proof that the optimization is failing: look at its last
-result on the page, and press **Optimize the table**.
+warns (`fragments_high`) when they are many more than an optimization
+leaves (see "Maintenance actions"). That is a hint to look, not proof
+that the optimization is failing: look at its last result on the page,
+and press **Optimize the table**.
 
 After a migration that saves one document per transaction, or
 permissions changed one document at a time, press **Optimize the table**

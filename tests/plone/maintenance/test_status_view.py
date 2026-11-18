@@ -270,11 +270,22 @@ def test_fragments_of_the_tables_are_shown(
     # optimization: it does not run, or does not finish.
     from collective.lancedb.indexing.upkeep import UpkeepSettings
 
-    limit = UpkeepSettings().optimize_writes
+    limit = 2 * UpkeepSettings().optimize_writes
     monkeypatch.setattr(backend, "fragment_count", lambda table: limit + 1)
     assert "fragments_high" in _status_with(site, backend, tmp_path).warnings
     monkeypatch.setattr(backend, "fragment_count", lambda table: limit)
     assert "fragments_high" not in _status_with(site, backend, tmp_path).warnings
+    # A large table keeps a fragment per compact_target_rows rows after a
+    # working optimization: that many more are no reason to warn.
+    from collective.lancedb.backend.records import MaintenancePolicy
+
+    target = MaintenancePolicy(retention_seconds=900).compact_target_rows
+    monkeypatch.setattr(backend, "count_rows", lambda table: 10 * target)
+    monkeypatch.setattr(backend, "count_chunks", lambda table: 10 * target)
+    monkeypatch.setattr(backend, "fragment_count", lambda table: limit + 10)
+    assert "fragments_high" not in _status_with(site, backend, tmp_path).warnings
+    monkeypatch.setattr(backend, "fragment_count", lambda table: limit + 11)
+    assert "fragments_high" in _status_with(site, backend, tmp_path).warnings
 
 
 def test_unreadable_fragments_do_not_break_the_page(

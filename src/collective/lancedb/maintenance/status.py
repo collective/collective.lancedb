@@ -414,27 +414,62 @@ def _search_items(c: _Collector) -> None:
 MODEL_CACHE_ENV = "FASTEMBED_CACHE_PATH"
 
 
+#: fragments_high's margin, in rounds of ``optimize_writes``.
+FRAGMENTS_HIGH_FACTOR = 2
+
+
+def fragments_high(
+    count: int, *, optimize_writes: int, rows: int, target_rows: int
+) -> bool:
+    """Whether a table holds more fragments than its maintenance usually
+    leaves: a guide that an optimization may have been missed or may not
+    finish, not a proof of it.
+
+    An optimization joins the small fragments only; fragments of
+    ``target_rows`` rows (``compact_target_rows``) or more stay, about one
+    per ``target_rows`` rows of the table, plus one for the rest. The next
+    optimization comes after ``optimize_writes`` writes, each adding a
+    fragment. The threshold is that many large fragments plus
+    ``FRAGMENTS_HIGH_FACTOR`` rounds of writes: one round of margin over
+    what a working table holds just before its next optimization. Tables
+    whose fragments are uneven can still cross it while maintenance works,
+    and a table can stay under it while maintenance fails: the status page
+    shows the optimization's last result next to the button.
+    """
+    threshold = FRAGMENTS_HIGH_FACTOR * optimize_writes + rows // target_rows
+    return count > threshold
+
+
 def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
     """The fragments of the active table and, for a site with a vector
-    record, of its chunks table (spec 08 8.1). More than the writes that
-    should have started an optimization means it does not run or does not
-    finish (``fragments_high``)."""
+    record, of its chunks table (spec 08 8.1). ``fragments_high`` when
+    maintenance was missed (see ``fragments_high``)."""
     from collective.lancedb.backend.errors import TableMissing
+    from collective.lancedb.backend.records import MaintenancePolicy
     from collective.lancedb.backend.schema import chunks_table_name
     from collective.lancedb.indexing.upkeep import UpkeepSettings
     from collective.lancedb.site import site_id_of
     from collective.lancedb.vector.state import state_of
 
     found = {"active": int(backend.fragment_count(active))}
+    rows = {"active": int(backend.count_rows(active))}
     if state_of(c.site) is not None:
+        chunks = chunks_table_name(site_id_of(c.site))
         try:
-            found["chunks"] = int(
-                backend.fragment_count(chunks_table_name(site_id_of(c.site)))
-            )
+            found["chunks"] = int(backend.fragment_count(chunks))
+            rows["chunks"] = int(backend.count_chunks(chunks))
         except TableMissing:
             # Made the first time vector search runs.
-            found["chunks"] = 0
-    if any(count > UpkeepSettings().optimize_writes for count in found.values()):
+            found["chunks"] = rows["chunks"] = 0
+    writes = UpkeepSettings().optimize_writes
+    # The worker optimizes with the default compaction target.
+    target = MaintenancePolicy(retention_seconds=900).compact_target_rows
+    if any(
+        fragments_high(
+            count, optimize_writes=writes, rows=rows[name], target_rows=target
+        )
+        for name, count in found.items()
+    ):
         c.warn("fragments_high")
     return found
 
