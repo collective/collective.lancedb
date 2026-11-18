@@ -1,8 +1,9 @@
-"""The connection's caches are bounded (spec 01 r1.13 4.7).
+"""The connection's caches get this package's capacities (spec 01 4.7).
 
-Without a bounded session, lancedb caches metadata and index details for
-every version and fragment it meets: a writer that keeps writing keeps
-growing, and maintenance does not give it back.
+lancedb's default session allows large caches (6 GiB of index details and
+1 GiB of metadata in 0.41): a writer that keeps writing one row at a time
+grows towards them, and maintenance does not give it back. The package
+passes smaller capacities, explicitly, to the connection.
 """
 
 from __future__ import annotations
@@ -48,12 +49,39 @@ def backend(tmp_path: Path, small_limits: int) -> Iterator[EmbeddedBackend]:
     found.close()
 
 
-def test_the_connection_gets_a_session_with_the_limits(
-    backend: EmbeddedBackend,
+def test_the_connection_gets_a_session_with_both_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend.ensure_table(TABLE)
-    session = backend.session
-    assert session is not None
+    # Both limits are passed, each by its own argument, and the session
+    # made with them is the one given to the connection.
+    import lancedb
+
+    made: list[tuple[object, dict[str, object]]] = []
+    connected: list[object] = []
+    real_session, real_connect = lancedb.Session, lancedb.connect
+
+    def session(**kwargs: object) -> object:
+        found = real_session(**kwargs)  # type: ignore[arg-type]
+        made.append((found, kwargs))
+        return found
+
+    def connect(uri: str, **kwargs: object) -> object:
+        connected.append(kwargs.get("session"))
+        return real_connect(uri, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(lancedb, "Session", session)
+    monkeypatch.setattr(lancedb, "connect", connect)
+    backend = EmbeddedBackend(tmp_path / "db")
+    try:
+        backend.ensure_table(TABLE)
+    finally:
+        backend.close()
+    ((found, kwargs),) = made
+    assert kwargs == {
+        "index_cache_size_bytes": embedded.INDEX_CACHE_BYTES,
+        "metadata_cache_size_bytes": embedded.METADATA_CACHE_BYTES,
+    }
+    assert connected == [found]
 
 
 def test_the_cache_stays_within_the_limits_while_writing_one_row_at_a_time(
@@ -70,4 +98,9 @@ def test_the_cache_stays_within_the_limits_while_writing_one_row_at_a_time(
         update = FilterUpdate("/a", f"u{n}", f"{1000 + n:016x}", ACL)
         backend.apply(TABLE, WriteBatch(filter_updates=(update,), indexed_at=NOW))
     assert backend.session is not None
+    # The connection really uses it: an unused session holds no item (its
+    # size is not 0 even then) ...
+    assert backend.session.approx_num_items > 0
+    # ... and keeps within the limits (unlimited by this package's values,
+    # the cache held about 20 MB here).
     assert backend.session.size_bytes <= small_limits

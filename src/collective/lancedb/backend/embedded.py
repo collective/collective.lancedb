@@ -89,11 +89,13 @@ from collective.lancedb.text.fulltext import enumerate_full_text
 
 _T = TypeVar("_T")
 
-#: The connection's cache limits (spec 01 4.7). Without a bounded session,
-#: lancedb caches metadata and index details of every version and fragment
-#: it meets, and a writer that keeps writing keeps growing; maintenance does
-#: not give it back. Measured with lancedb 0.41: 800 single writes took a
-#: writer from 1.2 to 2.3 GiB unbounded, and levelled off with these limits.
+#: The capacities of the connection's caches (spec 01 4.7), passed
+#: explicitly. lancedb's default session allows far larger caches (6 GiB of
+#: index details and 1 GiB of metadata in 0.41), which a writer that keeps
+#: writing one row at a time grows towards, and maintenance does not give
+#: back. In a run on synthetic tables (lancedb 0.41, 800 single writes) a
+#: writer grew from about 1.2 to 2.3 GiB with the defaults, and stayed near
+#: 1.5 GiB with these values over the same run.
 INDEX_CACHE_BYTES = 64 * 2**20
 METADATA_CACHE_BYTES = 64 * 2**20
 

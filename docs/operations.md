@@ -427,30 +427,40 @@ synthetic rows and 8,000 searches, the increase reached 864 MiB (see
 the Zope processes and restart them from time to time; restarting a
 process loses nothing.
 
-The connection limits its caches of table metadata and index details to
-64 MiB each. Without such limits, a writer that keeps writing one
-document at a time keeps growing: in a measurement with synthetic tables
-(6,000 documents, 800 single permission changes), the writer grew from
-about 1.2 GiB to 2.3 GiB and did not shrink after the optimization; with
-the limits it levelled off at about 1.5 GiB.
+The connection is given explicit capacities for its caches of table
+metadata and index details: 64 MiB each. These are settings, not
+measured sizes. lancedb's own defaults are far larger (in lancedb 0.41,
+6 GiB for index details and 1 GiB for metadata), and a writer that keeps
+writing one document at a time grows towards them: in one run on
+synthetic tables (6,000 documents, 800 single permission changes), the
+writer grew from about 1.2 GiB to 2.3 GiB with the defaults and did not
+shrink after the optimization; with this package's capacities it stayed
+near 1.5 GiB over the same run. These are the resident sizes of that
+process in that run, not a promise for a site with other documents,
+models or searches.
 
 ### Fragments
 
-Each write of documents adds a small piece (a fragment) to a table until
-the next optimization joins them; writing the same document again does
-not add one. Every write reads the rows it replaces across all the
-fragments, so with many of them each write takes longer: in the
-measurement above, a single write went from about 50 ms to about 250 ms
-over 800 fragments, and back after the optimization. The worker joins
-the fragments in every optimization, which runs after 150 writes, after
-`collective.lancedb.optimize_rows` written rows, or after an hour (see
-"Maintenance actions"). Joining a few fragments is cheap: well under a
-second for a table of 100,000 documents.
+Each write of new documents adds a small piece (a fragment) to a table;
+deleting documents or writing the same one again may not add one. Every
+write reads the rows it replaces across all the fragments, so with many
+of them each write takes longer: in the run above, a single write went
+from about 50 ms to about 250 ms as the documents table grew to about
+760 fragments over 800 writes, and came back down after the
+optimization. The worker joins the small fragments into one in every
+optimization; the large fragments stay as they are. It optimizes a site's
+documents table and, with vector search, its chunks table, after 150
+writes, after `collective.lancedb.optimize_rows` written rows, or after
+an hour (see "Maintenance actions"), also when nothing has been written
+since. Joining a few small fragments is cheap: in the same kind of
+measurement, an optimization took well under a tenth of a second on a
+table of 100,000 documents.
 
 The status page shows the fragments of each table (`fragments`) and
-warns (`fragments_high`) when there are more than 150: the optimization
-then does not run or does not finish. Look at its last result on the
-page, and press **Optimize the table**.
+warns (`fragments_high`) when there are clearly more than the table's
+size and the schedule above leave between optimizations. That is a hint
+to look, not proof that the optimization is failing: look at its last
+result on the page, and press **Optimize the table**.
 
 After a migration that saves one document per transaction, or
 permissions changed one document at a time, press **Optimize the table**
@@ -463,8 +473,8 @@ optimizations sooner.
 Memory a process took for a while (a large write, an optimization) is
 not always given back to the system by the C library's default
 allocator. Running the writer process with jemalloc keeps it lower: in
-the measurement above, about 1 GiB instead of about 1.5 GiB with the
-cache limits. It is optional. On Debian and Ubuntu, install the package
+the run above, about 1 GiB instead of about 1.5 GiB with this package's
+cache capacities. It is optional. On Debian and Ubuntu, install the package
 `libjemalloc2` and start the writer with the library preloaded, for
 example in the environment of its service:
 
