@@ -57,7 +57,10 @@ class Cluster:
         log = self.logs / f"{name}.jsonl"
         if not log.exists():
             return []
-        return [json.loads(line) for line in log.read_text().splitlines() if line]
+        # The writer may be in the middle of a line: only lines that end
+        # with a newline are complete.
+        complete = log.read_text().rpartition("\n")[0]
+        return [json.loads(line) for line in complete.splitlines() if line]
 
     def holding(self, name: str) -> list[float]:
         return [line["t"] for line in self.lines(name) if line.get("holds")]
