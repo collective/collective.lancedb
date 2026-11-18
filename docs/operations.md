@@ -452,8 +452,11 @@ write reads the rows it replaces across all the fragments, so with many
 of them each write takes longer: in the run above, a single write went
 from about 50 ms to about 250 ms as the documents table grew to about
 760 fragments over 800 writes, and came back down after the
-optimization. The worker joins the small fragments into one in every
-optimization; the large fragments stay as they are. It optimizes a site's
+optimization. Every optimization the worker runs joins the small
+fragments written since the previous one; the large fragments stay as
+they are, and so do, for a while, the small ones earlier optimizations
+made: a table keeps a few of them (about eight at most in our
+measurements), not a growing number. It optimizes a site's
 documents table and, with vector search, its chunks table, after 150
 writes, after `collective.lancedb.optimize_rows` written rows, or after
 an hour (see "Maintenance actions"), also when nothing has been written
