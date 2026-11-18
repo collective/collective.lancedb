@@ -56,6 +56,7 @@ class Site:
         self, portal: Any, monkeypatch: pytest.MonkeyPatch, *, record: bool = True
     ) -> None:
         self.portal = portal
+        self.monkeypatch = monkeypatch
         if record:
             # What the add-on's install does.
             ensure_record(portal)

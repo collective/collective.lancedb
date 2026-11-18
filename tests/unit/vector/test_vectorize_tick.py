@@ -265,6 +265,37 @@ def test_blocked_tick_reports_why_and_keeps_the_pending(
     assert world.state.state == "ready"
 
 
+@pytest.mark.parametrize(
+    "blocker",
+    [
+        reasons.VECTOR_NOT_INSTALLED,
+        reasons.VECTOR_DISABLED,
+        reasons.EMBEDDING_UNAVAILABLE,
+    ],
+)
+def test_blocker_is_asked_first_whatever_the_state(world: World, blocker: str) -> None:
+    # A table that is being built is the search's reason to refuse, not the
+    # worker's question: the worker asks whether it can embed, and first.
+    world.write(*(world.doc(f"d{number:02d}") for number in range(20)), tell=False)
+    world.tick()
+    assert world.state.state == "building"
+    cursor = world.state.cursor_uid
+    world.write(world.doc("edited", 2))
+    world.embed_sizes.clear()
+    world.blocker = blocker
+    report = world.tick()
+    assert report.unavailable == blocker
+    assert not report.progressed
+    assert world.embed_sizes == []
+    assert (world.state.state, world.state.cursor_uid) == ("building", cursor)
+    assert "edited" in world.state.pending
+    # With the block gone it goes on where it was.
+    world.blocker = None
+    world.run()
+    assert world.state.state == "ready"
+    assert len(world.state.pending) == 0
+
+
 def test_blocked_tick_does_not_enable(world: World) -> None:
     world.write(world.doc("a"), tell=False)
     world.blocker = reasons.VECTOR_DISABLED
