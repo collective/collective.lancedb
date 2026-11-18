@@ -276,3 +276,38 @@ def test_refresh_swaps_the_read_handle_and_old_one_is_released(
 def test_write_handle_is_not_the_read_handle(backend: EmbeddedBackend) -> None:
     write(backend, record("u1", 1))
     assert backend._writers[TABLE] is not backend._handles[TABLE]
+
+
+def test_read_records_without_body_selects_no_text_column(tmp_path: Path) -> None:
+    from collective.lancedb.backend.rows import TEXT_COLUMNS
+
+    backend = EmbeddedBackend(tmp_path / "lancedb")
+    backend.ensure_table(TABLE)
+    backend.apply(
+        TABLE, WriteBatch(upserts=(record("a", 1), record("b", 2)), indexed_at=NOW)
+    )
+    selected: list[list[str] | None] = []
+    rows = EmbeddedBackend._rows
+
+    def recording(handle: Any, where: str, columns: list[str] | None = None) -> Any:
+        selected.append(columns)
+        return rows(handle, where, columns)
+
+    backend._rows = recording  # type: ignore[method-assign]
+    records = backend.read_records(TABLE, SITE, limit=10, with_body=False)
+    assert [(r.uid, r.title, r.description, r.body) for r in records] == [
+        ("a", "", None, ""),
+        ("b", "", None, ""),
+    ]
+    # Every read named its columns, and none of them is a text column:
+    # lance reads from disk only what is selected.
+    assert selected
+    for columns in selected:
+        assert columns is not None
+        assert not set(columns) & set(TEXT_COLUMNS)
+
+    selected.clear()
+    whole = backend.read_records(TABLE, SITE, limit=10)
+    assert whole[0].title == "T"
+    assert any(set(TEXT_COLUMNS) <= set(columns or ()) for columns in selected)
+    backend.close()

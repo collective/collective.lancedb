@@ -111,3 +111,50 @@ def test_read_only_backend_can_read_records(harness: Any) -> None:
         table, site, limit=10
     )
     assert reader.row_keys(table, site) == backend.row_keys(table, site)
+
+
+def test_read_records_without_body(harness: Any) -> None:
+    later = datetime(2030, 1, 1, tzinfo=UTC)
+    harness.write(
+        harness.record("a", 3, title="Title A", description="About A", body="Body A"),
+        harness.record("b", 4, acl=("Editor",), effective=later),
+        harness.record("c", 5),
+        harness.tombstone("d", 6),
+    )
+    records = harness.backend.read_records(
+        harness.table, harness.site_id, limit=10, with_body=False
+    )
+    # The same documents, generations and filters, in the same order ...
+    assert [(r.uid, r.generation) for r in records] == [
+        ("a", harness.gen(3)),
+        ("b", harness.gen(4)),
+        ("c", harness.gen(5)),
+    ]
+    assert records[1].filters.allowed_roles_and_users == ("Editor",)
+    assert records[1].filters.effective == later
+    assert all(r.site_id == harness.site_id for r in records)
+    # ... and no text.
+    assert [(r.title, r.description, r.body) for r in records] == [("", None, "")] * 3
+
+    # after_uid, uids and limit work as with the text.
+    page = harness.backend.read_records(
+        harness.table, harness.site_id, after_uid="a", limit=1, with_body=False
+    )
+    assert [r.uid for r in page] == ["b"]
+    named = harness.backend.read_records(
+        harness.table, harness.site_id, uids=["c", "d", "x"], limit=10, with_body=False
+    )
+    assert [r.uid for r in named] == ["c"]
+    # The default reads the text, as before.
+    whole = harness.backend.read_records(harness.table, harness.site_id, limit=10)
+    assert (whole[0].title, whole[0].description, whole[0].body) == (
+        "Title A",
+        "About A",
+        "Body A",
+    )
+    assert (
+        harness.reader().read_records(
+            harness.table, harness.site_id, limit=10, with_body=False
+        )
+        == records
+    )

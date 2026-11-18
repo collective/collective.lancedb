@@ -62,6 +62,7 @@ from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import SOURCE_COLUMNS
+from collective.lancedb.backend.rows import STATE_ONLY_COLUMNS
 from collective.lancedb.backend.rows import Row
 from collective.lancedb.backend.rows import check_read_records
 from collective.lancedb.backend.rows import document_record
@@ -525,8 +526,10 @@ class EmbeddedBackend:
         after_uid: str | None = None,
         uids: Sequence[str] | None = None,
         limit: int,
+        with_body: bool = True,
     ) -> list[DocumentRecord]:
         check_read_records(limit)
+        columns = list(SOURCE_COLUMNS if with_body else STATE_ONLY_COLUMNS)
         where = f"site_id = {quote_literal(site_id)}"
         if after_uid is not None:
             where += f" AND uid > {quote_literal(after_uid)}"
@@ -546,10 +549,14 @@ class EmbeddedBackend:
             rows = self._rows(
                 handle,
                 f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
-                list(SOURCE_COLUMNS),
+                columns,
             )
             found = live_newest(rows)
-            return [document_record(found[uid]) for uid in chosen if uid in found]
+            return [
+                document_record(found[uid], with_body=with_body)
+                for uid in chosen
+                if uid in found
+            ]
 
         return self._read(table, read)
 

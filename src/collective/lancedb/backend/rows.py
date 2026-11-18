@@ -195,6 +195,13 @@ def plan_batch(batch: WriteBatch, current: Mapping[str, Sequence[Row]]) -> Batch
 #: The columns a record is written from; the derived columns are left out,
 #: so a table whose derived columns differ from the code's can be read.
 SOURCE_COLUMNS: tuple[str, ...] = tuple(DOCUMENTS_SCHEMA.names)
+#: The columns that hold a document's text.
+TEXT_COLUMNS: tuple[str, ...] = ("title", "description", "body")
+#: The source columns without the text: what a read needs that only asks
+#: which documents there are, at which generation and with which filters.
+STATE_ONLY_COLUMNS: tuple[str, ...] = tuple(
+    name for name in SOURCE_COLUMNS if name not in TEXT_COLUMNS
+)
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -203,15 +210,19 @@ def _aware(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC)
 
 
-def document_record(row: Row) -> DocumentRecord:
-    """The record a live row was written from."""
+def document_record(row: Row, *, with_body: bool = True) -> DocumentRecord:
+    """The record a live row was written from.
+
+    Without the body the text columns of the row are not looked at: the
+    record has an empty title and body and no description.
+    """
     return DocumentRecord(
         site_id=str(row["site_id"]),
         uid=str(row["uid"]),
         generation=str(row["generation"]),
-        title=str(row["title"]),
-        description=row["description"],
-        body=str(row["body"]),
+        title=str(row["title"]) if with_body else "",
+        description=row["description"] if with_body else None,
+        body=str(row["body"]) if with_body else "",
         filters=FilterColumns(
             tuple(row["allowed_roles_and_users"] or ()),
             _aware(row["effective"]),

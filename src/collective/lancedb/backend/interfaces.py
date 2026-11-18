@@ -142,6 +142,7 @@ class LanceBackend(Protocol):
         after_uid: str | None = None,
         uids: Sequence[str] | None = None,
         limit: int,
+        with_body: bool = True,
     ) -> list[DocumentRecord]:
         """The live documents of ``site_id``, in uid order, at most ``limit``.
 
@@ -151,6 +152,10 @@ class LanceBackend(Protocol):
         comes once (its newest row). Only the source columns are read, so a
         table whose derived columns differ from the code's can be read.
         An empty list means nothing is left.
+
+        ``with_body=False`` does not read the text columns: the records
+        come with an empty title and body and no description. For a caller
+        that only compares generations.
         """
         ...
 

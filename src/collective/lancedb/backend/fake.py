@@ -280,12 +280,15 @@ class FakeBackend:
         after_uid: str | None = None,
         uids: Sequence[str] | None = None,
         limit: int,
+        with_body: bool = True,
     ) -> list[DocumentRecord]:
         check_read_records(limit)
         rows = [row for row in self._table(table).rows if row["site_id"] == site_id]
         live = live_newest(rows)
         chosen = selected_uids(live, after_uid=after_uid, uids=uids)
-        return [document_record(live[uid]) for uid in chosen[:limit]]
+        return [
+            document_record(live[uid], with_body=with_body) for uid in chosen[:limit]
+        ]
 
     def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
         rows = [row for row in self._table(table).rows if row["site_id"] == site_id]
