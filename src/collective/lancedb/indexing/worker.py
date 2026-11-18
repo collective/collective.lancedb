@@ -107,6 +107,18 @@ class WorkerSettings:
             raise ValueError("batch_limit must be at least 1")
 
 
+@dataclass(frozen=True)
+class AfterCommitResult:
+    """What a session's ``after_commit`` did (spec 02 section 15)."""
+
+    #: A step was done: the worker goes on without waiting.
+    did: bool = False
+    #: Rows written per table in this call (the chunks table), for the
+    #: maintenance schedule. Counted only once the worker's commit of the
+    #: call's transaction went through.
+    written: Mapping[TableName, int] = field(default_factory=dict)
+
+
 class SiteSession(Protocol):
     """One site during one tick."""
 
@@ -183,12 +195,12 @@ class SiteSession(Protocol):
         lease_ok: Callable[[], bool],
         keepalive: Callable[[], AbstractContextManager[lease.KeepAlive]],
         requested: frozenset[str] = frozenset(),
-    ) -> bool:
+    ) -> AfterCommitResult | bool:
         """After the tick's commit, while the lease is held, inside a
         transaction the worker begins and commits; it neither commits nor
         aborts, and lets a ConflictError through. Runs the ``requested``
-        actions taken in the tick and records their results. True when it
-        did work: the worker does not wait before the next tick."""
+        actions taken in the tick and records their results. A bool is
+        taken as ``AfterCommitResult(did=...)``."""
         ...
 
 
@@ -702,11 +714,13 @@ class IndexWorker:
         # The session's own work after the commit (spec 02 5.2, 3.9). The
         # requests taken in the tick are handed over from memory; when it
         # cannot run, their results say so.
+        written: Mapping[TableName, int] = {}
         if self._lease is not None and not self._stop.is_set():
-            did = self._session_after_commit(
+            result = self._session_after_commit(
                 connection, manager, site_id, backend, requested
             )
-            worked = did or worked
+            worked = result.did or worked
+            written = result.written
         elif requested:
             self._record_interrupted(connection, manager, site_id, requested)
         # Also on ticks without work: rows left unindexed by the last edit
@@ -720,6 +734,20 @@ class IndexWorker:
             self._after_commit(
                 connection, manager, site_id, backend, table, rows, upkeep_settings
             )
+            # The other tables written after the commit (the chunks table):
+            # after the documents table, one table maintained per tick.
+            for other, other_rows in written.items():
+                if self._lease is None or self._halted:
+                    break
+                self._after_commit(
+                    connection,
+                    manager,
+                    site_id,
+                    backend,
+                    other,
+                    other_rows,
+                    upkeep_settings,
+                )
         return worked
 
     def _write_site(
@@ -801,7 +829,7 @@ class IndexWorker:
         site_id: str,
         backend: LanceBackend,
         requested: frozenset[str],
-    ) -> bool:
+    ) -> AfterCommitResult:
         settings = self.worker_settings
         keeps: list[lease.KeepAlive] = []
 
@@ -843,7 +871,8 @@ class IndexWorker:
             self._counters.after_commit_conflicts += 1
             if requested:
                 self._record_interrupted(connection, manager, site_id, requested)
-            return False
+            # Its rows are not counted: the next tick writes them again.
+            return AfterCommitResult()
         except Exception as exc:
             # A request taken must not vanish without a result: its result
             # is the error's type (never its message), and the error goes on.
@@ -865,7 +894,9 @@ class IndexWorker:
                 # As with a lost or exceeded keepalive anywhere else: this
                 # tick writes nothing more.
                 self._halted = True
-        return bool(did)
+        if isinstance(did, AfterCommitResult):
+            return did
+        return AfterCommitResult(did=bool(did))
 
     def _record_interrupted(
         self,
@@ -1168,7 +1199,10 @@ class IndexWorker:
         manager.begin()
         try:
             with self.sites.open(connection, site_id) as session:
-                session.state.publish(table, report.version_after, now=self.clock())
+                # The published version is the documents table's, which
+                # readers follow; other tables are read by interval only.
+                if table == session.table:
+                    session.state.publish(table, report.version_after, now=self.clock())
             manager.commit()
         except ConflictError:
             manager.abort()
