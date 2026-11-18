@@ -427,15 +427,53 @@ synthetic rows and 8,000 searches, the increase reached 864 MiB (see
 the Zope processes and restart them from time to time; restarting a
 process loses nothing.
 
-The writer's memory also grows with the number of fragments of the tables
-it writes (see "Maintenance actions" above): each write reads the rows it
-replaces across all of them. A migration that saves one document per
-transaction, or permissions changed one document at a time, leaves one
-fragment per document until the next optimization, and memory taken this
-way is not given back to the system after the optimization. After such a
-migration, press **Optimize the table** on the status page; on a site
-where single writes are the rule, lower `collective.lancedb.optimize_rows`
-in the control panel so that optimizations come sooner.
+The connection limits its caches of table metadata and index details to
+64 MiB each. Without such limits, a writer that keeps writing one
+document at a time keeps growing: in a measurement with synthetic tables
+(6,000 documents, 800 single permission changes), the writer grew from
+about 1.2 GiB to 2.3 GiB and did not shrink after the optimization; with
+the limits it levelled off at about 1.5 GiB.
+
+### Fragments
+
+Each write of documents adds a small piece (a fragment) to a table until
+the next optimization joins them; writing the same document again does
+not add one. Every write reads the rows it replaces across all the
+fragments, so with many of them each write takes longer: in the
+measurement above, a single write went from about 50 ms to about 250 ms
+over 800 fragments, and back after the optimization. The worker joins
+the fragments in every optimization, which runs after 150 writes, after
+`collective.lancedb.optimize_rows` written rows, or after an hour (see
+"Maintenance actions"). Joining a few fragments is cheap: well under a
+second for a table of 100,000 documents.
+
+The status page shows the fragments of each table (`fragments`) and
+warns (`fragments_high`) when there are more than 150: the optimization
+then does not run or does not finish. Look at its last result on the
+page, and press **Optimize the table**.
+
+After a migration that saves one document per transaction, or
+permissions changed one document at a time, press **Optimize the table**
+once it is done. On a site where single writes are the rule, lowering
+`collective.lancedb.optimize_rows` in the control panel brings the
+optimizations sooner.
+
+### The memory allocator
+
+Memory a process took for a while (a large write, an optimization) is
+not always given back to the system by the C library's default
+allocator. Running the writer process with jemalloc keeps it lower: in
+the measurement above, about 1 GiB instead of about 1.5 GiB with the
+cache limits. It is optional. On Debian and Ubuntu, install the package
+`libjemalloc2` and start the writer with the library preloaded, for
+example in the environment of its service:
+
+```
+LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2
+```
+
+The path differs between distributions and architectures; check that
+the process has the library loaded (`grep jemalloc /proc/<pid>/maps`).
 
 ## Backups
 
