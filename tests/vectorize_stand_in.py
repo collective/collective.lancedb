@@ -1,10 +1,10 @@
 """A stand-in for ``collective.lancedb.vector.vectorize`` (spec 09 6.3).
 
-The worker's side of vector search calls three functions of that module:
-``after_apply``, ``tick`` and ``preload_if_enabled``. Tests of the worker's
-side use this stand-in, which records the calls and returns the report (the
-real ``VectorizeReport``) a test sets, so that they check the seams and not
-the embedding itself.
+The worker's side of vector search calls these functions of that module:
+``after_apply``, ``tick``, ``preload_if_enabled`` and ``request_rebuild``.
+Tests of the worker's side use this stand-in, which records the calls and
+returns the report (the real ``VectorizeReport``) a test sets, so that they
+check the seams and not the embedding itself.
 
 ``tests/conftest.py`` also gives a fresh one to the Plone session, for each
 test, until the module has those functions, so that the rest of the tests
@@ -29,6 +29,8 @@ class StandIn:
         self.ticks: list[dict[str, Any]] = []
         self.preloads: list[Any] = []
         self.report = NOTHING
+        self.rebuilds: list[Any] = []
+        self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> None:
@@ -40,5 +42,10 @@ class StandIn:
             self.on_tick(site, backend, **kwargs)
         return self.report
 
-    def preload_if_enabled(self, db: Any) -> None:
+    def preload_if_enabled(self, db: Any) -> int:
         self.preloads.append(db)
+        return 0
+
+    def request_rebuild(self, site: Any) -> tuple[bool, str]:
+        self.rebuilds.append(site)
+        return self.rebuild_answer

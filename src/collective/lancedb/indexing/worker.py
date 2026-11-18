@@ -275,9 +275,9 @@ UNKNOWN_ACTION = "unknown_action"
 #: Written for a request handed to ``after_commit`` that could not run.
 INTERRUPTED = "interrupted"
 #: Requests run by the session's ``after_commit``; it records their results.
-AFTER_COMMIT_REQUESTS = frozenset({"drop_unused"})
+AFTER_COMMIT_REQUESTS = frozenset({"drop_unused", "vector_rebuild"})
 #: Requests a later version runs; this one records them and drops them.
-LATER_REQUESTS = frozenset({"vector_rebuild"})
+LATER_REQUESTS: frozenset[str] = frozenset()
 #: Attempts at writing an ``interrupted`` result when its commit conflicts.
 RESULT_ATTEMPTS = 3
 

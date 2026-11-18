@@ -311,6 +311,12 @@ class PloneSession:
                 keepalive=keepalive,
             )
             did = progress.progressed or did
+        if "vector_rebuild" in requested:
+            # The first step writes the ZODB only and is committed by the
+            # worker; a later tick empties the chunks table (spec 09 6.4).
+            ok, detail = _vectorize().request_rebuild(self.site)
+            self.record_result("vector_rebuild", ok=ok, detail=detail)
+            did = True
         # Called while writes are held too: tick itself does nothing then.
         # Unlike the rebuild above, which must be called exactly then to
         # reach its switch, embedding has nothing to do while writes are

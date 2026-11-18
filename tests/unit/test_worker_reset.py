@@ -102,12 +102,13 @@ def test_held_site_still_commits_takes_requests_and_runs_after_commit(
     world.sites.fail.add("/b")
     world.worker().tick()
     # The rebuild advances in after_commit, also while writes are held.
-    assert [kwargs["requested"] for kwargs in seen] == [frozenset({"drop_unused"})]
+    assert [kwargs["requested"] for kwargs in seen] == [
+        frozenset({"drop_unused", "vector_rebuild"})
+    ]
     assert site(world)["requests"] == ()  # taken, and the take committed
     results = site(world)["results"]
     assert ("optimize", True, "scheduled") in results
     assert ("scan_duplicates", True, "scheduled") in results
-    assert ("vector_rebuild", False, "not_in_this_version") in results
     assert site(world)["outbox"].stats().pending == 1
 
 
@@ -117,10 +118,10 @@ def test_held_site_does_not_call_begin_tick_but_commits(
     def edit(session: Any, now_us: int) -> None:
         raise AssertionError("begin_tick is not called while writes are held")
 
-    mark(world, held="rebuild", requests=("vector_rebuild",))
+    mark(world, held="rebuild", requests=("optimize",))
     world.sites.begin = edit
     world.worker().tick()
-    assert ("vector_rebuild", False, "not_in_this_version") in site(world)["results"]
+    assert ("optimize", True, "scheduled") in site(world)["results"]
 
 
 def test_scan_duplicates_runs_on_held_site(world: World) -> None:  # noqa: F811
@@ -598,17 +599,21 @@ def test_scan_duplicates_request_runs_a_scan(world: World) -> None:  # noqa: F81
     assert ("scan_duplicates", True, "scheduled") in site(world)["results"]
 
 
-def test_request_of_a_later_version_is_recorded_not_run(
+def test_vector_rebuild_is_passed_to_after_commit_as_requested(
     world: World,  # noqa: F811
-    backend: Recording,
 ) -> None:
+    # Run and recorded by the session (spec 09 6.4): the tick writes no
+    # result for it.
+    seen = given(world)
     worker = world.worker()
     world.save("/a", "u1")
     worker.tick()
     mark(world, requests=("vector_rebuild",))
+    world.sites.fail.add("/b")
+    seen.clear()
     worker.tick()
-    assert backend.dropped == []
-    assert ("vector_rebuild", False, "not_in_this_version") in site(world)["results"]
+    assert [kwargs["requested"] for kwargs in seen] == [frozenset({"vector_rebuild"})]
+    assert not any(r[0] == "vector_rebuild" for r in site(world).get("results", ()))
 
 
 def test_unknown_request_is_recorded_and_dropped(world: World) -> None:  # noqa: F811

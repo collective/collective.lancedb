@@ -142,3 +142,77 @@ def test_held_site_still_ticks_vectorize(
     vectorize.ticks.clear()
     rig.tick()
     assert vectorize.ticks
+
+
+def ask(rig: Rig, action: str) -> None:  # noqa: F811
+    from collective.lancedb.maintenance import requests
+
+    requests.request(rig.portal, action, now=time.time())
+    transaction.commit()
+
+
+def result_of(rig: Rig, action: str) -> Any:  # noqa: F811
+    from collective.lancedb.maintenance import requests
+
+    transaction.begin()
+    return requests.results(rig.portal).get(action)
+
+
+def test_vector_rebuild_request_runs_the_first_step_and_records_it(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    ask(rig, "vector_rebuild")
+    rig.tick()
+    assert [s.getPhysicalPath() for s in vectorize.rebuilds] == [
+        rig.portal.getPhysicalPath()
+    ]
+    result = result_of(rig, "vector_rebuild")
+    assert (result["ok"], result["detail"]) == (True, "scheduled")
+    rig.tick()
+    assert len(vectorize.rebuilds) == 1  # taken once
+
+
+def test_refused_vector_rebuild_records_the_reason(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    vectorize.rebuild_answer = (False, "embedding_unavailable")
+    ask(rig, "vector_rebuild")
+    rig.tick()
+    result = result_of(rig, "vector_rebuild")
+    assert (result["ok"], result["detail"]) == (False, "embedding_unavailable")
+
+
+def test_first_step_comes_before_the_tick(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    order: list[str] = []
+    answer = vectorize.rebuild_answer
+
+    def rebuild(site: Any) -> tuple[bool, str]:
+        order.append("request_rebuild")
+        return answer
+
+    vectorize.request_rebuild = rebuild  # type: ignore[method-assign]
+    vectorize.on_tick = lambda site, _backend, **kwargs: order.append("tick")
+    ask(rig, "vector_rebuild")
+    rig.tick()
+    assert order[:2] == ["request_rebuild", "tick"]
+
+
+def test_vector_rebuild_with_the_real_module_records_a_result(rig: Rig) -> None:  # noqa: F811
+    # No stand-in: whatever blocks embedding in this environment (no extra,
+    # no threads, switched off) is recorded as the reason, or it is
+    # scheduled.
+    ask(rig, "vector_rebuild")
+    rig.tick()
+    result = result_of(rig, "vector_rebuild")
+    assert result is not None
+    assert (result["ok"], result["detail"]) in {
+        (True, "scheduled"),
+        (False, "vector_not_installed"),
+        (False, "vector_disabled"),
+        (False, "embedding_unavailable"),
+    }

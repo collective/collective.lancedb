@@ -42,7 +42,7 @@ def file_db(tmp_path: Path) -> Iterator[Any]:
 
 
 #: What the worker's side calls in vector/vectorize.py (spec 09 6.3).
-VECTORIZE_SEAMS = ("after_apply", "tick", "preload_if_enabled")
+VECTORIZE_SEAMS = ("after_apply", "tick", "preload_if_enabled", "request_rebuild")
 
 
 def _vectorize_ready() -> bool:
