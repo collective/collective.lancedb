@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
 from typing import Any
 
 from Acquisition import aq_base
@@ -35,9 +36,11 @@ from collective.lancedb.security.authorizer import InvalidFilter
 from collective.lancedb.security.authorizer import validate_filters
 from collective.lancedb.security.tokens import TokenSourceMissing
 from collective.lancedb.security.tokens import principal_tokens
+from collective.lancedb.snippet.window import DEFAULT_LENGTH
 from collective.lancedb.snippet.window import Snippet
 from collective.lancedb.snippet.window import build_snippet
 from collective.lancedb.snippet.window import highlight_terms
+from collective.lancedb.text.syntax import ParsedText
 from collective.lancedb.text.syntax import parse_catalog_text
 
 logger = logging.getLogger(__name__)
@@ -47,9 +50,9 @@ MAX_OFFSET = 1_000
 MAX_TEXT_LENGTH = 1_000
 #: The leading characters of the body searched for a snippet.
 SNIPPET_BODY_LIMIT = 200_000
-MODES = ("keyword",)
-#: Modes another part of the add-on offers; refused until it is installed.
-LATER_MODES = ("vector", "hybrid")
+MODES = ("keyword", "vector", "hybrid")
+#: Modes ranked by vector search (spec 09 8.1).
+VECTOR_MODES = ("vector", "hybrid")
 
 DISPLAY_UNAVAILABLE = "display_unavailable"
 NOT_REQUESTED = "not_requested"
@@ -108,7 +111,7 @@ def check_request(request: SearchRequest) -> None:
         raise InvalidRequest("the search text is required")
     if len(request.text) > MAX_TEXT_LENGTH:
         raise InvalidRequest(f"the search text is longer than {MAX_TEXT_LENGTH}")
-    if request.mode not in MODES and request.mode not in LATER_MODES:
+    if request.mode not in MODES:
         raise InvalidRequest("unknown mode")
     _check_int("offset", request.offset, 0, MAX_OFFSET)
     _check_int("limit", request.limit, 1, MAX_PAGE_SIZE)
@@ -143,9 +146,6 @@ class SearchService:
 
     def search(self, request: SearchRequest) -> SearchResponse:
         check_request(request)
-        if request.mode in LATER_MODES:
-            declare(reasons.VECTOR_NOT_INSTALLED)
-            raise SearchUnavailable(reasons.VECTOR_NOT_INSTALLED)
         index = self.catalog._catalog.indexes.get("SearchableText")
         if index is None or not ILanceTextIndex.providedBy(aq_base(index)):
             # Another index would answer: not this service's answer.
@@ -162,6 +162,8 @@ class SearchService:
             filters = validate_filters(request.filters)
         except InvalidFilter as exc:
             raise InvalidRequest(str(exc)) from exc
+        if request.mode in VECTOR_MODES:
+            return self._ranked(replace(request, filters=filters), parsed)
         with collected() as seen:
             brains = self.catalog.searchResults(SearchableText=request.text, **filters)
         refused = _first_refusal(seen)
@@ -184,15 +186,74 @@ class SearchService:
             mode=request.mode,
         )
 
+    def _ranked(self, request: SearchRequest, parsed: ParsedText) -> SearchResponse:
+        """mode=vector or mode=hybrid: the ranking is vector search's; the
+        page, the display reads and the snippets are this service's."""
+        from collective.lancedb.vector import service as vector_service
+
+        try:
+            vector_service.fetch_depth(request.offset, request.limit)
+        except vector_service.DepthExceeded as exc:
+            raise InvalidRequest(str(exc)) from exc
+        gate = search_gate(self.site)
+        if gate.reason is not None:
+            declare(gate.reason)
+            raise SearchUnavailable(gate.reason)
+        if gate.empty or gate.handle is None:
+            # A site created without content: nothing to rank.
+            return SearchResponse((), False, None, False, request.mode)
+        if gate.notice is not None:
+            declare(gate.notice)
+        try:
+            tokens = principal_tokens(self.catalog)
+        except TokenSourceMissing as exc:
+            # Never searched without the user's tokens.
+            declare(reasons.ACL_UNREADABLE)
+            raise SearchUnavailable(reasons.ACL_UNREADABLE) from exc
+        ranked = vector_service.ranked_hits(
+            gate.handle, self.catalog, request, parsed, tokens
+        )
+        end = request.offset + request.limit
+        hits = list(ranked.hits[request.offset : end])
+        if request.include_snippet and hits:
+            assert parsed.node is not None
+            items = self._with_snippets(
+                hits, highlight_terms(parsed.node), spans=ranked.spans
+            )
+        else:
+            items = tuple(SearchItem(hit, None, NOT_REQUESTED) for hit in hits)
+        return SearchResponse(
+            items=items,
+            has_more=len(ranked.hits) > end,
+            total=None,
+            truncated=ranked.truncated,
+            mode=request.mode,
+        )
+
     def _with_snippets(
-        self, hits: Sequence[AuthorizedHit], terms: Sequence[str]
+        self,
+        hits: Sequence[AuthorizedHit],
+        terms: Sequence[str],
+        *,
+        spans: Mapping[str, tuple[int, int]] | None = None,
     ) -> tuple[SearchItem, ...]:
+        from collective.lancedb.vector.snippet import span_snippet
+
         texts = self._read_display(hits)
         items = []
         for hit in hits:
             text = texts.get(hit.uid)
             if text is None:
                 items.append(SearchItem(hit, None, DISPLAY_UNAVAILABLE))
+                continue
+            span = None if spans is None else spans.get(hit.uid)
+            if span is not None:
+                # Found by meaning only: the excerpt of its nearest chunk.
+                found = span_snippet(text, *span, max_chars=DEFAULT_LENGTH)
+                if found is None:
+                    items.append(SearchItem(hit, None, DISPLAY_UNAVAILABLE))
+                else:
+                    items.append(SearchItem(hit, found, None))
                 continue
             fields = {
                 "title": text.title,

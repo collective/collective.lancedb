@@ -60,5 +60,5 @@ text, uids and result counts are never logged with a reason.
 
 | Reason | Meaning | What to do |
 |---|---|---|
-| `vector_not_installed` | Vector and hybrid search are not available in this version. | Use keyword search. |
-| `vector_disabled` | Vector search is turned off for the site. | Use keyword search. |
+| `vector_not_installed` | Vector and hybrid search only: the extra `[vector]` is not installed in this process. | Install `collective.lancedb[vector]` (see [vector.md](vector.md)), or use keyword search. |
+| `vector_disabled` | Vector and hybrid search only: vector search is turned off for the site (`collective.lancedb.vector_enabled`). | Turn it on, or use keyword search. |

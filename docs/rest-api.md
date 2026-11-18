@@ -19,7 +19,7 @@ searches below that object.
 | Argument | Default | Meaning |
 |---|---|---|
 | `q` | (required) | The query, in the syntax of [search-behaviour.md](search-behaviour.md); at most 1,000 characters. |
-| `mode` | `keyword` | `keyword`. `vector` and `hybrid` answer `501` in this version. |
+| `mode` | `keyword` | `keyword`, `vector` (by meaning) or `hybrid` (both rankings merged); see [vector.md](vector.md). In `vector` and `hybrid`, `b_start + b_size` is at most 100. |
 | `b_start` | 0 | The first result, from 0 to 1,000. |
 | `b_size` | 25 | Results per page, from 1 to 100. |
 | `snippet` | `1` | `0` or `false` leaves the snippets out. |
@@ -68,6 +68,11 @@ be set by a request.
   `truncated` is false in keyword mode: every result is counted. A page
   starting after the 1,000th result cannot be asked for (`b_start` is at
   most 1,000).
+- In the modes `vector` and `hybrid`, only the best 100 results are
+  ranked: `items_total` is `null`, and `truncated` is true when fewer
+  results than asked for could be ranked after authorization. A result
+  found by meaning only has an excerpt of the part of its text it was
+  found by, without highlights.
 - `matched` is false when no word of the query was found in the text, and
   the snippet is the start of the first field that has text.
   `omitted_highlights` counts the matches of the field that fall outside

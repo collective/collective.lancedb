@@ -217,15 +217,89 @@ def test_filter_value_shapes(site: Site, query: str) -> None:
 
 
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
-def test_vector_mode_gives_501_vector_not_installed(site: Site, mode: str) -> None:
+def test_vector_mode_turned_off_gives_501(site: Site, mode: str) -> None:
     site.match("pub2")
     browser = get(site, f"q=kumquat&mode={mode}")
     assert status(browser) == 501
     assert body(browser)["error"] == {
         "type": "NotImplemented",
         "message": "This search mode is not offered by this site.",
-        "reason": "vector_not_installed",
+        "reason": "vector_disabled",
     }
+
+
+def test_vector_mode_without_the_extra_gives_501(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import vectorize
+
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: False)
+    browser = get(site, "q=kumquat&mode=vector")
+    assert status(browser) == 501
+    assert body(browser)["error"]["reason"] == "vector_not_installed"
+
+
+def stub_ranking(
+    site: Site, monkeypatch: pytest.MonkeyPatch, *, refusal: str | None = None
+) -> None:
+    from collective.lancedb.search.service import SearchUnavailable
+    from collective.lancedb.security.authorizer import AuthorizedHit
+    from collective.lancedb.vector import service as vector_service
+    from collective.lancedb.vector.service import RankedHits
+
+    def ranked_hits(handle: Any, catalog: Any, *args: Any) -> RankedHits:
+        if refusal is not None:
+            raise SearchUnavailable(refusal)
+        hits = []
+        for name in ("pub2", "pub1"):
+            (brain,) = catalog.unrestrictedSearchResults(UID=site.uids[name])
+            hits.append(AuthorizedHit(site.uids[name], brain))
+        return RankedHits(tuple(hits), {}, truncated=True)
+
+    monkeypatch.setattr(vector_service, "ranked_hits", ranked_hits)
+
+
+def test_vector_mode_answers_without_a_total(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_ranking(site, monkeypatch)
+    browser = get(site, "q=kumquat&mode=hybrid&b_size=1&snippet=0")
+    assert status(browser) == 200
+    found = body(browser)
+    assert found["mode"] == "hybrid"
+    assert found["items_total"] is None
+    assert found["has_more"] is True
+    assert found["truncated"] is True
+    assert site.ids(found["items"]) == ["pub2"]
+
+
+@pytest.mark.parametrize("query", ["b_start=90&b_size=11", "b_start=100&b_size=1"])
+def test_vector_mode_deeper_than_100_gives_400(
+    site: Site, monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    stub_ranking(site, monkeypatch)
+    browser = get(site, f"q=kumquat&mode=vector&{query}")
+    assert status(browser) == 400
+    assert body(browser)["error"]["reason"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        ("chunks_not_built", 503),
+        ("model_mismatch", 503),
+        ("embedding_unavailable", 503),
+        ("query_too_long", 503),
+        ("unsupported_syntax", 400),
+    ],
+)
+def test_vector_refusals_give_their_status(
+    site: Site, monkeypatch: pytest.MonkeyPatch, reason: str, code: int
+) -> None:
+    stub_ranking(site, monkeypatch, refusal=reason)
+    browser = get(site, "q=kumquat&mode=vector")
+    assert status(browser) == code
+    assert body(browser)["error"]["reason"] == reason
 
 
 def test_filters_and_path(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -194,11 +194,24 @@ def test_index_not_replaced_is_refused(
 
 
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
-def test_vector_mode_is_refused_in_phase_2(anonymous: Site, mode: str) -> None:
-    anonymous.match("pub2")
+def test_vector_modes_without_the_extra_are_not_installed(
+    anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import vectorize
+
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: False)
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)
     assert raised.value.reason == "vector_not_installed"
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_vector_modes_turned_off_are_disabled(anonymous: Site, mode: str) -> None:
+    # The setting is off by default; keyword search is not asked instead.
+    anonymous.match("pub2")
+    with pytest.raises(SearchUnavailable) as raised:
+        search(anonymous, mode=mode)
+    assert raised.value.reason == "vector_disabled"
 
 
 ARGUMENTS: list[tuple[dict[str, Any], bool]] = [
