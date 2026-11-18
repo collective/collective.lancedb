@@ -432,3 +432,37 @@ def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
     assert vector.chunk_generation(uid) == vector.document_generation(uid)
     # The chunks carry the changed ACL, not the one before the change.
     assert vector.chunk_acl(uid) == {("Manager", "Reviewer")}
+
+
+def test_acl_updates_alone_bring_the_chunks_table_to_maintenance(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No body changes, so nothing is embedded: only after_apply's own
+    # writes to the chunks table (their ACL) can make it due.
+    from collective.lancedb.indexing.plone import PloneSession
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+    monkeypatch.setattr(
+        PloneSession, "upkeep_settings", lambda self: UpkeepSettings(optimize_writes=3)
+    )
+    maintained: list[Any] = []
+    original = rig.backend.maintain
+
+    def maintain(table: Any, policy: Any, **kwargs: Any) -> Any:
+        maintained.append(table)
+        return original(table, policy, **kwargs)
+
+    monkeypatch.setattr(rig.backend, "maintain", maintain)
+    embedded = vector.embedded()
+    for roles in (("Manager",), ("Manager", "Reviewer"), ("Manager",), ("Reviewer",)):
+        transaction.begin()
+        rig.portal["doc1"].manage_permission(
+            "Access contents information", roles, acquire=0
+        )
+        rig.portal["doc1"].reindexObjectSecurity()
+        transaction.commit()
+        rig.tick()
+    assert vector.embedded() == embedded
+    assert vector.chunks in maintained
