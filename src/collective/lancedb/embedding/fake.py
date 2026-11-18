@@ -48,6 +48,11 @@ class FakeEmbeddingProvider:
         self._fail_on = tuple(fail_on)
         #: Every call, failed ones included: ("passages" or "query", texts).
         self.calls: list[tuple[str, tuple[str, ...]]] = []
+        #: What ``state()`` answers; a test sets it to play a model that is
+        #: not loaded yet.
+        self.engine_state = "loaded"
+        #: How often a load in the background was asked for.
+        self.preloads = 0
 
     @property
     def model_id(self) -> str:
@@ -60,6 +65,13 @@ class FakeEmbeddingProvider:
     @property
     def max_tokens(self) -> int:
         return self._max_tokens
+
+    def state(self) -> str:
+        return self.engine_state
+
+    def start_preload(self) -> bool:
+        self.preloads += 1
+        return True
 
     # -- TokenBoundaries ----------------------------------------------------------
 

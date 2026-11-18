@@ -95,13 +95,15 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.search.service",
     },
     # The writer's read of whole rows (text included) is for copying a table
-    # in a rebuild only; searches read text through fetch_texts.
+    # in a rebuild and for embedding the bodies; searches read text through
+    # fetch_texts.
     "read_records": {
         "collective.lancedb.backend.interfaces",
         "collective.lancedb.backend.embedded",
         "collective.lancedb.backend.readonly",
         "collective.lancedb.backend.fake",
         "collective.lancedb.maintenance.rebuild",
+        "collective.lancedb.vector.vectorize",
     },
     # Keeping no old version is only for a table nobody reads yet.
     "allow_zero_retention": {

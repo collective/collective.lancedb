@@ -3,8 +3,9 @@
 Two things happen on the worker's side. Right after a batch of documents
 was written, ``after_apply_changes`` notes what that means for the chunks:
 a written body is to be embedded, a deleted document loses its chunks, a
-changed ACL is copied to its chunks. Later, outside that write, the
-pending documents are embedded.
+changed ACL is copied to its chunks. Later, outside that write,
+``run_tick`` embeds: first the pending documents, then, while the table
+is being built, the documents the scan of the documents table reaches.
 
 Noting the changes needs no model, so it goes on while vector search is
 turned off, not installed or without a thread count; only the embedding
@@ -13,19 +14,34 @@ waits.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
+from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
+from itertools import islice
+from typing import Protocol
 
 from ZODB.POSException import ConflictError
 
+from collective.lancedb import reasons
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkRow
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Outcome
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.embedding.contract import EmbeddingContract
+from collective.lancedb.embedding.interfaces import Vector
+from collective.lancedb.embedding.provider import BATCH_SIZE
 from collective.lancedb.vector.availability import ABSENT
+from collective.lancedb.vector.availability import BUILDING
+from collective.lancedb.vector.chunker import split
 from collective.lancedb.vector.state import VectorState
 
 #: Documents embedded in one tick.
@@ -134,3 +150,473 @@ def after_apply_changes(
         raise
     except Exception as exc:
         state.chunk_write_failed(type(exc).__name__)
+
+
+# -- the embedding tick ---------------------------------------------------------
+
+
+class TickProvider(Protocol):
+    """The model as the tick uses it: an embedding provider that also counts
+    tokens, and that may not be loaded yet."""
+
+    def state(self) -> str: ...
+
+    def start_preload(self) -> bool: ...
+
+    def embed_passages(self, texts: Sequence[str]) -> list[Vector]: ...
+
+    def passage_budget(self) -> int: ...
+
+    def offsets(self, text: str) -> list[tuple[int, int]]: ...
+
+    def count(self, text: str) -> int: ...
+
+
+class KeepAliveLike(Protocol):
+    def may_continue(self) -> bool: ...
+
+
+class _NoKeepAlive:
+    def may_continue(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class TickContext:
+    """What one tick needs to know about its site."""
+
+    state: VectorState
+    site_id: str
+    #: The documents table in use now.
+    documents: TableName
+    chunks: TableName
+    #: Writes to the site's tables are held (a rebuild is switching).
+    writes_held: bool
+    #: Why this process may not embed (``embed_blocker``); None when it may.
+    blocker: str | None
+    #: The contract of the configured model; None when the model is unknown.
+    contract: EmbeddingContract | None
+    #: The epoch of the documents table.
+    epoch: int | None
+    provider: TickProvider | None
+
+
+@dataclass
+class _Document:
+    record: DocumentRecord
+    #: Taken whatever the chunk and time limits say.
+    must: bool
+    #: Found by the building scan (not from the pending set).
+    from_cursor: bool
+    spans: list[tuple[int, int]] = field(default_factory=list)
+    truncated: bool = False
+    vectors: list[Vector] | None = None
+
+    @property
+    def uid(self) -> str:
+        return self.record.uid
+
+    def texts(self) -> list[str]:
+        return [self.record.body[start:end] for start, end in self.spans]
+
+
+class _HasEpoch(Protocol):
+    epoch: int
+
+
+def epoch_of(writer_state: _HasEpoch | None) -> int | None:
+    """The epoch a tick compares, from the site's writer state.
+
+    The writer raises it when the documents table goes back to older rows;
+    ``run_tick`` then compares every chunk with the documents again. None
+    for a site without a writer state.
+    """
+    return None if writer_state is None else int(writer_state.epoch)
+
+
+#: The generation given for a document whose row is gone; any value will
+#: do, the chunks are removed.
+_NO_GENERATION = "0" * 16
+
+
+def run_tick(
+    context: TickContext,
+    backend: LanceBackend,
+    *,
+    clock: Callable[[], float],
+    lease_ok: Callable[[], bool],
+    keepalive: Callable[[], AbstractContextManager[KeepAliveLike]],
+) -> VectorizeReport:
+    """Embed a tick's worth of documents and write their chunks.
+
+    Called after the worker committed its keyword writes, in a transaction
+    of its own. Nothing is written to the chunks table unless the lease is
+    still held after the embedding.
+    """
+    state = context.state
+    if context.writes_held or state.reset_pending:
+        return _report()
+    if context.blocker is not None:
+        return _report(unavailable=context.blocker)
+    if context.contract is None or context.provider is None:
+        return _report(unavailable=reasons.EMBEDDING_UNAVAILABLE)
+    provider = context.provider
+
+    changed = False
+    if state.state == ABSENT:
+        backend.ensure_chunks_table(context.chunks, context.contract.dimension)
+        state.start_building(context.contract, epoch=context.epoch)
+        changed = True
+    elif state.contract != context.contract:
+        # Vectors of two models are never mixed in one table: nothing is
+        # embedded until the table is rebuilt.
+        return _report(unavailable=reasons.MODEL_MISMATCH)
+    state.see_epoch(context.epoch)
+    changed = state.restart_if_missed() or changed
+
+    if provider.state() != "loaded":
+        # Loading may take long, and may download: it happens in the
+        # background, and this tick does not wait for it.
+        provider.start_preload()
+        return _report(unavailable=reasons.EMBEDDING_UNAVAILABLE, state_changed=changed)
+
+    started = clock()
+    failed: dict[str, str] = {}
+    documents, gone = _pending_documents(context, backend)
+    scan = _Scan.read(context, backend) if state.state == BUILDING else None
+    if scan is not None:
+        documents.extend(scan.documents(context, backend))
+    taken = _select(_chunked(documents, provider, state, failed))
+
+    written = 0
+    done = 0
+    embedded: list[_Document] = []
+    # The lease is kept alive only while there is something to embed or
+    # to write.
+    with keepalive() if taken or gone else nullcontext(_NoKeepAlive()) as keep:
+        embedded = _embed(taken, provider, clock, started, failed)
+        sets = [_chunk_set(document) for document in embedded]
+        sets.extend(ChunkSet(uid, _NO_GENERATION, ()) for uid in gone)
+        if sets:
+            if not (keep.may_continue() and lease_ok()):
+                # The lease may be another process's by now. What was
+                # embedded is dropped; the documents stay pending.
+                return _report(failed=failed, state_changed=changed)
+            stale, rows, unwritten = _write(context, backend, sets)
+            written += rows
+            for uid in unwritten:
+                failed[uid] = CHUNK_WRITE_FAILED
+            for uid in gone:
+                if uid not in unwritten:
+                    state.drop(uid)
+                    done += 1
+            for document in embedded:
+                if document.uid in unwritten or document.uid in stale:
+                    # A stale set: the document was written again meanwhile
+                    # and is pending for its new body.
+                    continue
+                state.embedded(document.uid)
+                state.count_truncated(1 if document.truncated else 0)
+                done += 1
+    for uid, stage in failed.items():
+        state.note_failure(uid, stage, limit=MAX_ATTEMPTS)
+
+    skipped = 0
+    moved = False
+    if scan is not None:
+        resolved = {document.uid for document in embedded} | set(failed)
+        skipped, moved, finished = scan.advance(state, resolved)
+        if finished:
+            state.finish_building()
+            changed = True
+    return _report(
+        done=done,
+        skipped=skipped,
+        failed=failed,
+        cursor_moved=moved,
+        state_changed=changed,
+        written={context.chunks: written} if written else {},
+    )
+
+
+def _report(
+    *,
+    done: int = 0,
+    skipped: int = 0,
+    failed: Mapping[str, str] | None = None,
+    unavailable: str | None = None,
+    cursor_moved: bool = False,
+    state_changed: bool = False,
+    written: Mapping[TableName, int] | None = None,
+) -> VectorizeReport:
+    return VectorizeReport(
+        done=done,
+        skipped=skipped,
+        failed=dict(failed or {}),
+        unavailable=unavailable,
+        cursor_moved=cursor_moved,
+        state_changed=state_changed,
+        written=dict(written or {}),
+    )
+
+
+def _pending_documents(
+    context: TickContext, backend: LanceBackend
+) -> tuple[list[_Document], list[str]]:
+    """The first pending documents with their bodies, and the pending uids
+    whose row is gone."""
+    uids = list(islice(context.state.pending.keys(), DOCS_PER_TICK))
+    if not uids:
+        return [], []
+    records = backend.read_records(
+        context.documents, context.site_id, uids=uids, limit=len(uids)
+    )
+    found = {record.uid: record for record in records}
+    documents = [
+        _Document(found[uid], must=False, from_cursor=False)
+        for uid in uids
+        if uid in found
+    ]
+    if documents:
+        documents[0].must = True
+    return documents, [uid for uid in uids if uid not in found]
+
+
+@dataclass
+class _Scan:
+    """One tick's look at the documents after the building cursor."""
+
+    #: (uid, generation) of the documents after the cursor, in uid order.
+    keys: list[tuple[str, str]]
+    #: Those whose chunks are of another generation, or missing.
+    candidates: list[str]
+    #: Those that were pending or failed: left to the pending set.
+    passed: set[str]
+    #: Whether the scan read to the end of the table.
+    complete: bool
+
+    @classmethod
+    def read(cls, context: TickContext, backend: LanceBackend) -> _Scan:
+        state = context.state
+        records = backend.read_records(
+            context.documents,
+            context.site_id,
+            after_uid=state.cursor_uid or None,
+            limit=CURSOR_SCAN,
+            with_body=False,
+        )
+        keys = [(record.uid, record.generation) for record in records]
+        generations = backend.chunk_generations(
+            context.chunks, [uid for uid, _ in keys]
+        )
+        # A pending or failed uid is not judged by its generation: an ACL
+        # update moves the generation of chunks that stand for an old body.
+        # Such a uid is passed over; the pending set, a retry or its next
+        # edit takes care of it.
+        passed = {uid for uid, _ in keys if state.is_unreflected(uid)}
+        candidates = [
+            uid
+            for uid, generation in keys
+            if uid not in passed and generations.get(uid) != generation
+        ]
+        return cls(keys, candidates, passed, complete=len(records) < CURSOR_SCAN)
+
+    def documents(self, context: TickContext, backend: LanceBackend) -> list[_Document]:
+        uids = self.candidates[:DOCS_PER_TICK]
+        if not uids:
+            return []
+        records = backend.read_records(
+            context.documents, context.site_id, uids=uids, limit=len(uids)
+        )
+        found = [_Document(record, must=False, from_cursor=True) for record in records]
+        if found:
+            # So that the scan moves on however much is pending.
+            found[0].must = True
+        return found
+
+    def advance(self, state: VectorState, resolved: set[str]) -> tuple[int, bool, bool]:
+        """Move the cursor past everything dealt with: (documents skipped as
+        up to date, whether the cursor moved, whether the scan is over)."""
+        waiting = [uid for uid in self.candidates if uid not in resolved]
+        stop = waiting[0] if waiting else None
+        embedding = set(self.candidates) | self.passed
+        skipped = 0
+        cursor = state.cursor_uid
+        for uid, _ in self.keys:
+            if uid == stop:
+                break
+            if uid not in embedding:
+                skipped += 1
+            cursor = uid
+        moved = cursor != state.cursor_uid
+        state.cursor_uid = cursor
+        return skipped, moved, stop is None and self.complete
+
+
+def _chunked(
+    documents: list[_Document],
+    provider: TickProvider,
+    state: VectorState,
+    failed: dict[str, str],
+) -> list[_Document]:
+    """Split the bodies; a document that cannot be split is a failure."""
+    chunked = []
+    for document in documents:
+        try:
+            chunks, document.truncated = split(document.record.body, provider)
+        except ConflictError:
+            raise
+        except Exception:
+            failed[document.uid] = CHUNKING_FAILED
+            continue
+        document.spans = [(chunk.source_start, chunk.source_end) for chunk in chunks]
+        chunked.append(document)
+    return chunked
+
+
+def _select(documents: list[_Document]) -> list[_Document]:
+    """The documents of this tick.
+
+    The first pending document and the first document of the scan are
+    always taken, so that both move on. Others are taken while the tick
+    stays within its numbers of documents and chunks; a document is never
+    taken in part.
+    """
+    taken: list[_Document] = []
+    total = 0
+    for from_cursor in (False, True):
+        for document in documents:
+            if document.from_cursor is not from_cursor:
+                continue
+            size = len(document.spans)
+            if not document.must and (
+                len(taken) >= DOCS_PER_TICK or total + size > CHUNKS_PER_TICK
+            ):
+                break
+            taken.append(document)
+            total += size
+    return taken
+
+
+def _embed(
+    documents: list[_Document],
+    provider: TickProvider,
+    clock: Callable[[], float],
+    started: float,
+    failed: dict[str, str],
+) -> list[_Document]:
+    """Embed the chunks, at most ``BATCH_SIZE`` per call to the model.
+
+    Calls are not aligned with documents. Once the tick is over its time,
+    no further document is begun, except those that are always taken; a
+    document that was begun is finished. Returns the documents that have
+    all their vectors.
+    """
+    begun: list[_Document] = []
+    broken: set[str] = set()
+    buffer: list[tuple[_Document, str]] = []
+    over = False
+
+    def flush() -> None:
+        nonlocal over
+        try:
+            vectors = provider.embed_passages([text for _, text in buffer])
+        except ConflictError:
+            raise
+        except Exception:
+            # Which text broke the call is not known: every document in it
+            # is tried again on its own.
+            broken.update(document.uid for document, _ in buffer)
+        else:
+            for (document, _), vector in zip(buffer, vectors, strict=True):
+                assert document.vectors is not None
+                document.vectors.append(vector)
+        buffer.clear()
+        over = clock() - started > MAX_TICK_SECONDS
+
+    for document in documents:
+        if over and not document.must:
+            continue
+        document.vectors = []
+        begun.append(document)
+        for text in document.texts():
+            buffer.append((document, text))
+            if len(buffer) == BATCH_SIZE:
+                flush()
+    if buffer:
+        flush()
+
+    complete = []
+    for document in begun:
+        if document.uid in broken:
+            try:
+                texts = document.texts()
+                document.vectors = [
+                    vector
+                    for start in range(0, len(texts), BATCH_SIZE)
+                    for vector in provider.embed_passages(
+                        texts[start : start + BATCH_SIZE]
+                    )
+                ]
+            except ConflictError:
+                raise
+            except Exception:
+                failed[document.uid] = EMBEDDING_FAILED
+                continue
+        complete.append(document)
+    return complete
+
+
+def _chunk_set(document: _Document) -> ChunkSet:
+    record = document.record
+    assert document.vectors is not None
+    return ChunkSet(
+        record.uid,
+        record.generation,
+        tuple(
+            ChunkRow(
+                uid=record.uid,
+                generation=record.generation,
+                chunk_index=index,
+                source_start=start,
+                source_end=end,
+                vector=vector,
+                filters=record.filters,
+            )
+            for index, ((start, end), vector) in enumerate(
+                zip(document.spans, document.vectors, strict=True)
+            )
+        ),
+    )
+
+
+def _write(
+    context: TickContext, backend: LanceBackend, sets: list[ChunkSet]
+) -> tuple[set[str], int, set[str]]:
+    """Write the chunk sets in one commit; set by set if that fails.
+
+    Returns the uids whose set was stale, the rows written and the uids
+    whose write failed.
+    """
+    try:
+        result = backend.replace_chunk_sets(context.chunks, context.documents, sets)
+    except ConflictError:
+        raise
+    except Exception:
+        stale: set[str] = set()
+        rows = 0
+        unwritten: set[str] = set()
+        for one in sets:
+            try:
+                single = backend.replace_chunk_sets(
+                    context.chunks, context.documents, [one]
+                )
+            except ConflictError:
+                raise
+            except Exception:
+                unwritten.add(one.uid)
+            else:
+                stale.update(single.skipped_stale)
+                rows += single.rows_written
+        return stale, rows, unwritten
+    return set(result.skipped_stale), result.rows_written, set()

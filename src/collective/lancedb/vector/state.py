@@ -202,9 +202,13 @@ class VectorState:
     def see_epoch(self, epoch: int | None) -> bool:
         """Note the epoch of the documents table; True when it changed.
 
-        A changed epoch means the documents table was put back to an older
-        version, and writes to the chunks table may be lost with it: the
-        chunks are compared with the documents again.
+        The writer raises the epoch when the documents table goes back to
+        older rows (the host stopped before the last writes reached the
+        disk, or a rebuild was rolled back). Writes to the chunks table may
+        be lost with them, or the chunks may now be newer than the rows:
+        the chunks are compared with the documents again. This is the only
+        signal for that; whoever puts a table back raises the writer's
+        epoch and calls nothing here.
         """
         seen = self._record["epoch_seen"]
         if epoch == seen:
@@ -215,15 +219,6 @@ class VectorState:
             return False
         self.missed = True
         return True
-
-    def bump_epoch(self) -> None:
-        """Ask for the chunks to be compared with the documents again.
-
-        For whoever replaces the documents table by an older one, in the
-        same transaction. Nothing happens for a site without chunks.
-        """
-        if self.state != ABSENT:
-            self.missed = True
 
     def restart_if_missed(self) -> bool:
         """Start the scan over when a comparison is due; True when it did.

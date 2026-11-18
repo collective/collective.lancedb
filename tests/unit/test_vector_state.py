@@ -196,22 +196,18 @@ def test_missed_restarts_cursor() -> None:
     assert list(state.pending) == ["a"]
 
 
-def test_bump_epoch_asks_for_a_rescan() -> None:
-    # Called when the documents table was put back to an older one.
-    state = ready_state()
-    state.bump_epoch()
-    assert state.missed
-    assert state.restart_if_missed() is True
-    assert state.state == BUILDING
-    # Without chunks there is nothing to scan again.
+def test_absent_site_never_restarts_a_scan() -> None:
+    # Without chunks there is nothing to compare.
     absent = VectorState(new_record())
-    absent.bump_epoch()
-    assert not absent.missed
-    assert absent.restart_if_missed() is False
-    assert absent.state == ABSENT
     absent.missed = True
     assert absent.restart_if_missed() is False
     assert absent.state == ABSENT
+
+
+def test_the_writer_epoch_is_the_only_rescan_signal() -> None:
+    # Whoever puts the documents table back raises the writer's epoch; the
+    # tick hands it to see_epoch. There is no second way in.
+    assert not hasattr(VectorState, "bump_epoch")
 
 
 def test_failed_after_max_attempts() -> None:
