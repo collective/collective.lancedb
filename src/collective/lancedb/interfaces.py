@@ -2,9 +2,11 @@
 
 from zope import schema
 from zope.interface import Interface
+from zope.interface import Invalid
 from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 
 from collective.lancedb.backend.freshness import FreshnessSettings
+from collective.lancedb.embedding.models import DEFAULT_MODEL
 
 #: The lowest retention an administrator may set, in seconds.
 RETENTION_FLOOR = 300
@@ -22,6 +24,24 @@ def retention_reader_bound(settings: FreshnessSettings | None = None) -> int:
 
 def retention_minimum() -> int:
     return max(RETENTION_FLOOR, retention_reader_bound())
+
+
+def valid_vector_model(value: str) -> bool:
+    """Whether ``value`` names an embedding model this process knows.
+
+    The spelling must be the registered or listed one: the same model under
+    another spelling would be another model in the record of what was
+    embedded. Without the embedding library only the registered models are
+    known, and any other id is refused here.
+    """
+    from collective.lancedb.embedding.models import UnknownModel
+    from collective.lancedb.embedding.provider import resolve_spec
+
+    try:
+        resolve_spec(value)
+    except UnknownModel as exc:
+        raise Invalid(str(exc)) from exc
+    return True
 
 
 class ICollectiveLancedbLayer(IDefaultBrowserLayer):
@@ -48,5 +68,26 @@ class ILanceDBSettings(Interface):
         description="Optimize the table after this many written rows.",
         default=1000,
         min=OPTIMIZE_ROWS_FLOOR,
+        required=True,
+    )
+    vector_enabled = schema.Bool(
+        title="Vector and hybrid search",
+        description=(
+            "Embed the documents and offer the search modes vector and "
+            "hybrid. Needs the extra [vector] and a number of embedding "
+            "threads on the hosts that embed."
+        ),
+        default=False,
+        required=False,
+    )
+    vector_model = schema.TextLine(
+        title="Embedding model",
+        description=(
+            "The model the documents are embedded with. After a change the "
+            "stored vectors no longer fit, and vector search stays off "
+            "until they are rebuilt."
+        ),
+        default=DEFAULT_MODEL,
+        constraint=valid_vector_model,
         required=True,
     )
