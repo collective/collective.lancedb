@@ -52,6 +52,12 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
     after a process was stopped without giving the lease back, wait for the
     lease to expire (60 seconds by default) and press again. If the action
     fails on a conflict, press it again.
+  - It is also refused while this process's worker is stopped for a reason
+    other than the directory (`worker_blocked`: `worker.blocked_reason`
+    names it, for example a network file system or a directory it cannot
+    write): binding again would start every build over with nobody able to
+    write it. Remove what stops the worker first, restart the process if
+    needed, then press again.
   - Keep the ZODB and the directory together all the same (see
     [operations.md](operations.md)): binding a new store builds every
     index again.

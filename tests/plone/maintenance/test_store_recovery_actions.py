@@ -108,3 +108,43 @@ def test_the_buttons_say_what_they_do(site: Site, stuck: World) -> None:  # noqa
         contents = site.status().contents
     assert "every site's index is built again" in contents
     assert "the tables in the directory are used as they are" in contents
+
+
+def test_conflict_is_refused_and_pressing_again_binds(
+    site: Site,
+    stuck: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing import plone as plone_session
+
+    from .test_store_recovery import CommitFailsOnce
+
+    calls: list[str] = []
+    real = plone_session.recover_store
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["mode"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(plone_session, "recover_store", counted)
+    before = stuck.binding()
+    with monkeypatch.context() as once:
+        # The binding's commit fails once, as when another write came in.
+        once.setattr(transaction, "commit", CommitFailsOnce())
+        browser = press(site, stuck, "store_rebind_new", confirm="1")
+    assert browser.headers["status"].startswith("200")
+    assert "refused (another write came in between: press again)" in browser.contents
+    # The publisher did not run the request again.
+    assert calls == ["new"]
+    assert stuck.binding() == before
+    held = lease.read(stuck.db)
+    assert held is not None and held.owner == stuck.worker.writer_id
+    # Pressing again binds.
+    browser = press(site, stuck, "store_rebind_new", confirm="1")
+    assert "Bind a new store: bound to the store" in browser.contents
+    assert calls == ["new", "new"]
+    assert stuck.binding().store_id == read_marker(stuck.directory)
+    stuck.worker.tick()
+    status = stuck.worker.status()
+    assert status.holds_lease
+    assert status.blocked_reason is None
