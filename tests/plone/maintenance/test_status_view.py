@@ -181,3 +181,26 @@ def test_confirmed_actions_show_their_cost(site: Site) -> None:
     contents = site.status().contents
     assert "not written to the index until the switch" in contents
     assert "use Index every document again afterwards" in contents
+
+
+def test_vector_item_counts_the_chunk_rows(site: Site, tmp_path: Any) -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+    from collective.lancedb.site import site_id_of
+
+    backend = FakeBackend()
+    with (
+        use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)),
+        shared.use_backend(backend),
+    ):
+        transaction.begin()
+        report = status.collect_status(site.portal)
+        # Before vector search ran once there is no table: no rows.
+        assert report.values["vector"]["chunks"] == 0
+        assert "vector.chunks" not in report.unreadable
+        backend.ensure_chunks_table(chunks_table_name(site_id_of(site.portal)), 4)
+        assert status.collect_status(site.portal).values["vector"]["chunks"] == 0
+        assert "<dt>vector</dt>" in site.status().contents

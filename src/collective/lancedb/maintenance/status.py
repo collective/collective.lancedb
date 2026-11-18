@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import os
 import time
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -48,6 +49,15 @@ WARNINGS: frozenset[str] = frozenset(
         "composite_index_hides_acl",
         "index_not_replaced",
         "role_none",
+        # Vector search (spec 09 9.2).
+        "vector_not_installed",
+        "embedding_threads_not_set",
+        "model_mismatch",
+        "embedding_unavailable",
+        "model_cache_not_set",
+        "vectorize_failed",
+        "vector_missed",
+        "vector_backlog_stalled",
     }
 )
 #: What the status shows of a rebuild (spec 08 8.1).
@@ -137,6 +147,7 @@ def collect_status(site: Any, *, now: float | None = None) -> StatusReport:
     _lance_items(c)
     _settings(c)
     _search_items(c)
+    _vector_items(c)
     return StatusReport(dict(c.values), tuple(c.warnings), tuple(c.unreadable))
 
 
@@ -384,3 +395,141 @@ def _search_items(c: _Collector) -> None:
         return hides
 
     c.item("composite_index_hides_acl", read_composite)
+
+
+#: The variable the embedding library reads for its model directory.
+MODEL_CACHE_ENV = "FASTEMBED_CACHE_PATH"
+
+
+def _vector_items(c: _Collector) -> None:
+    """Vector search (spec 09 9.2), read without loading the model.
+
+    The warnings about this host (no extra, no thread count, no model
+    directory, a model that failed to load) are shown only while vector
+    search is on: a site that searches by keyword only has nothing to fix.
+    What the record says (failures, a comparison due, documents waiting)
+    is shown whenever there is a record.
+    """
+    from collective.lancedb.embedding import provider
+    from collective.lancedb.embedding.contract import check
+    from collective.lancedb.embedding.contract import contract_of
+    from collective.lancedb.embedding.contract import to_record
+    from collective.lancedb.embedding.models import UnknownModel
+    from collective.lancedb.vector import vectorize
+    from collective.lancedb.vector.state import state_of
+
+    enabled, model_id = vectorize.vector_settings(c.site)
+    installed = provider.fastembed_available()
+    try:
+        threads = provider.embedding_threads(os.environ)
+    except Exception:
+        threads = None
+    blocker = vectorize.current_blocker(enabled)
+    cache_set = bool(os.environ.get(MODEL_CACHE_ENV, "").strip())
+    state = state_of(c.site)
+    shown: dict[str, object] = {
+        "installed": installed,
+        "enabled": enabled,
+        "threads": threads,
+        "embed_blocker": blocker,
+        "model_id": model_id,
+        "record": state is not None,
+        "state": None,
+        "contract": None,
+        "contract_check": None,
+        "reset_pending": None,
+        "cursor": None,
+        "chunks": None,
+        "pending": None,
+        "failed": None,
+        "missed": None,
+        "backlog_stalled": False,
+        "after_apply_failures": None,
+        "last_error": None,
+        "truncated_docs": None,
+        "engine_state": None,
+        "engine_failure": None,
+        "model_revision": None,
+        "model_cache_set": cache_set,
+    }
+    c.values["vector"] = shown
+    if enabled:
+        if not installed:
+            c.warn("vector_not_installed")
+        elif threads is None:
+            c.warn("embedding_threads_not_set")
+        if installed and not cache_set:
+            c.warn("model_cache_not_set")
+    if installed and threads is not None:
+        try:
+            engine = provider.shared_provider(model_id, allow_download=False)
+        except (provider.EmbeddingUnavailable, UnknownModel):
+            engine = None
+        if engine is not None:
+            # Its state only: the page never loads the model.
+            shown["engine_state"] = engine.state()
+            shown["engine_failure"] = engine.failure()
+            shown["model_revision"] = engine.revision()
+            if enabled and shown["engine_state"] == "failed":
+                c.warn("embedding_unavailable")
+    if state is None:
+        return
+    pending = len(state.pending)
+    failed = len(state.failed)
+    try:
+        current = contract_of(provider.resolve_spec(model_id))
+    except UnknownModel:
+        current = None
+    recorded = state.contract
+    shown.update(
+        {
+            "state": state.state,
+            "contract": None if recorded is None else to_record(recorded),
+            "contract_check": (
+                None
+                if recorded is None
+                else "model_mismatch"
+                if current is None
+                else check(recorded, current)
+            ),
+            "reset_pending": state.reset_pending,
+            # Whether the first embedding is under way; the uid stays out.
+            "cursor": bool(state.cursor_uid),
+            "pending": pending,
+            "failed": failed,
+            "missed": state.missed,
+            "backlog_stalled": pending > 0 and blocker is not None,
+            "after_apply_failures": state.after_apply_failures,
+            "last_error": state.last_error,
+            "truncated_docs": state.truncated_docs,
+        }
+    )
+    if enabled and shown["contract_check"] == "model_mismatch":
+        c.warn("model_mismatch")
+    if failed:
+        c.warn("vectorize_failed")
+    if state.missed:
+        c.warn("vector_missed")
+    if shown["backlog_stalled"]:
+        c.warn("vector_backlog_stalled")
+    _vector_chunks(c, shown)
+
+
+def _vector_chunks(c: _Collector, shown: dict[str, object]) -> None:
+    from collective.lancedb.backend.errors import TableMissing
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.backend.shared import get_backend
+    from collective.lancedb.site import site_id_of
+
+    try:
+        backend = get_backend(c.site._p_jar.root())
+        table = chunks_table_name(site_id_of(c.site))
+        try:
+            shown["chunks"] = backend.count_chunks(table)
+        except TableMissing:
+            # Made the first time vector search runs.
+            shown["chunks"] = 0
+    except ConflictError:
+        raise
+    except Exception:
+        c.unreadable.append("vector.chunks")

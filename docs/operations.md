@@ -21,6 +21,7 @@ It lists, for the process that served the page:
 | `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
 | `reason_counts` | How many times this process reported each reason (see [reasons.md](reasons.md)). |
+| `vector` | Vector search: the setting, whether this process can embed and why not (`embed_blocker`), the state of the vectors, documents waiting or set aside (counts only), rows of the vectors table, and the model loaded in this process. See [vector.md](vector.md). |
 
 An item that cannot be read is listed under **Could not be read**; the rest
 of the page is still shown. The page never shows uids, document text or
@@ -51,6 +52,14 @@ user names.
 | `composite_index_hides_acl` | A composite catalog index includes `allowedRolesAndUsers` and takes that key out of the query before the full-text index sees it. Results are still checked by the catalog, so nothing is shown that should not be, but LanceDB returns more candidates. Remove `allowedRolesAndUsers` from the composite index. |
 | `index_not_replaced` | The add-on is installed but `SearchableText` is not its index. |
 | `role_none` | This process has the role `none`. |
+| `vector_not_installed` | Vector search is turned on, but this process lacks the extra `[vector]` (see [vector.md](vector.md)). |
+| `embedding_threads_not_set` | Vector search is turned on, but `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` is not set in this process: it neither embeds nor answers vector searches. |
+| `model_mismatch` | The vectors in the table were made with another model than the one configured; vector searches answer `model_mismatch` until the vectors are built again. |
+| `embedding_unavailable` | Vector search is turned on, but this process could not load the model (`vector.engine_failure` says why). |
+| `model_cache_not_set` | Vector search is turned on, but `FASTEMBED_CACHE_PATH` is not set: the model would land in a temporary directory. |
+| `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
+| `vector_missed` | The vectors are compared with every document again (after the documents table went back to older rows, or a write to the vectors failed). |
+| `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
 
 ## After upgrading the add-on
 
