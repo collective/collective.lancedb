@@ -169,8 +169,23 @@ def test_model_written_past_the_form_is_not_embedded_with(site: Site) -> None:
 
 
 def test_site_with_vector_search_off_stays_absent(site: Site) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    # An installed site has the record, also with vector search off; while
+    # it is off, neither a write nor a tick changes anything in it.
+    record = IAnnotations(site.portal)[KEY]
+    before = {
+        key: dict(value) if key in ("pending", "failed") else value
+        for key, value in record.items()
+    }
+    record._p_changed = False
     site.write(site.doc("a"))
     report = site.tick()
+    assert {
+        key: dict(value) if key in ("pending", "failed") else value
+        for key, value in record.items()
+    } == before
+    assert not record._p_changed
     assert not report.progressed
     assert report.unavailable == reasons.VECTOR_DISABLED
     state = state_of(site.portal)
@@ -466,3 +481,56 @@ def test_preload_if_enabled_goes_through_the_sites(
     assert seen == [site.site_id]
     monkeypatch.setattr(vectorize, "preload_site", lambda portal: False)
     assert vectorize.preload_if_enabled(db) == 0
+
+
+# -- an error in after_apply that the worker caught ------------------------------------
+
+
+def test_mark_missed_starts_a_rescan_with_the_next_tick(site: Site) -> None:
+    site.setting("vector_enabled", True)
+    site.write(site.doc("a"), site.doc("b"))
+    site.tick()
+    state = state_of(site.portal)
+    assert state is not None and state.state == "ready"
+    # A document changed, and the hook that should have noted it failed:
+    # the worker rolled the hook's writes back and says so.
+    site.backend.apply(
+        site.documents,
+        WriteBatch(upserts=(site.doc("a", 2, "the newer body"),), indexed_at=NOW),
+    )
+    tables = site.backend.list_tables()
+    versions = [site.backend.refresh(table) for table in tables]
+    vectorize.mark_missed(site.portal, RuntimeError("the hook broke"))
+    assert state.missed
+    assert (state.after_apply_failures, state.last_error) == (1, "RuntimeError")
+    # Only the record was written: no table was touched.
+    assert site.backend.list_tables() == tables
+    assert [site.backend.refresh(table) for table in tables] == versions
+    report = site.tick()
+    assert report.state_changed
+    assert (report.done, report.skipped) == (1, 1)
+    assert site.model.calls[-1] == ("passages", ("the newer body",))
+    assert not state.missed
+    assert state.state == "ready"
+    # A second error counts again; a name is taken as it is.
+    vectorize.mark_missed(site.portal, "TableMissing")
+    assert (state.after_apply_failures, state.last_error) == (2, "TableMissing")
+
+
+def test_mark_missed_without_the_record_does_nothing(
+    integration: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare = Site(integration["portal"], monkeypatch, record=False)
+    vectorize.mark_missed(bare.portal, RuntimeError("broken"))
+    assert state_of(bare.portal) is None
+
+
+def test_mark_missed_on_a_site_without_chunks_starts_no_scan(site: Site) -> None:
+    vectorize.mark_missed(site.portal, RuntimeError("broken"))
+    state = state_of(site.portal)
+    assert state is not None
+    # Counted for the status page; with no chunks there is nothing to scan.
+    assert (state.after_apply_failures, state.state) == (1, "absent")
+    report = site.tick()
+    assert report.unavailable == reasons.VECTOR_DISABLED
+    assert state.state == "absent"

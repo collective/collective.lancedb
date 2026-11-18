@@ -770,6 +770,22 @@ def after_apply(
     )
 
 
+def mark_missed(site: Any, error: BaseException | str) -> None:
+    """Note that ``after_apply`` failed for ``site`` and was rolled back.
+
+    For the worker, after an error in the hook that it caught: what the
+    hook should have noted is lost, so the chunks are compared with the
+    documents again, starting with the next tick. Only the site's record
+    is written; no table is touched. Nothing happens for a site without a
+    record.
+    """
+    state = state_of(site)
+    if state is None:
+        return
+    name = error if isinstance(error, str) else type(error).__name__
+    state.chunk_write_failed(name)
+
+
 #: The detail of a request for a site that has no record (the add-on is
 #: not installed there).
 NO_RECORD = "no_record"
