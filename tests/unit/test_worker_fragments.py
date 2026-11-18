@@ -194,3 +194,28 @@ def test_a_derived_table_is_seeded_after_a_start_without_a_write(
     worker.tick()
     worker.tick()
     assert CHUNKS in counting.maintained
+
+
+def test_a_fragment_count_that_cannot_be_read_is_retried_on_the_next_tick(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    # The site's tick fails and says so (the write is committed already);
+    # the table stays unseeded, so the next tick reads it again.
+    counting.ensure_chunks_table(CHUNKS, 4)
+    mark(world, derived=(CHUNKS,))
+    failures = [OSError("cannot read the table's statistics")]
+    real = counting.fragment_count
+
+    def fragment_count(table: Any) -> int:
+        if table == CHUNKS and failures:
+            raise failures.pop()
+        return real(table)
+
+    counting.fragment_count = fragment_count  # type: ignore[method-assign]
+    worker = world.worker(upkeep=schedule(5))
+    worker.tick()
+    assert worker.status().last_error == "OSError"
+    assert not worker.upkeep.seeded(CHUNKS)
+    worker.tick()
+    assert worker.upkeep.seeded(CHUNKS)
