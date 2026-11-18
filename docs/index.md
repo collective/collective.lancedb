@@ -14,3 +14,4 @@
 | [compat/version-spike.md](compat/version-spike.md) | Measurements: the lancedb and pylance versions |
 | [compat/shared-backend.md](compat/shared-backend.md) | Measurements: one LanceDB connection per process |
 | [compat/fulltext.md](compat/fulltext.md) | Measurements: what keyword search relies on |
+| [compat/timing-gate.md](compat/timing-gate.md) | Measurements: search times on 50,000 documents |
