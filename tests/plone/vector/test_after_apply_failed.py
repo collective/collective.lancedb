@@ -306,3 +306,31 @@ def test_site_without_chunks_notes_nothing(site: Site) -> None:
     assert state is not None
     assert (state.state, len(state.pending), state.distrusted) == ("absent", 0, False)
     assert site.tick().unavailable == reasons.VECTOR_DISABLED
+
+
+def test_error_alone_restarts_a_scan_that_is_under_way(flow: Flow) -> None:
+    # A comparison is half done: it went past "a", taking its chunks as up
+    # to date. Then a body is written to "a" that nobody could note.
+    site = flow.site
+    site.monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
+    flow.state.missed = True
+    site.tick()
+    assert (flow.state.state, flow.state.cursor_uid) == ("building", "a")
+    flow.write_with_failing_hook("after", "coarse", site.doc("a", 2, BODY_B))
+    assert flow.state.missed
+    # The scan starts over instead of going on behind "a".
+    flow.settle()
+    assert BODY_B in flow.passages()
+    assert flow.chunks("Anonymous")["a"] == [(gen(2), 0, len(BODY_B))]
+    assert flow.state.state == "ready"
+    assert not flow.state.distrusted
+
+
+def test_error_alone_notes_nothing_for_a_site_without_chunks(site: Site) -> None:
+    vectorize.mark_missed(site.portal, RuntimeError("x"))
+    state = state_of(site.portal)
+    assert state is not None
+    assert (state.state, state.missed, state.distrusted) == ("absent", False, False)
+    # The failure is counted for the status page, and nothing else: no
+    # warning about a scan on a site that never used vector search.
+    assert (state.after_apply_failures, state.last_error) == (1, "RuntimeError")
