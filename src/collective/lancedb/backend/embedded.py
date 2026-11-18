@@ -89,6 +89,14 @@ from collective.lancedb.text.fulltext import enumerate_full_text
 
 _T = TypeVar("_T")
 
+#: The connection's cache limits (spec 01 4.7). Without a bounded session,
+#: lancedb caches metadata and index details of every version and fragment
+#: it meets, and a writer that keeps writing keeps growing; maintenance does
+#: not give it back. Measured with lancedb 0.41: 800 single writes took a
+#: writer from 1.2 to 2.3 GiB unbounded, and levelled off with these limits.
+INDEX_CACHE_BYTES = 64 * 2**20
+METADATA_CACHE_BYTES = 64 * 2**20
+
 #: Commit conflicts that lance reports as retryable (several processes
 #: creating the same table or index) are retried this many times.
 _RETRIES = 12
@@ -183,6 +191,8 @@ class EmbeddedBackend:
     def __init__(self, uri: Path) -> None:
         self._uri = Path(uri)
         self._connection: Any = None
+        #: The connection's session, with the cache limits.
+        self._session: Any = None
         #: Read handles: each stays at the version it opened; ``refresh``
         #: swaps in a handle at the latest version.
         self._handles: dict[TableName, Any] = {}
@@ -221,12 +231,23 @@ class EmbeddedBackend:
                 try:
                     import lancedb
 
-                    self._connection = lancedb.connect(str(self._uri))
+                    session = lancedb.Session(
+                        index_cache_size_bytes=INDEX_CACHE_BYTES,
+                        metadata_cache_size_bytes=METADATA_CACHE_BYTES,
+                    )
+                    self._connection = lancedb.connect(str(self._uri), session=session)
+                    self._session = session
                 except Exception as exc:
                     raise BackendUnavailable(
                         f"cannot open the LanceDB directory ({type(exc).__name__})"
                     ) from exc
             return self._connection
+
+    @property
+    def session(self) -> Any:
+        """The connection's ``lancedb.Session`` (its caches are bounded);
+        None before the connection opens."""
+        return self._session
 
     def _open(self, table: TableName) -> Any:
         connection = self._connect()
@@ -839,3 +860,4 @@ class EmbeddedBackend:
             self._handles.clear()
             self._writers.clear()
             self._connection = None
+            self._session = None
