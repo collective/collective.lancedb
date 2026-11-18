@@ -117,6 +117,68 @@ def test_other_error_in_after_apply_keeps_keyword_writes(
     assert worker.status().conflicts == 0
 
 
+def test_failed_after_apply_is_undone_and_reported_to_the_session(
+    world: World,  # noqa: F811
+) -> None:
+    # What the hook wrote before it failed is not committed half-done; the
+    # session is told instead, to have the chunks checked again.
+    def half_then_broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        session.site["half"] = True
+        raise ValueError("a bug in the hook")
+
+    world.sites.on_apply = half_then_broken
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    site = world.read("/a")
+    assert "half" not in site
+    assert site["apply_failed"] == ("ValueError",)
+    assert site["outbox"].stats().pending == 0  # the keyword write went on
+    assert site["state"].published() is not None
+
+
+def test_failure_of_after_apply_failed_keeps_keyword_writes(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.unit.test_worker import Session
+
+    def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        raise ValueError("a bug in the hook")
+
+    def report_broken(self: Any, error: BaseException) -> None:
+        raise KeyError("cannot record")
+
+    monkeypatch.setattr(Session, "after_apply_failed", report_broken)
+    world.sites.on_apply = broken
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    assert pending(world) == 0
+    assert worker.status().last_error == "KeyError"
+
+
+def test_conflict_from_after_apply_failed_aborts_the_tick(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.unit.test_worker import Session
+
+    def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:
+        raise ValueError("a bug in the hook")
+
+    def report_conflict(self: Any, error: BaseException) -> None:
+        raise ConflictError("chunks state")
+
+    monkeypatch.setattr(Session, "after_apply_failed", report_conflict)
+    world.sites.on_apply = broken
+    world.save("/a", "u1")
+    worker = world.worker()
+    worker.tick()
+    assert pending(world) == 1
+    assert worker.status().conflicts == 1
+
+
 class LeaseLostDuringApply(FakeBackend):
     """The write succeeds, and meanwhile another process took the lease."""
 

@@ -1,7 +1,8 @@
 """A stand-in for ``collective.lancedb.vector.vectorize`` (spec 09 6.3).
 
 The worker's side of vector search calls these functions of that module:
-``after_apply``, ``tick``, ``preload_if_enabled`` and ``request_rebuild``.
+``after_apply``, ``mark_missed``, ``tick``, ``preload_if_enabled`` and
+``request_rebuild``.
 Tests of the worker's side use this stand-in, which records the calls and
 returns the report (the real ``VectorizeReport``) a test sets, so that they
 check the seams and not the embedding itself.
@@ -29,11 +30,18 @@ class StandIn:
         self.preloads: list[Any] = []
         self.report = NOTHING
         self.rebuilds: list[Any] = []
+        self.apply_error: BaseException | None = None
+        self.missed: list[tuple[Any, Any]] = []
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> None:
         self.applied.append((site, batch, result))
+        if self.apply_error is not None:
+            raise self.apply_error
+
+    def mark_missed(self, site: Any, error: BaseException | str) -> None:
+        self.missed.append((site, error))
 
     def tick(self, site: Any, backend: Any, **kwargs: Any) -> VectorizeReport:
         self.ticks.append({"site": site, **kwargs})

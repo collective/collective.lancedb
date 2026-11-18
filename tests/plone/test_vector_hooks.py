@@ -269,3 +269,18 @@ def test_no_second_step_result_records_nothing(
 ) -> None:
     rig.tick()
     assert result_of(rig, "vector_rebuild") is None
+
+
+def test_failed_after_apply_marks_the_chunks_missed(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    error = ValueError("a bug in after_apply")
+    vectorize.apply_error = error
+    api.content.create(container=rig.portal, type="Document", id="extra", title="X")
+    transaction.commit()
+    rig.settle()  # the keyword writes went on
+    assert vectorize.missed
+    assert all(site.getId() == rig.portal.getId() for site, _ in vectorize.missed)
+    assert {e for _, e in vectorize.missed} == {error}
+    assert rig.worker.status().last_error == "ValueError"

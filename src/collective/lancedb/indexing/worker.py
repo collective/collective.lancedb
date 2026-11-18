@@ -153,6 +153,12 @@ class SiteSession(Protocol):
         aborted like on any other conflict."""
         ...
 
+    def after_apply_failed(self, error: BaseException) -> None:
+        """``after_apply`` raised ``error`` (not a ConflictError) and what it
+        wrote was undone; the tick goes on. In the tick's transaction: the
+        place to note that derived data must be checked again."""
+        ...
+
     def on_build_finished(self) -> None: ...
 
     def on_build_failed(self, reason: str) -> None: ...
@@ -677,7 +683,9 @@ class IndexWorker:
                         session.begin_tick(int(self.clock() * 1_000_000))
                     requested = self._take_requests(session, site_id)
                     if held is None:
-                        worked, rows = self._write_site(session, backend, limit)
+                        worked, rows = self._write_site(
+                            session, backend, limit, manager
+                        )
                     else:
                         # No work and no build start while a switch waits
                         # (spec 02 5.2, 3.1 to 3.8); the requests, the
@@ -751,7 +759,7 @@ class IndexWorker:
         return worked
 
     def _write_site(
-        self, session: SiteSession, backend: LanceBackend, limit: int
+        self, session: SiteSession, backend: LanceBackend, limit: int, manager: Any
     ) -> tuple[bool, int]:
         settings = self.worker_settings
         outbox = session.outbox
@@ -797,7 +805,10 @@ class IndexWorker:
         rows = 0
         if ops or build_ops:
             result = self._apply(
-                session, backend, [op for _, op in ops] + [op for _, op in build_ops]
+                session,
+                backend,
+                [op for _, op in ops] + [op for _, op in build_ops],
+                manager,
             )
             rows = result.rows_written
             for work, _op in ops:
@@ -1027,7 +1038,9 @@ class IndexWorker:
             return None
         return _BuildPage(generation, list(page), exhausted=len(page) < wanted)
 
-    def _apply(self, session: SiteSession, backend: LanceBackend, ops: list[Op]) -> Any:
+    def _apply(
+        self, session: SiteSession, backend: LanceBackend, ops: list[Op], manager: Any
+    ) -> Any:
         settings = self.worker_settings
         table = session.table
         if not backend.table_exists(table):
@@ -1064,7 +1077,7 @@ class IndexWorker:
         if result.rows_written:
             session.state.publish(table, result.version, now=now)
             counters.last_write_at = now
-        self._after_apply(session, backend, batch, result)
+        self._after_apply(session, backend, batch, result, manager)
         return result
 
     def _after_apply(
@@ -1073,6 +1086,7 @@ class IndexWorker:
         backend: LanceBackend,
         batch: WriteBatch,
         result: BatchResult,
+        manager: Any,
     ) -> None:
         # The hook may write to LanceDB too, after a write that may have
         # used up the lease: checked again. Too little left aborts the tick
@@ -1080,14 +1094,26 @@ class IndexWorker:
         # still has to follow the documents; the next tick writes the same
         # generations again and calls it then.
         self._check_write_time(self.clock())
+        savepoint = manager.savepoint()
         try:
             session.after_apply(backend, batch, result)
         except ConflictError:
             raise
         except Exception as exc:
-            # A bug in the hook: the keyword writes go on (spec 02 15).
+            # A bug in the hook: the keyword writes go on (spec 02 15). What
+            # it wrote before failing is undone, not committed half-done,
+            # and the session is told, to have its derived data checked
+            # again later.
+            savepoint.rollback()
             logger.exception("the site's after_apply failed")
             self._counters.last_error = type(exc).__name__
+            try:
+                session.after_apply_failed(exc)
+            except ConflictError:
+                raise
+            except Exception as again:
+                logger.exception("the site's after_apply_failed failed")
+                self._counters.last_error = type(again).__name__
 
     def _sweep(
         self,

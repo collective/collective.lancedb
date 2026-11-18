@@ -93,6 +93,11 @@ class Session:
         if self.on_apply is not None:
             self.on_apply(self, backend, batch, result)
 
+    def after_apply_failed(self, error: BaseException) -> None:
+        self.calls.append(f"after_apply_failed:{type(error).__name__}")
+        failed = self.site.get("apply_failed", ())
+        self.site["apply_failed"] = (*failed, type(error).__name__)
+
     def upkeep_settings(self) -> UpkeepSettings:
         settings: UpkeepSettings = (
             self.site.get("upkeep") or self.upkeep or UpkeepSettings()
