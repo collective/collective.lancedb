@@ -319,3 +319,43 @@ def test_the_status_page_opens_while_the_store_does_not_match(
         browser = site.status()
     assert browser.headers["status"].startswith("200")
     assert "store_id_mismatch" in browser.contents
+
+
+@pytest.mark.parametrize(
+    ("patched", "reason"),
+    [
+        ("is_network_filesystem", "network_filesystem"),
+        ("probe_writable", "not_writable"),
+    ],
+)
+def test_refused_while_the_worker_is_stopped_for_another_reason(
+    world: World, monkeypatch: pytest.MonkeyPatch, patched: str, reason: str
+) -> None:
+    # Binding a new store would set every site to not built, and a worker
+    # that cannot write for another reason would never build them.
+    from collective.lancedb import store
+
+    break_store(world, "store_id_mismatch")
+    if patched == "is_network_filesystem":
+        monkeypatch.setattr(store, patched, lambda fstype: True)
+    else:
+        monkeypatch.setattr(store, patched, lambda path: False)
+    worker = world.restart()
+    worker.tick()
+    assert worker.status().blocked_reason == reason
+    before = world.binding()
+    with pytest.raises(StoreBindRefused) as refused:
+        world.recover("new")
+    assert refused.value.reason == "worker_blocked"
+    assert world.binding() == before
+    marker = world.build_marker()
+    assert isinstance(marker, Marker) and marker.state == READY
+    assert lease.read(world.db) is None
+
+
+def test_store_reasons_are_the_store_checks_that_block() -> None:
+    from collective.lancedb.indexing.plone import STORE_REASONS
+    from collective.lancedb.store import StoreCheck
+
+    blocking = set(StoreCheck) - {StoreCheck.OK, StoreCheck.UNBOUND_EMPTY}
+    assert {check.value for check in blocking} == STORE_REASONS

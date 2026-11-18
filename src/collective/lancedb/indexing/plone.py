@@ -488,6 +488,15 @@ def bind_new_store(site: Any, db: Any, settings: Any) -> Any:
 
 #: The modes of ``recover_store``.
 RECOVERY_MODES = ("new", "adopt")
+#: Why a worker does not write that binding the store again mends.
+STORE_REASONS = frozenset(
+    {
+        "store_id_mismatch",
+        "store_marker_missing",
+        "store_unbound_nonempty",
+        "store_marker_without_binding",
+    }
+)
 
 
 def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
@@ -507,7 +516,8 @@ def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
     build started over for ``new``) is written and committed in it.
 
     ``StoreBindRefused`` with its reason: ``not_writer``, ``no_worker``,
-    ``store_ok`` (``adopt`` on a matching store), ``lease_held``,
+    ``worker_blocked`` (the worker does not write for a reason other than
+    the store's), ``store_ok`` (``adopt`` on a matching store), ``lease_held``,
     ``not_bound``, ``conflict`` (the binding's commit failed: the lease is
     kept, so pressing again in this process works; after a restart, once
     the lease expired).
@@ -531,6 +541,12 @@ def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
     worker = current_worker()
     if worker is None:
         raise StoreBindRefused("no_worker")
+    blocked = worker.status().blocked_reason
+    if blocked is not None and blocked not in STORE_REASONS:
+        # The worker cannot write for another reason (a network file
+        # system, a directory it cannot write, ...): binding would leave
+        # every site's build waiting for a worker that never writes.
+        raise StoreBindRefused("worker_blocked")
     if mode == "adopt" and check_store(db, settings).check is StoreCheck.OK:
         raise StoreBindRefused("store_ok")
     # The lease first, committed on its own: the one way to hold it while
