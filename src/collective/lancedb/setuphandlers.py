@@ -42,18 +42,13 @@ def post_install(context: Any) -> None:
 
 
 def _create_vector_state(site: Any) -> None:
-    """The state of the site's chunks (spec 09 6.2), when it is missing.
+    """The state of the site's chunks (spec 09 6.2), kept when it is there.
 
-    It needs neither the extra nor the setting: documents written before
-    vector search is turned on are noted in it once it was turned on once.
+    It needs neither the extra nor the setting.
     """
-    from zope.annotation.interfaces import IAnnotations
+    from collective.lancedb.vector.state import ensure_record
 
-    from collective.lancedb.vector import state
-
-    annotations = IAnnotations(site)
-    if state.KEY not in annotations:
-        annotations[state.KEY] = state.new_record()
+    ensure_record(site)
 
 
 def uninstall(context: Any) -> None:
@@ -66,7 +61,7 @@ def uninstall(context: Any) -> None:
     from collective.lancedb.indexing.outbox import OUTBOX_KEY
     from collective.lancedb.indexing.state import WRITER_STATE_KEY
     from collective.lancedb.maintenance.manifest import remove_mappings
-    from collective.lancedb.vector.state import KEY as VECTOR_STATE_KEY
+    from collective.lancedb.vector.state import remove_record
 
     site = _site(context)
     restore_plain_index(site)
@@ -74,4 +69,4 @@ def uninstall(context: Any) -> None:
     annotations.pop(OUTBOX_KEY, None)
     annotations.pop(WRITER_STATE_KEY, None)
     remove_mappings(site)
-    annotations.pop(VECTOR_STATE_KEY, None)
+    remove_record(site)
