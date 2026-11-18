@@ -203,3 +203,12 @@ def test_chunks_handle_is_refreshed_before_the_search(
     with pytest.raises(SearchUnavailable):
         searching.search("search -index", "vector")
     assert calls == []
+
+
+def test_a_search_loads_the_model_itself(searching: Searching) -> None:
+    # The first vector search of a process that only searches finds the
+    # model not loaded, and loads it from the local files.
+    searching.site.search_model.engine_state = "not_loaded"
+    ranked = searching.search("search", "vector")
+    assert len(ranked.hits) == 3
+    assert searching.site.search_model.engine_state == "loaded"

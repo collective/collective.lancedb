@@ -128,18 +128,21 @@ def vector_text(node: TextQuery) -> str:
 # -- a site: may it answer? ---------------------------------------------------------
 
 
-def search_unavailable_reason(site: Any) -> str | None:
+def search_unavailable_reason(site: Any, *, load: bool = False) -> str | None:
     """Why ``site`` cannot answer a vector or hybrid search now; None when
     it can.
 
-    Only searches ask this. Nothing is written, in the ZODB or elsewhere;
-    the model is loaded if it is not, from local files only.
+    Nothing is written, in the ZODB or elsewhere. By default the model is
+    not loaded either: a model that is not loaded yet is reported as
+    ``embedding_unavailable``, so that asking is cheap (the status page).
+    With ``load=True`` it is loaded when it is not, from local files only,
+    which can take long; a search does that.
     """
-    reason, _ = search_provider(site)
+    reason, _ = search_provider(site, load=load)
     return reason
 
 
-def search_provider(site: Any) -> tuple[str | None, Any]:
+def search_provider(site: Any, *, load: bool = False) -> tuple[str | None, Any]:
     """(reason, provider): the reason as ``search_unavailable_reason`` gives
     it, and with no reason the loaded provider to embed the query with.
 
@@ -180,6 +183,8 @@ def search_provider(site: Any) -> tuple[str | None, Any]:
         # another thread has in progress.
         provider = shared_provider(model_id, allow_download=False)
         if provider.state() != "loaded":
+            if not load:
+                return reasons.EMBEDDING_UNAVAILABLE, None
             provider.preload()
     except EmbeddingUnavailable as exc:
         return exc.reason, None
@@ -337,7 +342,8 @@ def ranked_hits(
     if has_negation(parsed.node):
         raise refuse(reasons.UNSUPPORTED_SYNTAX)
     site = aq_parent(aq_inner(catalog))
-    reason, provider = search_provider(site)
+    # The search loads the model if this process has not yet.
+    reason, provider = search_provider(site, load=True)
     if reason is not None:
         raise refuse(reason)
     chunks = chunks_table_name(handle.site_id)
