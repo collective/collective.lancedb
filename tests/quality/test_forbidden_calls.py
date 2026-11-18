@@ -75,6 +75,11 @@ RESTRICTED: dict[str, set[str]] = {
     "to_lance": _MAINTENANCE,
     # Searches reach LanceDB through the gate that checks the index's state.
     "open_for_search": {"collective.lancedb.site", "collective.lancedb.catalog.gate"},
+    # The chunks table's read handle (spec 09 11.2): vector search only.
+    "refresh_extra_table": {
+        "collective.lancedb.site",
+        "collective.lancedb.vector.service",
+    },
     # The process's backend: the worker, the search entrance, and the two
     # maintenance modules that read the table's state or check a table.
     "get_backend": {

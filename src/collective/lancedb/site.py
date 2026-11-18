@@ -64,6 +64,23 @@ def open_for_search(site: Any, *, now: float | None = None) -> SearchHandle:
     return SearchHandle(backend, table, site_id_of(site), freshness)
 
 
+def refresh_extra_table(
+    handle: SearchHandle, table: TableName, *, now: float | None = None
+) -> Freshness:
+    """Bring this process's read handle of another table of the site up to
+    date: the chunks table of vector search (spec 09 6.5).
+
+    The writer publishes no version of it, so the handle is swapped by time
+    alone. Raises ``TableMissing`` when the table is not there; it is never
+    created here.
+    """
+    from collective.lancedb.backend.shared import freshness_tracker
+
+    return freshness_tracker().ensure_fresh(
+        handle.backend, table, None, now=time.time() if now is None else now
+    )
+
+
 def _check_writer_pair(root: Any) -> None:
     """Warn once when the writer bound the store with another lancedb and
     pylance pair than this process has: hosts with different pairs open the
