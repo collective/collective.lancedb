@@ -91,3 +91,25 @@ def test_missing_extra_table_is_not_created(backend: FakeBackend) -> None:
     with pytest.raises(TableMissing):
         refresh_extra_table(handle_of(backend), other, now=100.0)
     assert not backend.table_exists(other)
+
+
+def test_extra_table_is_taken_up_every_30_seconds_only(backend: FakeBackend) -> None:
+    # The writer publishes no version of it: checking at every search would
+    # cost readers a version check each second (spec 09 6.5).
+    chunks = chunks_table_name(SITE)
+    calls = counting(backend)
+    first = refresh_extra_table(handle_of(backend), chunks, now=100.0)
+    for later in (101.0, 102.5, 129.9):
+        assert refresh_extra_table(handle_of(backend), chunks, now=later) == first
+    assert calls == [chunks]
+    refresh_extra_table(handle_of(backend), chunks, now=130.0)
+    assert calls == [chunks, chunks]
+
+
+def test_missing_extra_table_is_looked_for_again_at_once(backend: FakeBackend) -> None:
+    chunks = chunks_table_name("/other")
+    with pytest.raises(TableMissing):
+        refresh_extra_table(handle_of(backend), chunks, now=100.0)
+    backend.ensure_chunks_table(chunks, 4)
+    found = refresh_extra_table(handle_of(backend), chunks, now=101.0)
+    assert found.opened == backend.version(chunks)
