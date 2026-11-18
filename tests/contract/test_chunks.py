@@ -248,6 +248,7 @@ def test_replace_chunk_sets_replaces_and_removes_leftovers(
         ],
     )
     assert first.rows_written == 6
+    assert first.rows_removed == 0
     assert first.skipped_stale == ()
     assert first.skipped_missing == ()
     assert backend.count_chunks(chunks) == 6
@@ -260,6 +261,8 @@ def test_replace_chunk_sets_replaces_and_removes_leftovers(
     # the new ones not yet there.
     assert second.version == first.version + 1
     assert second.rows_written == 1
+    # The two chunks the new set no longer has.
+    assert second.rows_removed == 2
     assert backend.count_chunks(chunks) == 4
     found = {(hit.uid, hit.chunk_index): hit for hit in hits(harness, chunks)}
     assert set(found) == {("u1", 0), ("u2", 0), ("u3", 0), ("u3", 1)}
@@ -335,7 +338,9 @@ def test_replace_chunk_sets_reports_missing_document(harness: Any, chunks: Any) 
     )
     assert result.skipped_missing == ("u1", "never")
     assert result.rows_written == 0
-    # Chunks of a deleted document are removed, not written.
+    # Chunks of a deleted document are removed, not written; a document
+    # that never had any loses none.
+    assert result.rows_removed == 1
     assert keys(hits(harness, chunks)) == [("u2", 0)]
 
 
@@ -351,8 +356,13 @@ def test_empty_chunk_set_deletes(harness: Any, chunks: Any) -> None:
         chunks, harness.table, [ChunkSet("u1", harness.gen(1), ())]
     )
     assert result.rows_written == 0
+    assert result.rows_removed == 2
     assert result.skipped_missing == ()
     assert keys(hits(harness, chunks)) == [("u2", 0)]
+    again = backend.replace_chunk_sets(
+        chunks, harness.table, [ChunkSet("u1", harness.gen(1), ())]
+    )
+    assert (again.rows_written, again.rows_removed) == (0, 0)
     assert backend.chunk_generations(chunks, ["u1"]) == {}
 
 

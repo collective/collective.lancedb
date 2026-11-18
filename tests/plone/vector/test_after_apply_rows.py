@@ -160,3 +160,73 @@ def test_failed_write_reports_what_was_written_before(
     assert dict(written) == {ready.chunks: rows}
     state = state_of(ready.portal)
     assert state is not None and state.missed
+
+
+def settle(site: Site) -> dict[Any, int]:
+    """Tick until nothing moves; the rows the ticks reported, by table."""
+    total: dict[Any, int] = {}
+    for _ in range(20):
+        report = site.tick()
+        for table, rows in report.written.items():
+            total[table] = total.get(table, 0) + rows
+        if not report.progressed:
+            return total
+    raise AssertionError("the ticks did not settle")
+
+
+def test_tick_reports_the_rows_of_a_document_that_is_gone(ready: Site) -> None:
+    # The hook failed for a deletion: the uid waits, and the tick removes
+    # the chunks. Removing them is a write to the table like any other.
+    rows = rows_of(ready, "long")
+    batch = WriteBatch(
+        deletes=(Tombstone(ready.site_id, "long", gen(2)),), indexed_at=NOW
+    )
+    result = ready.backend.apply(ready.documents, batch)
+    vectorize.mark_missed(ready.portal, RuntimeError("x"), batch, result)
+    assert settle(ready) == {ready.chunks: rows}
+    assert rows_of(ready, "long") == 0
+
+
+def test_tick_reports_the_chunks_a_shorter_body_no_longer_has(ready: Site) -> None:
+    rows = rows_of(ready, "long")
+    ready.write(ready.doc("long", 2, "short now"))
+    # One row written, the others removed.
+    assert settle(ready) == {ready.chunks: rows}
+    assert rows_of(ready, "long") == 1
+
+
+def test_tick_reports_nothing_for_a_gone_document_without_chunks(ready: Site) -> None:
+    state = state_of(ready.portal)
+    assert state is not None
+    state.add_pending("never")
+    assert settle(ready) == {}
+    assert len(state.pending) == 0
+
+
+def test_tick_reports_removed_rows_when_writing_set_by_set(
+    ready: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The write of several sets at once fails: the tick writes them one by
+    # one, and still reports what each removed.
+    rows = rows_of(ready, "long")
+    batch = WriteBatch(
+        deletes=(
+            Tombstone(ready.site_id, "long", gen(2)),
+            Tombstone(ready.site_id, "b", gen(2)),
+        ),
+        indexed_at=NOW,
+    )
+    result = ready.backend.apply(ready.documents, batch)
+    vectorize.mark_missed(ready.portal, RuntimeError("x"), batch, result)
+    real = ready.backend.replace_chunk_sets
+    calls: list[int] = []
+
+    def one_at_a_time(table: Any, documents: Any, items: Any) -> Any:
+        calls.append(len(items))
+        if len(items) > 1:
+            raise RuntimeError("too many at once")
+        return real(table, documents, items)
+
+    monkeypatch.setattr(ready.backend, "replace_chunk_sets", one_at_a_time)
+    assert settle(ready) == {ready.chunks: rows + 1}
+    assert calls[:3] == [2, 1, 1]

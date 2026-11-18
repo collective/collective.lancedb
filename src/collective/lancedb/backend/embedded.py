@@ -672,6 +672,7 @@ class EmbeddedBackend:
                 for row in rows:
                     current.setdefault(row["uid"], []).append(row)
             plan = plan_chunk_sets(items, current, dimension)
+            removed = 0
             try:
                 if plan.replaced:
                     # One merge: rows with the same key are replaced, new ones
@@ -679,13 +680,14 @@ class EmbeddedBackend:
                     # A delete followed by an add would leave a document
                     # without chunks if the add never happened.
                     data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
-                    (
+                    merged = (
                         handle.merge_insert(CHUNK_KEY)
                         .when_matched_update_all()
                         .when_not_matched_insert_all()
                         .when_not_matched_by_source_delete(_uid_clause(plan.replaced))
                         .execute(data)
                     )
+                    removed = int(merged.num_deleted_rows)
                     self._swap(table)
                 version = int(handle.version)
             except BackendError:
@@ -695,6 +697,7 @@ class EmbeddedBackend:
                     f"write to {table} failed ({type(exc).__name__})"
                 ) from exc
         return ChunkSetsResult(
+            rows_removed=removed,
             rows_written=len(plan.rows),
             version=version,
             skipped_stale=plan.skipped_stale,

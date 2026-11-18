@@ -270,6 +270,9 @@ class ChunkSetsResult:
     #: uids without a document row, or with a tombstone: their chunks were
     #: removed.
     skipped_missing: tuple[str, ...]
+    #: Rows the call removed: chunks of documents that are gone, and chunks
+    #: a new set no longer has. A write to the table like the rows written.
+    rows_removed: int = 0
 
 
 @dataclass(frozen=True)

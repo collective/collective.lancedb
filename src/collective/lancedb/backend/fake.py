@@ -349,13 +349,22 @@ class FakeBackend:
             plan = plan_chunk_sets(
                 items, self._table(documents).by_uid(uids), dimension
             )
+            removed = 0
             if plan.replaced:
                 replaced = set(plan.replaced)
+                kept = {(row["uid"], row["chunk_index"]) for row in plan.rows}
+                removed = sum(
+                    1
+                    for row in state.rows
+                    if row["uid"] in replaced
+                    and (row["uid"], row["chunk_index"]) not in kept
+                )
                 state.rows = [row for row in state.rows if row["uid"] not in replaced]
                 state.rows.extend(plan.rows)
                 state.version += 1
                 state.unindexed += len(plan.rows)
             return ChunkSetsResult(
+                rows_removed=removed,
                 rows_written=len(plan.rows),
                 version=state.version,
                 skipped_stale=plan.skipped_stale,

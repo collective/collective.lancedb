@@ -93,7 +93,7 @@ class VectorizeReport:
     #: The state changed (absent to building, building to ready, or a
     #: rescan started).
     state_changed: bool = False
-    #: Rows written to the chunks table: {table: rows}.
+    #: Rows written to or removed from the chunks table: {table: rows}.
     written: Mapping[TableName, int] = field(default_factory=dict)
     #: The result (ok, detail) of the second step of a rebuild, when this
     #: tick ran it or found it waiting; None otherwise. For whoever records
@@ -625,8 +625,9 @@ def _write(
 ) -> tuple[set[str], int, set[str]]:
     """Write the chunk sets in one commit; set by set if that fails.
 
-    Returns the uids whose set was stale, the rows written and the uids
-    whose write failed.
+    Returns the uids whose set was stale, the rows written or removed and
+    the uids whose write failed. Removed rows count like written ones: the
+    table changed, and its upkeep is counted by them.
     """
     try:
         result = backend.replace_chunk_sets(context.chunks, context.documents, sets)
@@ -647,9 +648,13 @@ def _write(
                 unwritten.add(one.uid)
             else:
                 stale.update(single.skipped_stale)
-                rows += single.rows_written
+                rows += single.rows_written + single.rows_removed
         return stale, rows, unwritten
-    return set(result.skipped_stale), result.rows_written, set()
+    return (
+        set(result.skipped_stale),
+        result.rows_written + result.rows_removed,
+        set(),
+    )
 
 
 # -- rebuilding the chunks table ----------------------------------------------------
