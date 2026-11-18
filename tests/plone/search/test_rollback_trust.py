@@ -1,0 +1,123 @@
+"""A rollback must not let an old private text out (spec 08-F2).
+
+The steps are those of the probe that found it, unchanged: a private text A
+is indexed and a rebuild switches tables (the previous table keeps A); the
+document is edited to B and the worker writes it; the rollback takes the
+table with A back; a new user is granted Reader and the worker runs; the
+user searches over HTTP. The probe's assertions showed A in the snippet;
+here they are the safe side: while the rows are distrusted A is never
+shown and the grant is written with the text B, and after a whole build
+the snippet shows B. On the fake backend and on LanceDB.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+import transaction
+
+from collective.lancedb.indexing.outbox import get_outbox
+from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.maintenance import actions
+from collective.lancedb.maintenance import manifest
+from collective.lancedb.maintenance import rebuild
+
+from .test_body_version_binding import NEW
+from .test_body_version_binding import SECRET
+from .test_body_version_binding import World
+from .test_body_version_binding import item_of
+from .test_body_version_binding import no_secret
+from .test_body_version_binding import world  # noqa: F401
+
+pytestmark = [
+    pytest.mark.plone,
+    pytest.mark.filterwarnings(
+        "ignore:Use method is_structural_folder:DeprecationWarning"
+    ),
+]
+
+
+def roll_back_then_grant(world: World) -> None:  # noqa: F811
+    """The probe's steps 1 to 4, as they were run."""
+    # 1. A is indexed; a rebuild switches tables, the previous one keeps A.
+    old = manifest.active_table(world.portal)
+    rebuild.start(world.portal, now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if manifest.active_table(world.portal) != old:
+            break
+    assert manifest.active_table(world.portal) != old
+    # 2. The document is edited to B, and the worker writes it.
+    world.edit_text("<p>The public plans</p>")
+    world.drain()
+    assert not world.unsettled()
+    assert SECRET not in json.dumps(world.search(NEW))
+    # 3. The rollback takes the table with A back.
+    transaction.begin()
+    rebuild.rollback(
+        world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
+    )
+    transaction.commit()
+    assert manifest.active_table(world.portal) == old
+    # In the same commit: the rows are not trusted (the probe saw False).
+    assert get_outbox(world.portal).rows_untrusted()
+    # 4. The user is granted Reader, and the worker runs.
+    world.grant(NEW)
+    world.drain()
+
+
+def test_rollback_then_grant_shows_no_old_text(world: World) -> None:  # noqa: F811
+    roll_back_then_grant(world)
+    # 5. The user searches.
+    response = world.search(NEW)
+    item = item_of(world, response)
+    assert item is not None  # the user may see the document now
+    no_secret(world, response)
+    assert get_outbox(world.portal).rows_untrusted()
+    # Write side: the grant was written with the text, not onto A.
+    rows = world.rows_for(NEW)
+    assert rows, "the grant reached the row"
+    assert SECRET not in json.dumps({uid: row.body for uid, row in rows.items()})
+    assert all("public" in row.body for row in rows.values())
+
+
+def test_after_a_whole_build_the_current_text_is_shown(world: World) -> None:  # noqa: F811
+    roll_back_then_grant(world)
+    # The administrator indexes every document again, to the end.
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if get_outbox(world.portal).build_progress() is None:
+            break
+    world.drain()
+    assert not get_outbox(world.portal).rows_untrusted()
+    response = world.search(NEW)
+    assert SECRET not in json.dumps(response)
+    item = item_of(world, response)
+    assert item is not None
+    assert item["snippet"] is not None, item["snippet_unavailable"]
+    assert "public" in item["snippet"]["text"]
+
+
+def test_rollback_is_refused_while_a_build_runs(world: World) -> None:  # noqa: F811
+    old = manifest.active_table(world.portal)
+    rebuild.start(world.portal, now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if manifest.active_table(world.portal) != old:
+            break
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    with pytest.raises(actions.ActionRefused, match="being built"):
+        actions.run(world.portal, "rollback", now=time.time())
+    transaction.abort()
+    assert manifest.active_table(world.portal) != old
+    assert not get_outbox(world.portal).rows_untrusted()

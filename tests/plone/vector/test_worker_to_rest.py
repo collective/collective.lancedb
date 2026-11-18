@@ -10,6 +10,7 @@ still says chunks_not_built; a query that is too long changes no state.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlencode
@@ -290,3 +291,46 @@ def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
         code, found = flow.rest("doc07 harbor", mode, anonymous=True)
         assert code == 200, found
         assert "doc07" not in flow.ids(found)
+
+
+def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> None:
+    """08-F2: comparing the vectors with the rows taken back says nothing
+    about the rows' text; the snippets stay hidden until a whole build."""
+    from collective.lancedb.indexing.outbox import get_outbox
+    from collective.lancedb.indexing.state import ensure_writer_state
+    from collective.lancedb.maintenance import actions
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.maintenance import rebuild
+
+    until_ready(flow)
+    portal = flow.portal
+    old = manifest.active_table(portal)
+    rebuild.start(portal, now=1.0)
+    transaction.commit()
+    for _ in range(60):
+        flow.tick()
+        if manifest.active_table(portal) != old:
+            break
+    assert manifest.active_table(portal) != old
+    for _ in range(10):
+        flow.tick()
+    rebuild.rollback(
+        portal, flow.world.backend, ensure_writer_state(portal), now=time.time()
+    )
+    transaction.commit()
+    flow.tick()
+    assert flow.state().state == "building"  # the vectors are checked again
+    assert until_ready(flow)[-1] == "ready"
+    assert get_outbox(portal).rows_untrusted()
+    code, found = flow.rest("doc03 harbor", "keyword")
+    assert code == 200
+    assert found["items"]
+    assert all(item["snippet"] is None for item in found["items"])
+    # A whole build ends it.
+    actions.run(portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(80):
+        flow.tick()
+        if get_outbox(portal).build_progress() is None:
+            break
+    assert not get_outbox(portal).rows_untrusted()

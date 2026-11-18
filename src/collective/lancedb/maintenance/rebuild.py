@@ -181,6 +181,21 @@ def check_rollback(site: Any) -> None:
         raise RebuildRefused("no_previous")
     if _record(site).get("seq"):
         raise RebuildRefused("rebuild_in_progress")
+    outbox = _outbox(site)
+    progress = outbox.build_progress()
+    if progress is not None and progress.error is None:
+        # Its rows so far went to the other table, and its end would trust
+        # the rows taken back (spec 08-F2): wait for it, then go back.
+        raise RebuildRefused("build_running")
+
+
+def _outbox(site: Any) -> Any:
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    outbox = get_outbox(site)
+    if outbox is None:
+        raise manifest.ManifestMissing("the outbox is made at install")
+    return outbox
 
 
 def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
@@ -205,6 +220,10 @@ def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
     # The rows went back to older generations: what was derived from the
     # newer ones (the chunks of vector search) is checked against them again.
     state.bump_epoch()
+    # Their text is older than the documents, and a later grant must not
+    # show it: ACL changes are written with the text and no text is shown
+    # until a whole build started afterwards ends (spec 08-F2).
+    _outbox(site).distrust_rows(now=int(now * 1_000_000))
     return record.previous
 
 

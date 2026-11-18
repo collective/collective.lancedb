@@ -132,6 +132,9 @@ def writer(tmp_path: Any) -> Iterator[None]:
 
 @pytest.fixture
 def rig(site: Any, marker: list[Any], writer: None) -> Rig:
+    from collective.lancedb.indexing.outbox import ensure_outbox
+
+    ensure_outbox(site)
     found = Rig(site, FakeBackend())
     manifest.record_first_build(site)
     found.write(found.active, *(found.record(f"u{i:03d}") for i in range(7)))
@@ -704,3 +707,65 @@ def test_failed_rebuild_does_not_progress(
     rebuild.start(rig.site, now=NOW)
     assert rig.run().progressed  # the failure is recorded once
     assert not rig.advance().progressed
+
+
+# -- rows distrusted after a rollback (spec 08-F2) -----------------------------
+
+
+def test_rollback_distrusts_the_rows_in_the_same_transaction(rig: Rig) -> None:
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    outbox = get_outbox(rig.site)
+    assert outbox is not None
+    assert not outbox.rows_untrusted()
+    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
+    assert outbox.rows_untrusted()
+    # Going forward again takes back a table without the edits either.
+    outbox.request_build(now=int((NOW + 11) * 1_000_000))
+    outbox.finish_build()
+    assert not outbox.rows_untrusted()
+    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
+    assert outbox.rows_untrusted()
+
+
+def test_rollback_refused_while_a_build_runs(rig: Rig) -> None:
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    outbox = get_outbox(rig.site)
+    assert outbox is not None
+    outbox.request_build(now=int(NOW * 1_000_000))
+    before = manifest.read(rig.site)
+    published = rig.state.published()
+    epoch = rig.state.epoch
+    with pytest.raises(rebuild.RebuildRefused) as refused:
+        rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
+    assert refused.value.reason == "build_running"
+    # Refused before anything was written.
+    assert manifest.read(rig.site) == before
+    assert rig.state.published() == published
+    assert rig.state.epoch == epoch
+    assert not outbox.rows_untrusted()
+    # A build stopped by an error is not running: the rollback goes on.
+    outbox.fail_build("BackendWriteError")
+    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
+    assert outbox.rows_untrusted()
+
+
+def test_rollback_without_an_outbox_is_refused_as_missing_records(
+    rig: Rig,
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.indexing.outbox import OUTBOX_KEY
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    del IAnnotations(rig.site)[OUTBOX_KEY]
+    before = manifest.read(rig.site)
+    with pytest.raises(manifest.ManifestMissing):
+        rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
+    assert manifest.read(rig.site) == before

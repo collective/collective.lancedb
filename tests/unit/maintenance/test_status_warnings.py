@@ -107,3 +107,20 @@ def test_no_held_note_when_writing(value: object) -> None:
     from collective.lancedb.maintenance.status import held_note
 
     assert held_note(value) == ""
+
+
+def test_distrusted_rows_ask_for_a_whole_build(site: Any) -> None:
+    """08-F2: after a rollback the page asks the administrator to index
+    every document again, until a whole build has ended."""
+    from collective.lancedb.indexing.outbox import ensure_outbox
+
+    outbox = ensure_outbox(site)
+    collector = status._Collector(site, 0.0)
+    status._zodb_items(collector)
+    assert "rows_distrusted" not in collector.warnings
+    assert collector.values["outbox"]["rows_distrusted"] is False
+    outbox.distrust_rows(now=1)
+    collector = status._Collector(site, 0.0)
+    status._zodb_items(collector)
+    assert "rows_distrusted" in collector.warnings
+    assert collector.values["outbox"]["rows_distrusted"] is True

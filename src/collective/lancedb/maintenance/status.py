@@ -49,6 +49,7 @@ WARNINGS: frozenset[str] = frozenset(
         "composite_index_hides_acl",
         "index_not_replaced",
         "role_none",
+        "rows_distrusted",
         # Vector search (spec 09 9.2).
         "vector_not_installed",
         "embedding_threads_not_set",
@@ -204,6 +205,10 @@ def _zodb_items(c: _Collector) -> None:
             c.warn("outbox_dead")
         progress = outbox.build_progress()
         stats["build"] = None if progress is None else plain(progress)
+        # After a rollback: no text is shown until a whole build has ended.
+        stats["rows_distrusted"] = outbox.rows_distrusted_at is not None
+        if stats["rows_distrusted"]:
+            c.warn("rows_distrusted")
         return stats
 
     def read_index_type() -> object:

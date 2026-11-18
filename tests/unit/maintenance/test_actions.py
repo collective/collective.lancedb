@@ -118,9 +118,11 @@ def test_rollback_uses_the_process_backend(
 ) -> None:
     from collective.lancedb.backend import shared
     from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.indexing.outbox import ensure_outbox
     from collective.lancedb.indexing.state import get_writer_state
     from collective.lancedb.maintenance import manifest
 
+    ensure_outbox(site)  # made at install
     backend = FakeBackend()
     monkeypatch.setattr(shared, "get_backend", lambda root: backend)
     monkeypatch.setattr(

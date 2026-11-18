@@ -265,6 +265,9 @@ again, it embeds the documents that waited, without starting over.
     the number of documents divided by 500 rounds, plus the rounds needed
     to embed the documents edited since the switch. Seconds per round
     were not measured.
+  - No snippet is shown until **Index every document again** has ended
+    (the warning `rows_distrusted`; the vectors being compared again do
+    not end it).
   - **Run Index every document again only after `vector.state` is `ready`
     again.** It writes every document, and each written document waits to
     be embedded; started during the comparison, it makes every document

@@ -117,6 +117,7 @@ _REFUSALS = {
     "no_previous": "there is no previous table",
     "rebuild_in_progress": "a rebuild was started: discard it first",
     "previous_table_missing": "the previous table no longer exists",
+    "build_running": ("the index is being built: go back once the build is done"),
 }
 
 
