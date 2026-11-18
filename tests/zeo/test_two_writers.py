@@ -62,6 +62,17 @@ class Cluster:
     def holding(self, name: str) -> list[float]:
         return [line["t"] for line in self.lines(name) if line.get("holds")]
 
+    def leases(self, name: str) -> list[tuple[float, float]]:
+        """The leases the process took, as (acquired_at, until): one per
+        taking, until its last extension that the reporter saw."""
+        found: dict[float, float] = {}
+        for line in self.lines(name):
+            taken = line.get("lease")
+            if taken:
+                start = taken["acquired_at"]
+                found[start] = max(found.get(start, taken["until"]), taken["until"])
+        return sorted(found.items())
+
     def wait_until(self, condition: Any, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -197,12 +208,29 @@ def test_only_one_process_holds_the_lease(short_lease: Cluster) -> None:
     cluster.start("a")
     cluster.start("b")
     time.sleep(20)
-    a, b = cluster.holding("a"), cluster.holding("b")
-    assert a or b
-    # A process that holds the lease logs it after every tick (about every
-    # 0.2 s); the other one never logs holding within that time.
-    for t in a:
-        assert not any(abs(t - u) < 0.25 for u in b), t
+    assert cluster.holding("a") or cluster.holding("b")
+    assert_leases_apart(cluster.leases("a"), cluster.leases("b"))
+
+
+def assert_leases_apart(
+    a: list[tuple[float, float]], b: list[tuple[float, float]]
+) -> None:
+    """No lease of one process overlaps a lease of the other.
+
+    The lease is taken over only strictly after it expired, so one starts
+    after the other ends, with no margin. (A lease given back on SIGTERM
+    ends earlier than its record says: not for tests that stop a writer.)
+    Not holds_lease: that is only whether a process keeps a lease in
+    memory, and a process whose worker thread is stopped (a loaded machine)
+    keeps saying so after the expiry, until its next tick finds the lease
+    taken.
+    """
+    for a_start, a_until in a:
+        for b_start, b_until in b:
+            assert a_until < b_start or b_until < a_start, (
+                (a_start, a_until),
+                (b_start, b_until),
+            )
 
 
 def test_sigterm_hands_over_without_waiting_ttl(long_lease: Cluster) -> None:
@@ -431,3 +459,28 @@ def report_scan(cluster: Cluster) -> str:
         db.close()
     tails = {name: cluster.lines(name)[-5:] for name in cluster.processes}
     return f"lease={held} tails={tails}"
+
+
+def test_a_stalled_holder_is_taken_over(short_lease: Cluster) -> None:
+    # As on a loaded machine: a's worker thread does not run for two
+    # lifetimes of the lease, while its reporter still says it holds one.
+    cluster = short_lease
+    cluster.start("a", mode="stall")
+    assert cluster.wait_until(lambda: cluster.holding("a"), 30)
+    cluster.start("b")
+
+    def stall_ended() -> bool:
+        return any(line.get("event") == "stall_end" for line in cluster.lines("a"))
+
+    assert cluster.wait_until(stall_ended, 30)
+    # a's next tick finds the lease taken and lets it go.
+    assert cluster.wait_until(lambda: not cluster.lines("a")[-1].get("holds"), 10)
+    a, b = cluster.leases("a"), cluster.leases("b")
+    assert a and b, (a, b)
+    # b took the lease while a was stopped: after it expired, not before.
+    stalled = next(
+        line["t"] for line in cluster.lines("a") if line.get("event") == "stall_start"
+    )
+    assert stalled < b[0][0]
+    assert a[0][1] < b[0][0]
+    assert_leases_apart(a, b)

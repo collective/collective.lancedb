@@ -6,10 +6,13 @@ the worker against a real LanceDB directory until SIGTERM.
 By default the worker ticks in its own thread, as in Zope; with ``main``
 the loop runs on the main thread, as in a script; ``slow-scan`` is the
 thread mode with a duplicate scan that takes three times the lease's
-lifetime (it logs when the scan starts and ends). Every 0.1 s a reporter
-thread appends one JSON line: the time, whether the worker holds the lease,
-and how many rows it wrote so far. The SIGTERM handler is the one the
-product installs.
+lifetime (it logs when the scan starts and ends); ``stall`` is the thread
+mode with the worker's thread stopped once for twice the lease's lifetime
+after its first tick holding the lease, as a process starved of CPU would
+be (it logs when the stall starts and ends). Every 0.1 s a reporter thread
+appends one JSON line: the time, whether the worker holds the lease, the
+lease it took last (when it took it and until when), and how many rows it
+wrote so far. The SIGTERM handler is the one the product installs.
 """
 
 from __future__ import annotations
@@ -102,11 +105,18 @@ class Session:
 
         return UpkeepSettings()
 
+    after_commit_hook: Any = None
+
     def after_commit(self, backend: Any, state: Any, **kwargs: Any) -> bool:
+        if self.after_commit_hook is not None:
+            self.after_commit_hook()
         return False
 
 
 class Sites:
+    def __init__(self, after_commit_hook: Any = None) -> None:
+        self.after_commit_hook = after_commit_hook
+
     def site_ids(self, connection: Any) -> list[str]:
         return sorted(connection.root()["sites"])
 
@@ -119,7 +129,25 @@ class Sites:
             site["outbox"],
             site["state"],
             site["docs"],
+            self.after_commit_hook,
         )
+
+
+class StallOnce:
+    """Stop the calling thread (the worker's) once, for ``seconds``."""
+
+    def __init__(self, seconds: float, write: Any) -> None:
+        self.seconds = seconds
+        self.write = write
+        self.done = False
+
+    def __call__(self) -> None:
+        if self.done:
+            return
+        self.done = True
+        self.write({"event": "stall_start"})
+        time.sleep(self.seconds)
+        self.write({"event": "stall_end"})
 
 
 class SlowScanBackend(EmbeddedBackend):
@@ -169,9 +197,10 @@ def main() -> int:
     )
     settings = Settings(role=Role.WRITER, uri=Path(directory), client_home=Path("/"))
     margin = float(ttl) / 3
+    stall = StallOnce(2 * float(ttl), write) if mode == "stall" else None
     worker = IndexWorker(
         db,
-        Sites(),
+        Sites(stall),
         settings,
         backend_for=lambda root: backend,
         worker_settings=WorkerSettings(
@@ -188,9 +217,16 @@ def main() -> int:
     def report() -> None:
         while not worker.stopped.is_set():
             status = worker.status()
+            # The lease this process committed last. holds_lease is only
+            # whether it keeps one in memory: a thread stopped past the
+            # expiry still keeps it, until its next tick finds it taken.
+            taken = worker._lease
             write(
                 {
                     "holds": status.holds_lease,
+                    "lease": None
+                    if taken is None
+                    else {"acquired_at": taken.acquired_at, "until": taken.until},
                     "rows": status.rows_written,
                     "id": worker.writer_id,
                 }
