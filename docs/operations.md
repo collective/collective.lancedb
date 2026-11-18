@@ -21,7 +21,7 @@ It lists, for the process that served the page:
 | `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
 | `reason_counts` | How many times this process reported each reason (see [reasons.md](reasons.md)). |
-| `vector` | Vector search: the setting, whether this process can embed and why not (`embed_blocker`), the state of the vectors, documents waiting or set aside (counts only), rows of the vectors table, and the model loaded in this process. See [vector.md](vector.md). |
+| `vector` | Vector search: the setting, whether this process can embed and why not (`embed_blocker`), the state of the vectors, documents waiting or set aside (counts only), rows of the chunks table of vector search, and the model loaded in this process. See [vector.md](vector.md). |
 
 An item that cannot be read is listed under **Could not be read**; the rest
 of the page is still shown. The page never shows uids, document text or
@@ -101,7 +101,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Bind a new store** | Gives the LanceDB directory a new, empty store when it no longer matches the site's record: every site's index is built again (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Adopt the directory** | Records the directory as the store, keeping its tables, when they are the right ones (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
-| **Build the vectors again** | Asks the worker to empty the vectors table and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
+| **Build the vectors again** | Asks the worker to empty the chunks table of vector search and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
 
 Next to each button, the page shows a request the worker has not taken
 yet, or the last result, in words; see

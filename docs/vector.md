@@ -204,7 +204,7 @@ is never loaded by the page):
 | `contract`, `contract_check` | The record of the vectors in the table (model, dimension), and `model_mismatch` when they do not fit the configured model. |
 | `reset_pending` | Building the vectors again was asked and the table is not emptied yet. |
 | `cursor` | Whether a pass over every document is under way. |
-| `chunks` | Rows of the vectors table (0 before vector search ran once). |
+| `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `distrusted` | Documents were written that could not be noted for embedding: every document is embedded again, whatever its vectors say, until that pass is over. |

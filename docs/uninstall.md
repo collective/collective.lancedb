@@ -25,7 +25,7 @@ open.
    needed: the directory given in `COLLECTIVE_LANCEDB_URI`, or
    `<client home>/lancedb` when the variable was not set. It holds the
    documents tables of every site of the ZODB and, where vector search
-   was used, their vectors tables (`chunks__<site key>`): delete it only
+   was used, their chunks tables (`chunks__<site key>`): delete it only
    when no other site uses it.
 
 ## Not supported
