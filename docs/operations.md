@@ -293,6 +293,12 @@ The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or
 `columns` again.
 
+Going back also tells the readers that the table went back to older rows:
+they open it again. With vector search on, vector and hybrid searches
+answer `chunks_not_built` until the vectors are compared with the
+documents again; run **Index every document again** only after that (see
+[vector.md](vector.md#when-the-documents-table-changes)).
+
 ## Deleting old tables
 
 - **Stop keeping the previous table** (confirmed) forgets the previous

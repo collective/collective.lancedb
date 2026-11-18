@@ -9,11 +9,12 @@ runs.
 |---|---|---|---|---|
 | `COLLECTIVE_LANCEDB_ROLE` | environment | `writer`, `reader` or `none` | `writer` | every Zope process |
 | `COLLECTIVE_LANCEDB_URI` | environment | absolute local path | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
-| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment | whole number, 1 or more | not set: nothing is embedded | processes that embed, once vector search is available |
+| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment | whole number, 1 or more | not set: nothing is embedded | the writer and every process that answers vector or hybrid searches |
 | `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer (see the note below) |
 | `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer (see the note below) |
-| `collective.lancedb.vector_enabled` | registry | on or off | off | the writer and every process that searches (not yet in effect, see below) |
-| `collective.lancedb.vector_model` | registry | the id of an embedding model | `intfloat/multilingual-e5-small` | the same processes (not yet in effect, see below) |
+| `collective.lancedb.vector_enabled` | registry | on or off | off | the writer and every process that searches |
+| `collective.lancedb.vector_model` | registry | the id of an embedding model | `intfloat/multilingual-e5-small` | the same processes |
+| `FASTEMBED_CACHE_PATH` | environment | absolute local path | not set: a temporary directory | the writer and every process that answers vector or hybrid searches (read by the embedding library) |
 
 The two registry records are stored and checked, but in this version the
 indexing worker still uses its built-in values, which are the same as the
@@ -42,14 +43,15 @@ directory without naming it.
 
 ## `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`
 
-The number of threads used to compute embeddings on this host. It belongs
-to vector search, which is not yet available (see [vector.md](vector.md));
-until then the variable has no effect.
+The number of threads used to compute embeddings on this host, for the
+writer's embedding and for the queries of vector and hybrid searches (see
+[vector.md](vector.md)).
 
 There is no default, because the right number depends on the host: when
 the variable is not set, or set to an empty value, nothing is embedded. A
 value that is not a whole number of at least 1 is refused as a
-configuration error; it is never read as "not set".
+configuration error; it is never read as a number. Such a process
+embeds nothing and answers vector searches with `embedding_unavailable`.
 
 ## `collective.lancedb.retention_seconds`
 
@@ -69,11 +71,8 @@ a setting).
 
 ## `collective.lancedb.vector_enabled`
 
-Turns vector and hybrid search on for the site. It belongs to vector
-search, which is not yet available (see [vector.md](vector.md)): in this
-version the setting is stored and has no effect on searches.
-
-Once in effect, turning it on makes the indexing worker embed the
+Turns vector and hybrid search on for the site (see
+[vector.md](vector.md)). Turning it on makes the indexing worker embed the
 documents, on hosts that have the extra `[vector]` installed and
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` set. Turning it off stops the
 embedding; what is written meanwhile is embedded when it is turned on

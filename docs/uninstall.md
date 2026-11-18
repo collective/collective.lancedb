@@ -9,8 +9,8 @@ open.
 - `SearchableText` becomes Plone's own `ZCTextIndex` again. **It is empty**:
   the text was kept in LanceDB, not in the ZODB.
 - The indexing queue, the writer's state, the build marker, the site's
-  record of its tables and pending maintenance requests are removed from
-  the site.
+  record of its tables and of its vectors, and pending maintenance
+  requests are removed from the site.
 - The settings `collective.lancedb.retention_seconds` and
   `collective.lancedb.optimize_rows`, the Site Setup entry and the browser
   layer are removed. Records of other packages are not touched.
@@ -24,8 +24,9 @@ open.
 3. The LanceDB directory is left on disk. Delete it when it is no longer
    needed: the directory given in `COLLECTIVE_LANCEDB_URI`, or
    `<client home>/lancedb` when the variable was not set. It holds the
-   documents tables of every site of the ZODB, so delete it only when no
-   other site uses it.
+   documents tables of every site of the ZODB and, where vector search
+   was used, their vectors tables (`chunks__<site key>`): delete it only
+   when no other site uses it.
 
 ## Not supported
 

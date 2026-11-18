@@ -10,7 +10,7 @@
 | [rest-api.md](rest-api.md) | The `@lancedb-search` REST service |
 | [operations.md](operations.md) | The status page, its warnings, maintenance actions, rebuilding and switching tables, backups, known limits |
 | [uninstall.md](uninstall.md) | Going back to Plone's own full-text index |
-| [vector.md](vector.md) | Vector and hybrid search (not yet available) |
+| [vector.md](vector.md) | Vector and hybrid search: the extra `[vector]`, the model, settings, searching, the status page |
 | [compat/version-spike.md](compat/version-spike.md) | Measurements: the lancedb and pylance versions |
 | [compat/shared-backend.md](compat/shared-backend.md) | Measurements: one LanceDB connection per process |
 | [compat/fulltext.md](compat/fulltext.md) | Measurements: what keyword search relies on |

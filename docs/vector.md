@@ -1,12 +1,300 @@
 # Vector and hybrid search
 
-With the extra `[vector]` installed and `collective.lancedb.vector_enabled`
-on, the `mode` values `vector` and `hybrid` of
-[`@lancedb-search`](rest-api.md) rank documents by meaning, or merge that
-ranking with the keyword ranking. Without the extra they answer `501` with
-the reason `vector_not_installed`; with the setting off, `501` with
-`vector_disabled`. The other reasons they answer are in
-[reasons.md](reasons.md).
+Keyword search (the default) finds documents that contain the words of the
+query. With the extra `[vector]`, the REST service
+[`@lancedb-search`](rest-api.md) can also rank documents by how close their
+meaning is to the query (`mode=vector`), or merge both rankings
+(`mode=hybrid`).
 
-The guide to installing the extra, the model and the settings follows with
-the indexing side of vector search.
+Only `@lancedb-search` offers these modes. Plone's search page, live
+search, collections and `portal_catalog(SearchableText=...)` stay keyword
+searches. Results are checked by the catalog in every mode, as in keyword
+search: a user sees only what the catalog lets them see.
+
+A site without the extra loses nothing: keyword search works as before,
+and the vector modes answer `501` with the reason `vector_not_installed`.
+
+## Where it is supported
+
+| Plone | Python | `[vector]` |
+|---|---|---|
+| 6.2 | 3.13 | Supported; tested in CI with the extra. |
+| 6.2 | 3.14 | Supported; tested in CI with the extra. Loading the real model on Python 3.14 has not been checked yet. |
+| 6.1 | 3.12 | **Not available.** The extra cannot be installed with Plone 6.1's constraints (they pin `filelock`, which the model download library needs in another version). |
+| 6.0 | 3.11 | **Not supported.** The dependencies install, but it is not tested. |
+
+Use `[vector]` on Plone 6.2 only.
+
+## Installing
+
+```
+pip install "collective.lancedb[vector]" -c https://dist.plone.org/release/<plone version>/constraints.txt
+```
+
+The extra adds `fastembed` (`>=0.9.1,<0.10`), which brings `onnxruntime`,
+`tokenizers`, `huggingface-hub` and `numpy`. PyTorch is not installed.
+Embeddings are computed on the CPU only; a GPU build of `onnxruntime` is
+not used.
+
+Install the extra on every host that runs Zope: the writer embeds the
+documents, and every process that answers a vector or hybrid search embeds
+the query.
+
+## The model
+
+The default model is `intfloat/multilingual-e5-small`: 384 dimensions, up
+to 512 tokens per text, MIT license (as stated on its model card). Another
+model of `fastembed`'s built-in list can be configured by its exact name
+(see [Settings](#settings)); names differing only in upper and lower case
+are refused.
+
+All vectors of a site come from one model. After the model is changed,
+vector and hybrid search answer `model_mismatch` and nothing is embedded
+until the vectors are built again ([Building the vectors
+again](#building-the-vectors-again)).
+
+### Downloading the model
+
+The model files go to the directory named by the environment variable
+`FASTEMBED_CACHE_PATH`. Set it on every host, to a directory that stays:
+without it, `fastembed` uses a temporary directory, and the model is
+downloaded again after it is cleared.
+
+Download the model before it is needed:
+
+```
+FASTEMBED_CACHE_PATH=/path/to/models python -m collective.lancedb.embedding.download
+```
+
+It takes the model name as an argument (the default model without one),
+loads the model once, and prints the model, its revision, its token limit
+and the directory. Exit status: 0 when the model is loaded, 1 when it
+cannot be fetched or loaded (or the extra is not installed), 2 when the
+call is wrong or `FASTEMBED_CACHE_PATH` is not set.
+
+`fastembed` cannot pin a model's revision: it takes the newest one on the
+day it downloads. Download once and copy the directory to every host, so
+that the writer and the readers use the same files. The status page shows
+the revision each process loaded (`vector.model_revision`).
+
+Search processes never download. They load the model from the directory
+the first time they answer a vector or hybrid search; that first search
+is slower. When the files are not there, the search answers
+`embedding_unavailable`, and the process tries the directory again after
+10 seconds. The writer loads the model in the background and may download
+it; after a failure it tries again after 60 seconds.
+
+## Settings
+
+| Setting | Where | Default | Meaning |
+|---|---|---|---|
+| `collective.lancedb.vector_enabled` | registry, **LanceDB search** settings | off | Embeds the documents and offers `mode=vector` and `mode=hybrid`. |
+| `collective.lancedb.vector_model` | registry, **LanceDB search** settings | `intfloat/multilingual-e5-small` | The embedding model. Checked when saved; in a process without the extra, only the default model is accepted. Changing it needs the vectors to be built again. |
+| `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment, every host | not set | The number of threads used to embed, 1 or more. **Not set: nothing is embedded, and vector and hybrid searches answer `embedding_unavailable`.** A value that is not a whole number of at least 1 is refused as a configuration error: this process then embeds nothing and answers vector searches with `embedding_unavailable`, and the download command exits with status 2. |
+| `FASTEMBED_CACHE_PATH` | environment, every host | not set | Where the model files are. |
+
+See also [configuration.md](configuration.md).
+
+## Turning it on
+
+
+1. Install the extra, set `FASTEMBED_CACHE_PATH` and
+   `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` on every host, download the
+   model, and restart the processes.
+2. Turn on `collective.lancedb.vector_enabled`.
+3. The indexing worker creates the site's chunks table
+   (`chunks__<site key>`), records the model, and embeds every document,
+   a few at a time: at most 8 documents or about 64 chunks per round, and
+   no new document after 5 seconds of a round.
+4. Until every document has been seen once, vector and hybrid searches
+   answer `chunks_not_built` (`503`). Keyword search is not affected.
+
+While the first embedding runs, the worker spends part of each round on
+it, so saved documents can take longer to reach keyword search too.
+
+A document is split into chunks of sentences that fit the model's token
+limit; at most 256 chunks of a document are embedded. The status page
+counts the documents cut that way (`vector.truncated_docs`); the end of
+such a document is not found by vector search.
+
+## Searching
+
+Ask `@lancedb-search` with `mode=vector` or `mode=hybrid`:
+
+```
+GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
+```
+
+- `b_start + b_size` is at most 100: deeper pages are refused with `400`.
+  Ranking always looks at the best 100 results, so going to the next page
+  does not change the order.
+- The query syntax is the one of keyword search, except that a negation
+  is refused with `400` (`unsupported_syntax`). `AND`, `OR`, phrases and
+  parentheses are accepted; the vector side embeds the words of the
+  query, without the operators and quotes.
+- A query longer than the model's token limit answers `503`
+  (`query_too_long`).
+- `mode=hybrid` merges the keyword and the vector rankings by reciprocal
+  rank fusion (`k = 60`, no weights); equal scores are ordered by uid. A
+  document found by one side only keeps its rank from that side.
+- `items_total` is `null`: only the best results are ranked, not all.
+  `truncated` is `true` when fewer results than asked for could be ranked
+  after authorization.
+- Snippets: a result the keyword side found has the keyword snippet, with
+  highlights. A result only the vector side found has an excerpt around
+  its closest chunk, without highlights. That excerpt is `null`
+  (`display_unavailable`) when the text changed since it was embedded so
+  that the chunk no longer fits, or when the chunk lies beyond the part of
+  the text searched for snippets.
+
+## When it cannot answer
+
+The vector modes answer with a reason, never with keyword results instead.
+When the vector side cannot answer, `mode=hybrid` refuses as a whole; a
+client that wants results anyway asks again with `mode=keyword`.
+
+The reasons, in the order they are checked:
+
+| Reason | Status | When | What to do |
+|---|---|---|---|
+| `vector_not_installed` | `501` | The extra is not installed. | Install `[vector]`. |
+| `vector_disabled` | `501` | `vector_enabled` is off. | Turn it on. |
+| `chunks_not_built` | `503` | The documents are not embedded yet, or are being embedded again. | Wait. |
+| `model_mismatch` | `503` | The vectors were made with another model than the one configured. | Build the vectors again, or configure the model they were made with. |
+| `embedding_unavailable` | `503` | This process cannot embed: the number of threads is not set, the model files cannot be loaded, or the model is still loading. | Set `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`, put the model files in `FASTEMBED_CACHE_PATH`. |
+| `query_too_long` | `503` | The query has more tokens than the model takes. | Shorten the query. |
+
+The checks of keyword search come first (`not_built`, `lance_unavailable`
+and the others of [reasons.md](reasons.md)).
+
+## How soon an edit is found
+
+
+A saved document reaches keyword search first. It is found by vector
+search once the worker has embedded it; until then, vector search finds
+it by its previous text, or not at all for a new document. Permission
+changes and deletions reach the vectors without embedding.
+
+Documents saved while vectors cannot be made (the setting is off, the
+extra is missing, the number of threads is not set) wait. They are
+embedded once it is possible again; the status page counts them
+(`vector.pending`).
+
+A reader on another host takes up the written chunks every 30 seconds.
+There is no stated upper bound from saving to being found: waiting,
+failures and pauses add to it.
+
+A document whose embedding failed 5 times is set aside
+(`vector.failed`, warning `vectorize_failed`). **Retry failed
+embeddings** queues them again; editing such a document also does.
+
+## The status page
+
+The item `vector` shows, for the process that served the page (the model
+is never loaded by the page):
+
+| Key | What it shows |
+|---|---|
+| `installed`, `enabled`, `threads` | Whether the extra is installed in this process, the setting, the number of threads of this process. |
+| `embed_blocker` | Why this process does not embed, if it does not (`vector_not_installed`, `vector_disabled`, `embedding_unavailable`). |
+| `search_reason` | What a vector search would answer, if it cannot answer. A model that this process has not loaded yet shows as `embedding_unavailable` here; a search loads it. |
+| `model_id` | The configured model. |
+| `record` | Whether the site has its record of the vectors (made at install). |
+| `state` | `absent` (never turned on), `building` (embedding or comparing every document), `ready`. |
+| `contract`, `contract_check` | The record of the vectors in the table (model, dimension), and `model_mismatch` when they do not fit the configured model. |
+| `reset_pending` | Building the vectors again was asked and the table is not emptied yet. |
+| `cursor` | Whether a pass over every document is under way. |
+| `chunks` | Rows of the vectors table (0 before vector search ran once). |
+| `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
+| `missed`, `backlog_stalled` | The vectors are to be compared with the documents again; documents wait while this process cannot embed. |
+| `after_apply_failures`, `last_error` | Failed deletions or permission updates of vectors, and the type of the last error. |
+| `truncated_docs` | Documents cut at 256 chunks. |
+| `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
+
+Warnings about this host and its settings are shown only while vector
+search is on, so a site that searches by keyword only shows none:
+
+| Warning | Meaning |
+|---|---|
+| `vector_not_installed` | Vector search is on, but this process lacks the extra. |
+| `embedding_threads_not_set` | Vector search is on, but `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` is not set: this process neither embeds nor answers vector searches. |
+| `model_cache_not_set` | Vector search is on, but `FASTEMBED_CACHE_PATH` is not set. |
+| `embedding_unavailable` | Vector search is on, but this process failed to load the model (`engine_failure`). |
+| `model_mismatch` | Vector search is on, and the vectors were made with another model: build them again. |
+
+Warnings about the record are shown whenever the site has one:
+
+| Warning | Meaning |
+|---|---|
+| `vectorize_failed` | Some documents were set aside after failed embeddings: **Retry failed embeddings**. |
+| `vector_missed` | The vectors are being compared with the documents again. |
+| `vector_backlog_stalled` | Documents wait, but this process cannot embed (vector search is off, or the extra or the thread count is missing). |
+
+## Building the vectors again
+
+
+**Build the vectors again** (confirmed) empties the chunks table and
+embeds every document with the configured model. Use it after changing
+the model (`model_mismatch`), or when `vector.after_apply_failures` is not
+0 (chunks of deleted documents may be left).
+
+It runs in two rounds of the worker. After the first, the result is
+`scheduled` and vector and hybrid searches answer `chunks_not_built`;
+after the second, the table is empty and the result is `done`. Then the
+documents are embedded as when turning it on. A process that cannot embed
+(no extra, setting off, threads not set) does not run it; the result
+names the reason.
+
+Turning vector search off keeps the table and the record: turned on
+again, it embeds the documents that waited, without starting over.
+
+## When the documents table changes
+
+- **A rebuild of the documents table** (see
+  [operations.md](operations.md#rebuilding-into-a-new-table)) changes
+  nothing for the vectors: the rows keep their generations, and no
+  document is embedded again.
+- **Going back to the previous table** gives the site rows older than the
+  vectors. The chunks are then compared with every document again
+  (`vector.missed`, then `vector.state` is `building`):
+  - **vector and hybrid searches answer `503` with `chunks_not_built` until
+    the comparison is done.** Keyword search is not paused.
+  - How long: the worker compares 500 documents per round, and embeds
+    again only the documents whose rows differ from their chunks (at most
+    8 per round, fewer when they are long). The pause is therefore about
+    the number of documents divided by 500 rounds, plus the rounds needed
+    to embed the documents edited since the switch. Seconds per round
+    were not measured.
+  - **Run Index every document again only after `vector.state` is `ready`
+    again.** It writes every document, and each written document waits to
+    be embedded; started during the comparison, it makes every document
+    be embedded again before vector search answers, and the pause lasts
+    much longer. Until it has run, keyword search answers from the table
+    taken back, without the edits made since the switch.
+- **A writer host that stopped abruptly** may lose its last writes; the
+  same comparison runs then.
+
+## Memory and threads
+
+Each process that embeds or answers vector searches holds one copy of the
+model in memory, loaded on first use. Its size and the time an embedding
+takes were not measured for this version. Choose
+`COLLECTIVE_LANCEDB_EMBEDDING_THREADS` per host, next to the Zope
+threads.
+
+## collective.vectorsearch
+
+collective.vectorsearch is another add-on with its own catalog index and
+vectors stored on the content. The two do not share catalog indexes,
+registry records or page names.
+
+- Using both on one site, and moving from one to the other, were not
+  tested: collective.vectorsearch is for Plone 6.0 and 6.1, and this
+  add-on's `[vector]` is tested on Plone 6.2 only. Whether both install
+  together was not checked either.
+- With vectors turned on in both, every text is embedded twice and two
+  models are held in memory. This is not recommended.
+- In one process, both register their models with `fastembed`. When both
+  register a model of the same name, the first registration is used; if
+  it differs from this add-on's, this add-on stops vector search and the
+  status page says why (`embedding_unavailable`).
