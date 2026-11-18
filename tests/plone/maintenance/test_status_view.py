@@ -204,3 +204,93 @@ def test_vector_item_counts_the_chunk_rows(site: Site, tmp_path: Any) -> None:
         backend.ensure_chunks_table(chunks_table_name(site_id_of(site.portal)), 4)
         assert status.collect_status(site.portal).values["vector"]["chunks"] == 0
         assert "<dt>vector</dt>" in site.status().contents
+
+
+def _status_with(site: Site, backend: Any, tmp_path: Any) -> Any:
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import Settings
+    from collective.lancedb.config import use_settings
+
+    with (
+        use_settings(Settings(role=Role.WRITER, uri=None, client_home=tmp_path)),
+        shared.use_backend(backend),
+    ):
+        transaction.begin()
+        return status.collect_status(site.portal)
+
+
+def test_fragments_of_the_tables_are_shown(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC
+    from datetime import datetime
+
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.records import DocumentRecord
+    from collective.lancedb.backend.records import FilterColumns
+    from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.site import site_id_of
+
+    backend = FakeBackend()
+    active = manifest.active_table(site.portal)
+    backend.ensure_table(active)
+    for number in range(3):
+        backend.apply(
+            active,
+            WriteBatch(
+                upserts=(
+                    DocumentRecord(
+                        site_id_of(site.portal),
+                        f"u{number}",
+                        f"{number + 1:016x}",
+                        "t",
+                        None,
+                        "b",
+                        FilterColumns(("Anonymous",), None, None),
+                    ),
+                ),
+                indexed_at=datetime.now(UTC),
+            ),
+        )
+    report = _status_with(site, backend, tmp_path)
+    fragments = report.values["tables"]["fragments"]
+    assert fragments["active"] == backend.fragment_count(active) > 0
+    # The site has a vector record (made at install), but no chunks yet.
+    assert fragments["chunks"] == 0
+    assert "fragments_high" not in report.warnings
+    backend.ensure_chunks_table(chunks_table_name(site_id_of(site.portal)), 4)
+    assert (
+        _status_with(site, backend, tmp_path).values["tables"]["fragments"]["chunks"]
+        == 0
+    )
+
+    # More fragments than the writes that should have started an
+    # optimization: it does not run, or does not finish.
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+
+    limit = UpkeepSettings().optimize_writes
+    monkeypatch.setattr(backend, "fragment_count", lambda table: limit + 1)
+    assert "fragments_high" in _status_with(site, backend, tmp_path).warnings
+    monkeypatch.setattr(backend, "fragment_count", lambda table: limit)
+    assert "fragments_high" not in _status_with(site, backend, tmp_path).warnings
+
+
+def test_unreadable_fragments_do_not_break_the_page(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.errors import BackendReadError
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    backend.ensure_table(manifest.active_table(site.portal))
+
+    def unreadable(table: Any) -> int:
+        raise BackendReadError(table)
+
+    monkeypatch.setattr(backend, "fragment_count", unreadable)
+    report = _status_with(site, backend, tmp_path)
+    assert "tables.fragments" in report.unreadable
+    assert "rows" not in report.unreadable

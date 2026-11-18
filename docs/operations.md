@@ -45,6 +45,7 @@ user names.
 | `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |
 | `segments_high` | A full-text index has many segments; an optimization merges them. Not shown in this version: the segment counts cannot be read yet. |
+| `fragments_high` | A table (the documents table, or the vectors table) has more fragments (`tables.fragments`) than the writes that should have started an optimization: the optimization does not run or does not finish. Look at its last result next to **Optimize the table**, and press it. |
 | `reader_stale` | This process reads an older version of the table than the writer published, for longer than the grace. Waiting a little longer (`catching_up`) is not a warning. |
 | `duplicates_found` | The last duplicate scan found uids with more than one row. |
 | `outbox_dead` | Some jobs failed for good; **Retry failed jobs** queues them again. |

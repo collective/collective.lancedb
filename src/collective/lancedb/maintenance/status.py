@@ -42,6 +42,7 @@ WARNINGS: frozenset[str] = frozenset(
         "keepalive_exceeded",
         "retention_below_reader_bound",
         "segments_high",
+        "fragments_high",
         "reader_stale",
         "duplicates_found",
         "outbox_dead",
@@ -358,6 +359,12 @@ def _lance_items(c: _Collector) -> None:
         raise
     except Exception:
         c.unreadable.append("tables.unused")
+    try:
+        tables["fragments"] = _fragments(c, backend, active)
+    except ConflictError:
+        raise
+    except Exception:
+        c.unreadable.append("tables.fragments")
     c.item("rows", lambda: backend.count_rows(active))
     c.item("unindexed_rows", lambda: backend.unindexed_rows(active))
 
@@ -405,6 +412,31 @@ def _search_items(c: _Collector) -> None:
 
 #: The variable the embedding library reads for its model directory.
 MODEL_CACHE_ENV = "FASTEMBED_CACHE_PATH"
+
+
+def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
+    """The fragments of the active table and, for a site with a vector
+    record, of its chunks table (spec 08 8.1). More than the writes that
+    should have started an optimization means it does not run or does not
+    finish (``fragments_high``)."""
+    from collective.lancedb.backend.errors import TableMissing
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.indexing.upkeep import UpkeepSettings
+    from collective.lancedb.site import site_id_of
+    from collective.lancedb.vector.state import state_of
+
+    found = {"active": int(backend.fragment_count(active))}
+    if state_of(c.site) is not None:
+        try:
+            found["chunks"] = int(
+                backend.fragment_count(chunks_table_name(site_id_of(c.site)))
+            )
+        except TableMissing:
+            # Made the first time vector search runs.
+            found["chunks"] = 0
+    if any(count > UpkeepSettings().optimize_writes for count in found.values()):
+        c.warn("fragments_high")
+    return found
 
 
 def _vector_items(c: _Collector) -> None:
