@@ -271,6 +271,7 @@ def test_rollback_that_cannot_read_the_tables_commits_nothing(
     manifest.record_switch(site.portal, manifest.allocate_seq(site.portal), now=1.0)
     transaction.commit()
     before = manifest.read(site.portal)
+    epoch = ensure_writer_state(site.portal).epoch
     backend = FakeBackend()
     previous = manifest.previous_table(site.portal)
     assert previous is not None
@@ -289,3 +290,4 @@ def test_rollback_that_cannot_read_the_tables_commits_nothing(
     transaction.begin()
     assert manifest.read(site.portal) == before
     assert ensure_writer_state(site.portal).published() is None
+    assert ensure_writer_state(site.portal).epoch == epoch

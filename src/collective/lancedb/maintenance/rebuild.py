@@ -202,6 +202,9 @@ def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
     version = backend.version(previous)
     manifest.record_rollback(site, now=now)
     state.publish(previous, version, now=now)
+    # The rows went back to older generations: what was derived from the
+    # newer ones (the chunks of vector search) is checked against them again.
+    state.bump_epoch()
     return record.previous
 
 

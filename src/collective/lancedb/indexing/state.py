@@ -23,7 +23,9 @@ class PublishedVersion:
     #: When the writer published it (epoch seconds).
     written_at: float
     #: The store's generation: it moves when the writer finds that versions
-    #: were lost, so readers drop handles of versions that no longer exist.
+    #: were lost, so readers drop handles of versions that no longer exist,
+    #: and when a rollback takes an older table back, so that what was
+    #: derived from newer rows is checked again.
     epoch: int
 
 
@@ -59,7 +61,8 @@ class WriterState(Persistent):
         )
 
     def bump_epoch(self) -> int:
-        """The writer found lost versions: readers must drop their handles."""
+        """Versions were lost, or an older table was taken back: readers
+        drop their handles and derived data is checked again."""
         self.epoch += 1
         return self.epoch
 
