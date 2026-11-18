@@ -98,13 +98,16 @@ class Flow:
     def embedded(self) -> int:
         return sum(len(texts) for kind, texts in self.model.calls if kind == "passages")
 
-    def rest(self, text: str, mode: str, **extra: Any) -> tuple[int, dict[str, Any]]:
+    def rest(
+        self, text: str, mode: str, *, anonymous: bool = False, **extra: Any
+    ) -> tuple[int, dict[str, Any]]:
         browser = Browser(self.app)
         browser.handleErrors = False
         browser.raiseHttpErrors = False
-        browser.addHeader(
-            "Authorization", f"Basic {SITE_OWNER_NAME}:{SITE_OWNER_PASSWORD}"
-        )
+        if not anonymous:
+            browser.addHeader(
+                "Authorization", f"Basic {SITE_OWNER_NAME}:{SITE_OWNER_PASSWORD}"
+            )
         browser.addHeader("Accept", "application/json")
         query = urlencode({"q": text, "mode": mode, **extra})
         browser.open(f"{self.portal.absolute_url()}/@lancedb-search?{query}")
@@ -240,3 +243,50 @@ def test_too_long_query_changes_no_state(flow: Flow) -> None:
     code, found = flow.rest("ferry timetable", "hybrid")
     assert code == 200
     assert "doc05" in flow.ids(found)
+
+
+def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
+    """R1: right after a document's permissions are taken away, before the
+    worker has updated its vectors (they still carry Anonymous), anonymous
+    users do not find it in either vector mode: the catalog's final check
+    drops it. Nor after the worker has updated them."""
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.site import site_id_of
+    from plone import api
+
+    until_ready(flow)
+    portal = flow.portal
+    # plone.restapi's profile grants this; the test layer does not apply it.
+    portal.manage_permission(
+        "plone.restapi: Use REST API", ["Anonymous", "Authenticated"], acquire=True
+    )
+    transaction.commit()
+    hidden = portal["doc07"]
+    uid = hidden.UID()
+    chunks = chunks_table_name(site_id_of(portal))
+    before = flow.world.backend.chunk_generations(chunks, [uid])
+    for mode in ("vector", "hybrid"):
+        code, found = flow.rest("doc07 harbor", mode, anonymous=True)
+        assert code == 200, found
+        assert "doc07" in flow.ids(found)
+
+    api.content.transition(hidden, "retract")
+    transaction.commit()
+    # The worker has not run: the vectors still carry the old permissions.
+    assert flow.world.backend.chunk_generations(chunks, [uid]) == before
+    for mode in ("vector", "hybrid"):
+        code, found = flow.rest("doc07 harbor", mode, anonymous=True)
+        assert code == 200, found
+        assert "doc07" not in flow.ids(found)
+        assert "doc03" in flow.ids(found)  # the others are still found
+    # Its owner still finds it.
+    code, found = flow.rest("doc07 harbor", "vector")
+    assert "doc07" in flow.ids(found)
+
+    for _ in range(5):
+        flow.tick()
+    assert flow.world.backend.chunk_generations(chunks, [uid]) != before
+    for mode in ("vector", "hybrid"):
+        code, found = flow.rest("doc07 harbor", mode, anonymous=True)
+        assert code == 200, found
+        assert "doc07" not in flow.ids(found)

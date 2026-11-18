@@ -77,6 +77,8 @@ def assert_acl_followed(rig: Rig, vector: Vector, uid: str, before: Any) -> None
     transaction.begin()
     acl = catalog_acl(rig, uid)
     assert acl != before
+    # Taken away from anonymous users everywhere.
+    assert "Anonymous" not in acl
     assert tuple(sorted(document_acl(rig, uid))) == acl
     assert {tuple(sorted(found)) for found in chunk_acl(rig, vector, uid)} == {acl}
 
