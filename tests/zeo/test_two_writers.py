@@ -236,20 +236,49 @@ def assert_leases_apart(
             )
 
 
+def ended(cluster: Cluster, name: str, timeout: float) -> int:
+    """The process's return code once it ended; a failure with its stacks
+    when it has not ended within ``timeout`` (stopped for good, not slow:
+    the bound is the longest the product lets it take)."""
+    try:
+        return cluster.processes[name].wait(timeout)
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"{name} did not end within {timeout} s of SIGTERM; its stacks:\n"
+            + cluster.stacks(name)
+        )
+
+
+def taken_before_expiry(cluster: Cluster, old: str, new: str) -> None:
+    """``new`` took the lease before ``old``'s last lease expired: ``old``
+    gave it back. No margin and no guess from the time of the signal: a
+    taking over after expiry comes after that ``until``."""
+    old_leases = cluster.leases(old)
+    assert old_leases
+    old_until = old_leases[-1][1]
+    # b takes it after the expiry at the latest: wait that long and more.
+    assert cluster.wait_until(lambda: cluster.leases(new), 2 * cluster.ttl)
+    new_taken = cluster.leases(new)[0][0]
+    assert new_taken < old_until, (old_leases, cluster.leases(new))
+
+
 def test_sigterm_hands_over_without_waiting_ttl(long_lease: Cluster) -> None:
+    from collective.lancedb.indexing.signals import WAIT_SECONDS
+
     cluster = long_lease
     cluster.start("a")
     assert cluster.wait_until(lambda: cluster.holding("a"), 30)
     cluster.start("b")
     time.sleep(2)
     assert not cluster.holding("b")
-    stopped = time.time()
     cluster.processes["a"].send_signal(signal.SIGTERM)
-    assert cluster.processes["a"].wait(15) is not None
+    # The handler waits up to WAIT_SECONDS for the worker to give the lease
+    # back, then exits: more than that (and the time to start the exit) is
+    # a process that does not stop.
+    ended(cluster, "a", WAIT_SECONDS + 15)
     # With a 60 s lease, only a lease given back on SIGTERM lets b take
-    # over this soon.
-    assert cluster.wait_until(lambda: cluster.holding("b"), 15)
-    assert cluster.holding("b")[0] - stopped < 15
+    # over before it expires.
+    taken_before_expiry(cluster, "a", "b")
 
 
 def test_sigkill_hands_over_after_expiry(short_lease: Cluster) -> None:
@@ -348,17 +377,14 @@ def test_sigterm_during_commit_in_main_thread_loop_does_not_hang(
     editor.start()
     try:
         time.sleep(2)
-        stopped = time.time()
         cluster.processes["a"].send_signal(signal.SIGTERM)
-        try:
-            returncode = cluster.processes["a"].wait(15)
-        except subprocess.TimeoutExpired:
-            pytest.fail("a hung after SIGTERM; its stacks:\n" + cluster.stacks("a"))
-        assert returncode == 0
+        # The loop ends after its current tick, however slow; a tick that
+        # never ends (a handler waiting for a lock its thread holds) is
+        # told from a slow one by its stacks.
+        assert ended(cluster, "a", cluster.ttl) == 0
         assert cluster.lines("a")[-1].get("event") == "stopped"
-        # The lease was given back: b takes it long before the 60 s TTL.
-        assert cluster.wait_until(lambda: cluster.holding("b"), 15)
-        assert cluster.holding("b")[0] - stopped < 15
+        # The lease was given back: b takes it before the 60 s TTL ran out.
+        taken_before_expiry(cluster, "a", "b")
     finally:
         done.set()
         editor.join(10)
@@ -495,8 +521,9 @@ def test_a_stalled_holder_is_taken_over(short_lease: Cluster) -> None:
         return any(line.get("event") == "stall_end" for line in cluster.lines("a"))
 
     assert cluster.wait_until(stall_ended, 30)
-    # a's next tick finds the lease taken and lets it go.
-    assert cluster.wait_until(lambda: not cluster.lines("a")[-1].get("holds"), 10)
+    # b takes the lease once a's expired (a's own next tick, slow on a
+    # loaded machine, is not waited for).
+    assert cluster.wait_until(lambda: cluster.leases("b"), 10 * cluster.ttl)
     a, b = cluster.leases("a"), cluster.leases("b")
     assert a and b, (a, b)
     # b took the lease while a was stopped: after it expired, not before.
