@@ -330,6 +330,11 @@ class PloneSession:
             lease_ok=lease_ok,
             keepalive=keepalive,
         )
+        if report.rebuild_step is not None:
+            # The rebuild's second step (the chunks table emptied, or why it
+            # waits): tick returns it until it is recorded here.
+            ok, detail = report.rebuild_step
+            self.record_result("vector_rebuild", ok=ok, detail=detail)
         return AfterCommitResult(
             did=report.progressed or did, written=dict(report.written)
         )

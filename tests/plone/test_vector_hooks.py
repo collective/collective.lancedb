@@ -203,9 +203,9 @@ def test_first_step_comes_before_the_tick(
 
 
 def test_vector_rebuild_with_the_real_module_records_a_result(rig: Rig) -> None:  # noqa: F811
-    # No stand-in: whatever blocks embedding in this environment (no extra,
-    # no threads, switched off) is recorded as the reason, or it is
-    # scheduled.
+    # No stand-in: whatever blocks it here (no vector record on the site,
+    # no extra, no threads, switched off) is recorded as the reason, or it
+    # is scheduled.
     ask(rig, "vector_rebuild")
     rig.tick()
     result = result_of(rig, "vector_rebuild")
@@ -215,6 +215,7 @@ def test_vector_rebuild_with_the_real_module_records_a_result(rig: Rig) -> None:
         (False, "vector_not_installed"),
         (False, "vector_disabled"),
         (False, "embedding_unavailable"),
+        (False, "no_record"),
     }
 
 
@@ -227,3 +228,44 @@ def test_real_vectorize_takes_writes_without_error(rig: Rig) -> None:  # noqa: F
     status = rig.worker.status()
     assert status.last_error is None
     assert status.rows_written > 0
+
+
+def test_second_step_result_from_the_tick_is_recorded(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    vectorize.report = VectorizeReport(
+        done=0,
+        skipped=0,
+        failed={},
+        unavailable=None,
+        state_changed=True,
+        rebuild_step=(True, "done"),
+    )
+    assert rig.worker.tick() is True
+    result = result_of(rig, "vector_rebuild")
+    assert (result["ok"], result["detail"]) == (True, "done")
+
+
+def test_waiting_second_step_is_recorded_without_hurrying_the_worker(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    vectorize.report = VectorizeReport(
+        done=0,
+        skipped=0,
+        failed={},
+        unavailable="embedding_unavailable",
+        rebuild_step=(False, "embedding_unavailable"),
+    )
+    assert rig.worker.tick() is False
+    result = result_of(rig, "vector_rebuild")
+    assert (result["ok"], result["detail"]) == (False, "embedding_unavailable")
+
+
+def test_no_second_step_result_records_nothing(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    rig.tick()
+    assert result_of(rig, "vector_rebuild") is None
