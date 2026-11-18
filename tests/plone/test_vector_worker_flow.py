@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.plone.catalog.test_end_to_end import World
+from tests.plone.catalog.test_end_to_end import world  # noqa: F401
 from tests.plone.test_rebuild_worker import Rig
 from tests.plone.test_rebuild_worker import edit
 from tests.plone.test_rebuild_worker import rig  # noqa: F401
@@ -227,3 +229,107 @@ def test_conflict_error_from_after_apply_aborts_the_tick(
     table = manifest.active_table(rig.portal)
     assert rig.backend.row_states(table, [uid])[uid].is_deleted
     assert vector.chunk_generation(uid) is None
+
+
+def test_real_conflict_on_the_vector_record_aborts_the_tick_and_is_redone(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No exception is injected: while the worker's tick notes a written
+    # document as pending, a request in another connection commits a change
+    # of the same record first. The storage refuses the worker's commit.
+    uid = uid_of(rig, "doc1")
+    real_after_apply = vectorize.after_apply
+    interfered: list[str] = []
+
+    def after_apply_then_another_commit(site: Any, *args: Any) -> None:
+        real_after_apply(site, *args)
+        if interfered:
+            return
+        interfered.append(uid)
+        manager = transaction.TransactionManager()
+        connection = rig.db.open(transaction_manager=manager)
+        try:
+            other = connection.root()["Application"].unrestrictedTraverse(
+                "/".join(site.getPhysicalPath()).lstrip("/")
+            )
+            state = state_of(other)
+            assert state is not None
+            state.pending[uid] = 3
+            manager.commit()
+        finally:
+            connection.close()
+
+    monkeypatch.setattr(vectorize, "after_apply", after_apply_then_another_commit)
+    conflicts = rig.worker.status().conflicts
+    edit(rig, "doc1", "Edited while a request writes the record")
+    rig.tick()
+    assert interfered == [uid]
+    assert rig.worker.status().conflicts == conflicts + 1
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    transaction.begin()
+    assert get_outbox(rig.portal).count_states()["pending"] >= 1
+    # The next ticks write the edit again, note it, and embed it.
+    vector.until_ready()
+    transaction.begin()
+    assert get_outbox(rig.portal).count_states()["pending"] == 0
+    assert vector.chunk_generation(uid) == vector.document_generation(uid)
+
+
+@pytest.mark.lancedb
+def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb import reasons
+    from collective.lancedb.vector import service
+
+    model = FakeEmbeddingProvider(
+        model_id=DEFAULT_MODEL, dimension=384, max_tokens=512, prefix_tokens=5
+    )
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: True)
+    monkeypatch.setattr(vectorize, "shared_provider", lambda model_id, **kw: model)
+    monkeypatch.setattr(service, "shared_provider", lambda model_id, **kw: model)
+    monkeypatch.setenv(THREADS_ENV, "2")
+    for name in ("alpha", "bravo", "charlie"):
+        world.document(name, f"{name} words")
+    world.tick_until("ready")
+    world.drain()
+    ensure_record(world.portal)
+    world.portal.portal_registry["collective.lancedb.vector_enabled"] = True
+    transaction.commit()
+    world.drain(limit=40)
+    assert service.search_unavailable_reason(world.portal) is None
+
+    rebuild.start(world.portal, now=time.time())
+    transaction.commit()
+    for _ in range(60):
+        world.worker.tick()
+        transaction.begin()
+        if manifest.writes_held(world.portal) is None:
+            break
+    doc = world.portal["bravo"]
+    doc.title = "bravo edited"
+    doc.reindexObject()
+    transaction.commit()
+    world.drain(limit=40)
+    rebuild.rollback(
+        world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
+    )
+    transaction.commit()
+
+    # One document compared per tick: the rescan spans several ticks.
+    monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
+    world.worker.tick()
+    transaction.begin()
+    assert state_of(world.portal).state == "building"
+    assert service.search_unavailable_reason(world.portal) == reasons.CHUNKS_NOT_BUILT
+    assert world.search("charlie") == ["charlie"]  # keyword search answers
+    for _ in range(40):
+        if not world.worker.tick():
+            break
+    transaction.begin()
+    assert state_of(world.portal).state == "ready"
+    assert service.search_unavailable_reason(world.portal) is None
