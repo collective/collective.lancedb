@@ -29,6 +29,8 @@ from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.state import KEY
+from collective.lancedb.vector.state import ensure_record
+from collective.lancedb.vector.state import remove_record
 from collective.lancedb.vector.state import state_of
 
 pytestmark = pytest.mark.plone
@@ -56,8 +58,15 @@ class Site:
     """A portal with a fake backend and a fake model behind the real
     settings, annotations and writer state."""
 
-    def __init__(self, portal: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, portal: Any, monkeypatch: pytest.MonkeyPatch, *, record: bool = True
+    ) -> None:
         self.portal = portal
+        if record:
+            # What the add-on's install does.
+            ensure_record(portal)
+        else:
+            remove_record(portal)
         self.site_id = site_id_of(portal)
         self.documents = active_table(portal)
         self.chunks = chunks_table_name(self.site_id)
@@ -159,15 +168,14 @@ def test_model_written_past_the_form_is_not_embedded_with(site: Site) -> None:
 # -- a site that never turned vector search on --------------------------------------
 
 
-def test_site_without_vector_search_keeps_no_record(site: Site) -> None:
-    from zope.annotation.interfaces import IAnnotations
-
+def test_site_with_vector_search_off_stays_absent(site: Site) -> None:
     site.write(site.doc("a"))
     report = site.tick()
     assert not report.progressed
     assert report.unavailable == reasons.VECTOR_DISABLED
-    assert state_of(site.portal) is None
-    assert KEY not in IAnnotations(site.portal)
+    state = state_of(site.portal)
+    assert state is not None
+    assert (state.state, len(state.pending)) == ("absent", 0)
     assert not site.backend.table_exists(site.chunks)
     assert site.asked == []
 
@@ -255,7 +263,8 @@ def test_tick_reports_what_keeps_it_from_embedding(
     assert not report.progressed
     # No provider is asked for when nothing can be embedded.
     assert site.asked == []
-    assert state_of(site.portal) is None or state_of(site.portal).state == "absent"
+    state = state_of(site.portal)
+    assert state is not None and state.state == "absent"
 
 
 def test_held_site_does_nothing(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -298,30 +307,38 @@ def test_retry_failed_moves_the_uids_back(site: Site) -> None:
     assert len(state.failed) == 0
 
 
-def test_retry_failed_on_a_site_without_record(site: Site) -> None:
+def test_retry_failed_with_nothing_failed(site: Site) -> None:
     assert vectorize.retry_failed(site.portal) == 0
-    assert state_of(site.portal) is None
 
 
 def test_vector_rebuild_resets_and_reembeds(site: Site) -> None:
     site.setting("vector_enabled", True)
     site.write(site.doc("a"), site.doc("b"))
     site.tick()
+    # The first transaction only writes the record.
     assert vectorize.request_rebuild(site.portal) == (True, "scheduled")
     state = state_of(site.portal)
     assert state is not None and state.reset_pending
     assert site.backend.count_chunks(site.chunks) == 2
-    # The next tick, in the next transaction, empties the table ...
+    # The next tick, in the next transaction, empties the table and says so.
     report = site.tick()
-    assert report.state_changed
+    assert report.rebuild_step == (True, "done")
+    assert report.state_changed and report.progressed
     assert site.backend.count_chunks(site.chunks) == 0
     assert not state.reset_pending
-    result = requests.results(site.portal)["vector_rebuild"]
-    assert (result["ok"], result["detail"]) == (True, "done")
-    assert result["at"] == site.now
-    # ... and the ones after it embed everything again.
-    assert site.tick().done == 2
+    # The ticks after it embed everything again, and report no step.
+    report = site.tick()
+    assert (report.done, report.rebuild_step) == (2, None)
     assert state.state == "ready"
+
+
+def test_tick_writes_no_result_itself(site: Site) -> None:
+    # Recording the result of a request is the session's part alone.
+    site.setting("vector_enabled", True)
+    site.tick()
+    vectorize.request_rebuild(site.portal)
+    assert site.tick().rebuild_step == (True, "done")
+    assert "vector_rebuild" not in requests.results(site.portal)
 
 
 def test_vector_rebuild_is_refused_when_turned_off(site: Site) -> None:
@@ -335,25 +352,87 @@ def test_vector_rebuild_is_refused_when_turned_off(site: Site) -> None:
     assert site.backend.count_chunks(site.chunks) == 1
 
 
-def test_waiting_second_step_writes_its_result_once(site: Site) -> None:
+def test_waiting_second_step_reports_its_reason_once(site: Site) -> None:
+    site.setting("vector_enabled", True)
+    site.write(site.doc("a"))
+    site.tick()
+    ok, detail = vectorize.request_rebuild(site.portal)
+    # The session records the first step's result, as for every request.
+    requests.record_result(
+        site.portal, "vector_rebuild", ok=ok, detail=detail, now=site.now
+    )
+    # The lease moved to a process that cannot embed.
+    site.installed = False
+    waiting = (False, reasons.VECTOR_NOT_INSTALLED)
+    report = site.tick()
+    assert report.rebuild_step == waiting
+    assert report.unavailable == reasons.VECTOR_NOT_INSTALLED
+    assert not report.progressed
+    assert site.backend.count_chunks(site.chunks) == 1
+    # Until the session has recorded it, it is reported again ...
+    assert site.tick().rebuild_step == waiting
+    requests.record_result(
+        site.portal, "vector_rebuild", ok=False, detail=waiting[1], now=site.now
+    )
+    # ... and then no more: the same result is not written tick after tick.
+    report = site.tick()
+    assert report.rebuild_step is None
+    assert report.unavailable == reasons.VECTOR_NOT_INSTALLED
+    site.installed = True
+    assert site.tick().rebuild_step == (True, "done")
+
+
+def test_second_step_waits_for_the_lease(site: Site) -> None:
     site.setting("vector_enabled", True)
     site.write(site.doc("a"))
     site.tick()
     vectorize.request_rebuild(site.portal)
-    # The lease moved to a process that cannot embed.
-    site.installed = False
+    site.lease = False
     report = site.tick()
-    assert report.unavailable == reasons.VECTOR_NOT_INSTALLED
-    result = requests.results(site.portal)["vector_rebuild"]
-    assert (result["ok"], result["detail"]) == (False, reasons.VECTOR_NOT_INSTALLED)
+    assert report.rebuild_step is None and not report.progressed
     assert site.backend.count_chunks(site.chunks) == 1
-    # The same answer is not written again tick after tick.
-    stamp = dict(result)
-    site.tick()
-    assert dict(requests.results(site.portal)["vector_rebuild"]) == stamp
-    site.installed = True
-    site.tick()
-    assert requests.results(site.portal)["vector_rebuild"]["detail"] == "done"
+    site.lease = True
+    assert site.tick().rebuild_step == (True, "done")
+
+
+# -- a site without the record (the add-on's install makes it) -----------------------
+
+
+def test_nothing_happens_without_the_record(
+    integration: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    bare = Site(integration["portal"], monkeypatch, record=False)
+    bare.setting("vector_enabled", True)
+    bare.write(bare.doc("a"))
+    report = bare.tick()
+    assert not report.progressed
+    assert (report.unavailable, report.rebuild_step) == (None, None)
+    assert vectorize.request_rebuild(bare.portal) == (False, "no_record")
+    assert vectorize.retry_failed(bare.portal) == 0
+    # Neither a tick nor a request brings the record back to life.
+    assert KEY not in IAnnotations(bare.portal)
+    assert state_of(bare.portal) is None
+    assert not bare.backend.table_exists(bare.chunks)
+    assert bare.asked == []
+
+
+def test_install_makes_the_record_and_uninstall_removes_it(integration: Any) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    portal = integration["portal"]
+    annotations = IAnnotations(portal)
+    annotations.pop(KEY, None)
+    state = ensure_record(portal)
+    assert state.state == "absent"
+    assert KEY in annotations
+    # Asked again, the record and what it holds stay.
+    state.add_pending("a")
+    assert dict(ensure_record(portal).pending) == {"a": 0}
+    assert remove_record(portal) is True
+    assert KEY not in annotations
+    assert remove_record(portal) is False
 
 
 # -- preloading the model -------------------------------------------------------------

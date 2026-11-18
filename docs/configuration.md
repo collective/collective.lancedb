@@ -84,7 +84,9 @@ again.
 The id of the embedding model, spelt exactly as it is registered. The
 settings form accepts `intfloat/multilingual-e5-small` and, in a process
 with the extra `[vector]` installed, the models the embedding library lists
-itself; other ids are refused.
+itself; other ids are refused. A value written to the registry in another
+way is not checked when it is saved; an id that is not known is then
+treated as "no model": nothing is embedded with it.
 
 Vectors of two models are never mixed. After the model is changed, the
 stored vectors no longer fit it: nothing is embedded and vector search

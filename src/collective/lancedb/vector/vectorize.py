@@ -95,6 +95,10 @@ class VectorizeReport:
     state_changed: bool = False
     #: Rows written to the chunks table: {table: rows}.
     written: Mapping[TableName, int] = field(default_factory=dict)
+    #: The result (ok, detail) of the second step of a rebuild, when this
+    #: tick ran it or found it waiting; None otherwise. For whoever records
+    #: the results of requests: the tick writes none itself.
+    rebuild_step: tuple[bool, str] | None = None
 
     @property
     def progressed(self) -> bool:
@@ -361,6 +365,7 @@ def _report(
     cursor_moved: bool = False,
     state_changed: bool = False,
     written: Mapping[TableName, int] | None = None,
+    rebuild_step: tuple[bool, str] | None = None,
 ) -> VectorizeReport:
     return VectorizeReport(
         done=done,
@@ -370,6 +375,7 @@ def _report(
         cursor_moved=cursor_moved,
         state_changed=state_changed,
         written=dict(written or {}),
+        rebuild_step=rebuild_step,
     )
 
 
@@ -764,6 +770,11 @@ def after_apply(
     )
 
 
+#: The detail of a request for a site that has no record (the add-on is
+#: not installed there).
+NO_RECORD = "no_record"
+
+
 def tick(
     site: Any,
     backend: LanceBackend,
@@ -775,14 +786,14 @@ def tick(
 ) -> VectorizeReport:
     """One tick of embedding for ``site`` (in ``SiteSession.after_commit``).
 
-    A scheduled rebuild is finished here first, in its own tick: the table
-    is emptied and the embedding starts over with the next tick.
+    A scheduled rebuild is finished here first, in a tick of its own: the
+    table is emptied and the embedding starts over with the next tick. The
+    step's result is returned in ``rebuild_step``; recording it is the
+    caller's part.
     """
-    enabled, _ = _settings(site)
-    state = state_of(site, create=enabled)
+    state = state_of(site)
     if state is None:
-        # Never turned on: nothing is kept for the site.
-        return _report(unavailable=reasons.VECTOR_DISABLED)
+        return _report()
     context = _context(site, state)
     if context.writes_held:
         return _report()
@@ -791,24 +802,25 @@ def tick(
         if outcome is None:
             return _report()
         ok, detail = outcome
-        _record_rebuild(site, ok, detail, now)
         if ok:
-            return _report(state_changed=True)
-        return _report(unavailable=detail)
+            return _report(state_changed=True, rebuild_step=outcome)
+        # A waiting step has the same answer tick after tick: it is handed
+        # out until it is recorded, and then no more.
+        return _report(
+            unavailable=detail,
+            rebuild_step=None if _recorded(site, outcome) else outcome,
+        )
     return run_tick(
         context, backend, clock=clock, lease_ok=lease_ok, keepalive=keepalive
     )
 
 
-def _record_rebuild(site: Any, ok: bool, detail: str, now: float) -> None:
-    """Write the result of the rebuild's second step, unless it is the one
-    already recorded (a waiting step would write it again every tick)."""
+def _recorded(site: Any, outcome: tuple[bool, str]) -> bool:
+    """Whether ``outcome`` is the result already recorded for the rebuild."""
     from collective.lancedb.maintenance import requests
 
     known = requests.results(site).get(REBUILD_ACTION)
-    if known is not None and (known["ok"], known["detail"]) == (ok, detail):
-        return
-    requests.record_result(site, REBUILD_ACTION, ok=ok, detail=detail, now=now)
+    return known is not None and (known["ok"], known["detail"]) == outcome
 
 
 def request_rebuild(site: Any) -> tuple[bool, str]:
@@ -817,13 +829,11 @@ def request_rebuild(site: Any) -> tuple[bool, str]:
     Called by the worker when the action was asked for; the worker commits
     and records the result. The table is emptied by a later tick.
     """
+    state = state_of(site)
+    if state is None:
+        return False, NO_RECORD
     enabled, _ = _settings(site)
-    blocker = _blocker(enabled)
-    if blocker is not None:
-        return False, blocker
-    state = state_of(site, create=True)
-    assert state is not None
-    return schedule_rebuild(state, None)
+    return schedule_rebuild(state, _blocker(enabled))
 
 
 def retry_failed(site: Any) -> int:

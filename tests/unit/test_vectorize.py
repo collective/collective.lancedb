@@ -27,6 +27,7 @@ def test_report_progressed_rules() -> None:
     assert not idle.progressed
     assert idle.written == {}
     assert (idle.cursor_moved, idle.state_changed) == (False, False)
+    assert idle.rebuild_step is None
     for change in (
         {"done": 1},
         {"skipped": 3},
@@ -54,3 +55,14 @@ def test_unavailable_report_is_never_progress() -> None:
     )
     assert not report.progressed
     assert dataclasses.replace(report, unavailable=None).progressed
+
+
+def test_rebuild_step_does_not_decide_progress() -> None:
+    idle = VectorizeReport(done=0, skipped=0, failed={}, unavailable=None)
+    # A finished step changes the state, and that is the progress; a
+    # waiting step comes with the reason it waits for.
+    assert not dataclasses.replace(idle, rebuild_step=(True, "done")).progressed
+    waiting = dataclasses.replace(
+        idle, rebuild_step=(False, "vector_disabled"), unavailable="vector_disabled"
+    )
+    assert not waiting.progressed

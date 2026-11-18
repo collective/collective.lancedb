@@ -50,21 +50,38 @@ def new_record() -> PersistentMapping[str, Any]:
     )
 
 
-def state_of(site: Any, *, create: bool = False) -> VectorState | None:
+def state_of(site: Any) -> VectorState | None:
     """The vector state of ``site``; None when the site has no record.
 
-    A site gets its record the first time vector search is turned on for
-    it (``create=True``); until then nothing is kept for it.
+    The record is made when the add-on is installed and removed when it is
+    uninstalled. Nothing else makes it: a tick or a request for a site
+    without one does nothing, so that an uninstalled site stays that way.
     """
     from zope.annotation.interfaces import IAnnotations
 
+    record = IAnnotations(site).get(KEY)
+    return None if record is None else VectorState(record)
+
+
+def ensure_record(site: Any) -> VectorState:
+    """Make the site's record if it has none (for the add-on's install)."""
+    from zope.annotation.interfaces import IAnnotations
+
     annotations = IAnnotations(site)
-    record = annotations.get(KEY)
-    if record is None:
-        if not create:
-            return None
-        record = annotations[KEY] = new_record()
-    return VectorState(record)
+    if KEY not in annotations:
+        annotations[KEY] = new_record()
+    return VectorState(annotations[KEY])
+
+
+def remove_record(site: Any) -> bool:
+    """Remove the site's record (for the uninstall); True when there was one."""
+    from zope.annotation.interfaces import IAnnotations
+
+    annotations = IAnnotations(site)
+    if KEY not in annotations:
+        return False
+    del annotations[KEY]
+    return True
 
 
 class VectorState:
