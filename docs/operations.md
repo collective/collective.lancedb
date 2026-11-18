@@ -16,7 +16,7 @@ It lists, for the process that served the page:
 | `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. |
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
-| `tables`, `rows`, `unindexed_rows` | The table names in use and not in use, rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
+| `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
 | `manifest` | The versions of the code that built the table, and which ones differ from the running code. |
 | `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
@@ -35,12 +35,12 @@ user names.
 | `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; **Rebuild the index into a new table** or, for the text extraction alone, **Index every document again** brings it up to date. |
 | `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. |
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
-| `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why). Writing goes on to the current table; **Discard the rebuild**, then start again. |
+| `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why) and no longer pauses writing. **Discard the rebuild**, then start again. See [When a rebuild fails](#when-a-rebuild-fails). |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
 | `unverified_pair` | The installed lancedb and pylance versions are not a pair that was checked together, though each is in the supported range. The process also logs it once at start-up (a warning). |
 | `pair_out_of_range` | A version is outside the supported range; this process does not write. The process also logs it once at start-up (an error). |
 | `pair_differs_from_writer` | This process has another lancedb and pylance pair than the writer recorded when it bound the directory (`pair` shows both): hosts with different versions open the same tables. Searches go on. The first search of the process also logs it once. Install the same versions on every host. |
-| `writer_blocked` | The worker of this process does not write (`worker.blocked_reason`, or this site in `worker.site_blocked`). |
+| `writer_blocked` | The worker of this process does not write (`worker.blocked_reason`, or this site in `worker.site_blocked`). For `reset_target_is_previous`, press **Build the index again from empty** once more (see [Building the index again from empty](#building-the-index-again-from-empty)). |
 | `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |
 | `segments_high` | A full-text index has many segments; an optimization merges them. Not shown in this version: the segment counts cannot be read yet. |
@@ -54,9 +54,16 @@ user names.
 
 ## After upgrading the add-on
 
-Open the status page and look at `rebuild_needed`, `schema_mismatch` and
-`writes_held`. While `writes_held` is shown, saved documents are not
-written to the table until an administrator starts the action it asks for.
+Open the status page and look at the warnings `rebuild_needed`,
+`schema_mismatch` and `writes_held`, and at `manifest.kind`:
+
+| `manifest.kind` | Searches | Writing | What to do |
+|---|---|---|---|
+| `none` | go on | goes on | Nothing. |
+| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` lists `extractor` alone), **Index every document again** is enough. |
+| `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. |
+| `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
+
 `CHANGES.md` says which versions need the table to be built again.
 
 ## Maintenance actions
@@ -80,64 +87,263 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Discard the rebuild** | Forgets a rebuild, running or failed. Its table is left for **Delete tables no longer used**. | no |
 | **Go back to the previous table** | Makes the table kept after the last switch the current one again. | yes |
 
-The status page shows what the worker did with each request under
-`requests`. For optimizing and the duplicate scan it is `scheduled`: the
-worker received the request, which does not say the action succeeded. For
-deleting unused tables it is `done`, `interrupted` (the worker lost its
-lease, was stopped or ran into a conflict; ask again), or the type of the
-error that stopped it.
+Next to each button, the page shows a request the worker has not taken
+yet, or the last result, in words; see
+[The status page during these actions](#the-status-page-during-these-actions).
+Starting a rebuild and going back to the previous table say next to
+their confirmation what they cost.
 
-## Rebuilding into a new table
-
-A rebuild brings the table up to date after an upgrade that changed the
-index settings or the normalization (`rebuild_needed`). It copies the
-rows of the current table; documents are not read again. It also fixes
-`schema_mismatch` when `manifest.kind` is `columns`: the copy reads the
-document columns only, and the new table gets the code's columns. It is
-refused until the index is built, while a table is built from empty, and
-when `manifest.kind` is `schema` (use **Build the index again from empty**
-instead).
-
-While it runs:
-
-- The indexing worker copies the rows in uid order, 500 per round, into a
-  new numbered table, and optimizes the new table every 5,000 rows.
-- Searches answer from the current table, except when `manifest.kind` is
-  `columns`: then they return no results (`manifest_mismatch`) until the
-  switch.
-- Saved documents, deletions and permission changes are not written:
-  they wait in the queue (`writes_held` is `rebuild`, with the seconds
-  since the start). Results are still checked by the catalog, so a
-  document whose access was removed is not shown; new documents and
-  access granted appear after the switch.
-- Both tables are on disk.
-
-When every row is copied, the worker optimizes the new table and checks
-that it holds no rows outside the indexes and exactly the uids and
-generations of the current table (not only as many rows). Then it
-switches in one transaction: the new table answers, the old one is kept
-as the previous table, and the queued documents are written to the new
-table. Readers follow the switch through the ZODB.
-
-If a check or a step fails, the rebuild stops with `rebuild_failed`, and
-writing goes on to the current table. **Discard the rebuild** and start
-again. A worker that loses its lease in the middle does not fail the
-rebuild: the next one goes on from where it stopped.
-
-**Go back to the previous table** is refused while a rebuild is recorded
-(running or failed: discard it first) and when the previous table no
-longer exists. The table taken back did not receive the edits made since
-the switch: use **Index every document again** afterwards. It is not done
-by itself.
-
-Old tables are never deleted by themselves. **Stop keeping the previous
-table**, then **Delete tables no longer used**, removes the previous table;
-the latter also removes the tables of discarded rebuilds.
+An action that needs the site's records of its tables is refused when
+they are missing ("apply the profile of collective.lancedb again": the
+profile makes the missing records) or cannot be read (the warning
+`manifest_broken`).
 
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, or when rows have waited
 outside the full-text indexes for an hour (the default), also on a site
 with no other work.
+
+## The site's tables
+
+Each site has one documents table that answers searches, the **current**
+table. The status page lists the tables under `tables`:
+
+| Key | What it is |
+|---|---|
+| `active` | The current table: searches read it and the worker writes to it. |
+| `previous` | The table that was current before the last switch, kept for **Go back to the previous table**. Empty when there is none. |
+| `build` | The table a rebuild is copying into. Empty when no rebuild is recorded. |
+| `unused` | This site's other tables on disk. Nothing reads or writes them; **Delete tables no longer used** removes them. |
+| `rollback_until` | The time of the last switch or rollback plus seven days. Shown for information only: nothing happens when it passes, and going back is still possible afterwards. |
+
+Tables are numbered. The first table has the name
+`documents__<site key>`; the later ones `documents__<site key>__t<number>`.
+Each rebuild and each build from empty takes a number that was never used
+by the site before, so a new table never takes the name of the previous
+table or of a table left on disk. Which number is current is recorded in
+the ZODB only; the table names carry no state.
+
+Tables are never deleted by themselves.
+
+## When writing is paused
+
+`writes_held` on the status page says that the worker does not write to the
+site's table, and why:
+
+| `writes_held.reason` | Why | Ends when |
+|---|---|---|
+| `rebuild` | A rebuild is running. `writes_held.seconds` counts from its start. | The rebuild switches to the new table, fails, or is discarded. |
+| `columns` | The table's normalized text columns differ from the running code (`manifest.kind` is `columns`). | A rebuild switches to a new table. |
+| `schema` | The table's document columns differ from the running code (`manifest.kind` is `schema`). | A build from empty is done. |
+
+For `columns` and `schema`, `writes_held.seconds` is empty: the start is
+not recorded. The age of the oldest job in `outbox` shows how long
+documents have been waiting.
+
+While writing is paused:
+
+- Saved documents, deletions and permission changes are not written to
+  LanceDB. They wait in the queue (`outbox.pending`) and nothing is lost;
+  they are written once the pause ends.
+- A build or **Index every document again** does not advance either: the
+  build cursor waits with the queue.
+- Search results are still checked by the catalog: a document whose access
+  was removed is not shown. New documents, new text and access granted
+  appear only after the pause ends.
+- Searches go on from the current table for `rebuild` when `manifest.kind`
+  is not `columns` or `schema`. For `columns` and `schema`, searches return
+  no results, with the reason `manifest_mismatch` (see
+  [reasons.md](reasons.md)).
+- The worker still takes the requests of the status page. **Optimize the
+  table** is recorded as `scheduled` and runs after the pause ends (after a
+  switch, on the new table). **Look for duplicated rows** runs during the
+  pause. **Delete tables no longer used** runs during the pause; it never
+  deletes the table being built.
+
+A pause for `columns` or `schema` lasts until an administrator starts the
+action it asks for: nothing starts it by itself.
+
+## Rebuilding into a new table
+
+A rebuild copies the rows of the current table into a new table, checks
+the copy, and switches to it. Documents are not read again from the site.
+Use it after an upgrade that changed the index settings, the normalization
+or the normalized text columns (`manifest.kind` is `index` or `columns`).
+
+### Before starting
+
+**Rebuild the index into a new table** (confirmed) is refused:
+
+| Message | Why |
+|---|---|
+| this process has the role none | The page was served by a process with the role `none`. |
+| the index is not built yet | The build marker is not `ready`. |
+| the index is being built again from empty | A build from empty has not made its table yet. |
+| the table cannot be copied: build the index again from empty | `manifest.kind` is `schema`. |
+| a rebuild was started already (discard a failed one first) | A rebuild is recorded, running or failed. |
+
+Choose a time when edits can wait: nothing saved during the rebuild
+reaches search results before the switch.
+
+### While it runs
+
+The indexing worker does one step per round, in this order:
+
+1. It makes the new table, empty. A table of the same name left on disk
+   is deleted first. If that name is the current or the previous table,
+   nothing is deleted and the rebuild fails (`build_table_in_use`).
+2. It copies the rows in uid order, 500 per round, and optimizes the new
+   table each time 5,000 more rows were copied.
+3. When every row is copied, it optimizes the new table and checks it:
+   no rows outside the full-text indexes, and exactly the uids and
+   generations of the current table (not only as many rows).
+4. It switches (below).
+
+The status page shows the rebuild under `rebuild`: its table number
+(`seq`), its start (`started_at`), the rows copied (`copied`) and, after a
+failure, `failed_reason`. Writing is paused (`writes_held` is `rebuild`,
+see [When writing is paused](#when-writing-is-paused)), and both tables
+are on disk.
+
+Deleted documents are not copied: the current table keeps a marker row for
+each of them, the new table does not. `rows` can therefore be lower after
+the switch.
+
+A worker that loses its lease or is stopped during a step does not fail
+the rebuild: the next round holding the lease does the step again, from
+the last row recorded. Several processes may take turns.
+
+### The switch
+
+The switch is one ZODB transaction. In it, the new table becomes the
+current one, the table that was current becomes the previous one, the
+rebuild record is cleared, and the new table's version is published for
+the readers. After the commit:
+
+- the worker writes the queued documents to the new table;
+- readers learn of the new table through the ZODB. A reader on another
+  host that cannot see the new table's files yet answers
+  `lance_unavailable` until it can; a search that had opened the old table
+  finishes on it.
+
+A table kept as previous before this switch is no longer kept: it moves
+to `unused`. Only one table is kept for going back.
+
+### When a rebuild fails
+
+The rebuild stops, the warning `rebuild_failed` is shown, and
+`rebuild.failed_reason` says why:
+
+| `failed_reason` | Why |
+|---|---|
+| `build_table_in_use` | The number taken for the new table names the current or the previous table. Nothing was deleted. |
+| `maintenance_failed` | A step of optimizing the new table failed. |
+| `unindexed_rows` | After the last optimization, the new table still held rows outside the full-text indexes. |
+| `rows_differ` | The new table does not hold exactly the uids and generations of the current table. |
+| another name | The type of the error raised while reading or writing the tables (for example `TableMissing`, `BackendReadError`). |
+
+A failed rebuild does nothing more and no longer pauses writing: the
+worker writes to the current table again. When `manifest.kind` is
+`columns`, writing stays paused for that reason (`writes_held` changes
+from `rebuild` to `columns`).
+
+To try again: **Discard the rebuild**, then **Rebuild the index into a
+new table**. The rebuild cannot be resumed from where it failed. The
+failed rebuild's table is left in `unused`.
+
+### Discarding a rebuild
+
+**Discard the rebuild** (no confirmation) forgets a recorded rebuild,
+running or failed. Writing goes on to the current table at once (unless
+`manifest.kind` is `columns` or `schema`). The rebuild's table is left in
+`unused`. It is refused when no rebuild is recorded.
+
+## Going back to the previous table
+
+**Go back to the previous table** (confirmed) makes the previous table the
+current one again, and the current one the previous one; its version is
+published for the readers in the same transaction. Pressing it again goes
+forward again.
+
+It is refused:
+
+| Message | Why |
+|---|---|
+| there is no previous table | No switch happened, or **Stop keeping the previous table** was used. |
+| a rebuild was started: discard it first | A rebuild is recorded, running or failed. |
+| the previous table no longer exists | The table is not on disk. |
+| the tables cannot be read (...) | This process could not open the LanceDB directory. |
+
+**The table taken back did not receive the edits made since the
+switch.** Run **Index every document again** afterwards; it is not done by
+itself.
+
+The table taken back was built with the settings of the code that ran
+before the switch: after going back, `manifest.kind` may show `index` or
+`columns` again.
+
+## Deleting old tables
+
+- **Stop keeping the previous table** (confirmed) forgets the previous
+  table. Going back is no longer possible; the table moves to `unused`.
+- **Delete tables no longer used** (confirmed) asks the worker to delete
+  every table listed in `unused`: former previous tables, tables of
+  discarded or failed rebuilds, the tables a build from empty replaced. It
+  never deletes the current, the previous or the rebuild's table. Only
+  names of exactly this site's form count: another site's tables are not
+  touched, even when its key starts with this site's key.
+
+The line next to its button gives the result: done, stopped before the
+end (the worker lost its lease, was stopped or ran into a conflict; the
+tables deleted so far stay deleted, ask again for the rest), or failed
+with the type of the error. Look at `tables.unused` afterwards.
+
+## Building the index again from empty
+
+**Build the index again from empty** (confirmed) takes a new table number,
+makes it the current table, forgets the previous table and any rebuild,
+and starts a build of every document of the site into it. Use it when
+`manifest.kind` is `schema`, or when the table is damaged
+(`worker.site_blocked` names `table_damaged`).
+
+- Searches answer `not_built` until the build is done, and **Mark the
+  index ready** is refused until the worker has made the new table.
+- On its next round the worker makes the new table empty (deleting a table
+  of that name left on disk), then builds into it.
+- The tables used before stay on disk, in `unused`.
+
+If the worker reports `reset_target_is_previous` for the site (under
+`worker.site_blocked`), the new table number named the previous table: the
+worker deleted nothing and stopped writing for the site. Press **Build the
+index again from empty** once more; it takes another number.
+
+## The status page during these actions
+
+| You want to know | Look at |
+|---|---|
+| Whether writing is paused, and why | The line above the warnings, `writes_held`, the warning `writes_held` |
+| How far a rebuild is | `rebuild.copied`, against `rows` of the current table (`rows` also counts the markers of deleted documents, which are not copied) |
+| Why a rebuild stopped | `rebuild.failed_reason`, the warning `rebuild_failed` |
+| Which table answers, which is kept | `tables.active`, `tables.previous` |
+| What can be deleted | `tables.unused` |
+| Whether the readers follow | `published` (the table and version the writer published) and `freshness` (what this process reads) |
+| Whether the worker took an action | The line next to its button; `requests.pending` and `requests.results`; the warning `request_not_taken` after a minute |
+| How long documents have waited | `outbox.pending`, the oldest pending job |
+
+The line next to each button reads:
+
+| Line | Meaning |
+|---|---|
+| Asked ... seconds ago; not taken by the indexing worker yet. | The request waits for the worker's next round. |
+| Last: received and scheduled by the worker | Optimizing, the duplicate scan: the worker received the request. It does not say the action succeeded; the line names the items that show it. |
+| Last: done | Deleting unused tables: done. |
+| Last: stopped before the end; ask again | Deleting unused tables: the worker lost its lease, was stopped or ran into a conflict. Tables deleted so far stay deleted. |
+| Last: failed, ... | The type of the error that stopped the action. |
+| Last: not run by this version | This version of the worker does not run the action. |
+
+Actions that run in the request itself (all others) show their result
+once, at the top of the page, after the button is pressed. The page lists
+the values of the process that served it.
 
 ## The page cache of plone.app.caching
 

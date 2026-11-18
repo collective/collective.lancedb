@@ -8,7 +8,7 @@
 | [search-behaviour.md](search-behaviour.md) | How searches differ from Plone's ZCTextIndex |
 | [reasons.md](reasons.md) | Why a search answered nothing, and how to fix it |
 | [rest-api.md](rest-api.md) | The `@lancedb-search` REST service |
-| [operations.md](operations.md) | The status page, its warnings, maintenance actions, backups, known limits |
+| [operations.md](operations.md) | The status page, its warnings, maintenance actions, rebuilding and switching tables, backups, known limits |
 | [uninstall.md](uninstall.md) | Going back to Plone's own full-text index |
 | [vector.md](vector.md) | Vector and hybrid search (not yet available) |
 | [compat/version-spike.md](compat/version-spike.md) | Measurements: the lancedb and pylance versions |
