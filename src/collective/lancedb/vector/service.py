@@ -4,6 +4,10 @@ Vector and hybrid search answer for the first ``MAX_DEPTH`` results only.
 Both sides are always read to the same depth, whatever page is asked for,
 so that going from page to page never changes the order.
 
+Negated words cannot be searched by meaning, and the other operators say
+nothing to a vector: the text that is embedded is the positive words of
+the query, in the order written.
+
 This module imports neither Plone nor LanceDB.
 """
 
@@ -13,6 +17,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Generic
 
+from collective.lancedb.text.ast import All
+from collective.lancedb.text.ast import AnyOf
+from collective.lancedb.text.ast import Not
+from collective.lancedb.text.ast import TextQuery
+from collective.lancedb.text.ast import positive_leaves
 from collective.lancedb.vector.hybrid import H
 from collective.lancedb.vector.hybrid import fuse
 
@@ -74,3 +83,20 @@ def rank_hybrid(keyword: Side[H], vector: Side[H]) -> Ranking[H]:
         tuple(item.hit for item in fused[:DEPTH]),
         keyword.truncated or vector.truncated,
     )
+
+
+def has_negation(node: TextQuery) -> bool:
+    """Whether the query excludes a word anywhere."""
+    if isinstance(node, Not):
+        return True
+    if isinstance(node, All | AnyOf):
+        return any(has_negation(child) for child in node.nodes)
+    return False
+
+
+def vector_text(node: TextQuery) -> str:
+    """The text to embed for a query: its positive leaves, joined by spaces.
+
+    Operators and quotes are left out; a leaf written twice counts once.
+    """
+    return " ".join(leaf.text for leaf in positive_leaves(node))

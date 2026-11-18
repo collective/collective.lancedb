@@ -12,10 +12,13 @@ PACKAGE = Path(__file__).resolve().parents[2] / "src" / "collective" / "lancedb"
 #: the embedding library, inside functions.
 PURE = [
     "embedding/contract.py",
+    "embedding/fake.py",
     "embedding/interfaces.py",
     "embedding/models.py",
+    "vector/availability.py",
     "vector/chunker.py",
     "vector/hybrid.py",
+    "vector/search.py",
     "vector/service.py",
 ]
 FORBIDDEN = (
