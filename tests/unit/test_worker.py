@@ -1509,3 +1509,30 @@ def test_takeover_of_expired_schedules_one_scan_and_no_requeue(
     # requeued without duplicates.
     assert scans == [documents_table_name("/a")]
     assert world.read("/a")["outbox"].count_states()["pending"] == pending
+
+
+def test_a_write_overtaken_by_a_newer_one_completes_its_job(world: World) -> None:
+    # Another writer stored a newer generation between this tick's read and
+    # its write (spec 01 4.3): the item is skipped, the job is done (the
+    # newer writer's job covers the document) and Status counts it.
+    import dataclasses
+
+    from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import Outcome
+
+    world.save("/a", "u1")
+    real_apply = world.backend.apply
+
+    def overtaken(table: Any, batch: Any) -> BatchResult:
+        result = real_apply(table, batch)
+        return dataclasses.replace(
+            result,
+            outcomes={uid: Outcome.SKIPPED_STALE for uid in result.outcomes},
+            rows_written=0,
+        )
+
+    world.backend.apply = overtaken  # type: ignore[method-assign]
+    worker = world.worker()
+    worker.tick()
+    assert world.read("/a")["outbox"].stats().pending == 0
+    assert worker.status().skipped_stale == 1
