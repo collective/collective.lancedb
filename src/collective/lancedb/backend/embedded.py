@@ -916,19 +916,30 @@ class EmbeddedBackend:
             )
         )
 
-    def chunk_generations_between(
-        self, table: TableName, *, after_uid: str | None, through_uid: str | None
-    ) -> dict[str, str]:
+    def chunk_uids_between(
+        self,
+        table: TableName,
+        *,
+        after_uid: str | None,
+        through_uid: str | None,
+        without: Sequence[str],
+        limit: int,
+    ) -> list[str]:
         self._dimension(self._handle(table), table)
         clauses = [f"uid > {quote_literal(after_uid or '')}"]
         if through_uid is not None:
             clauses.append(f"uid <= {quote_literal(through_uid)}")
+        if without:
+            clauses.append(f"NOT ({_uid_clause(without)})")
         where = " AND ".join(clauses)
-        return generations_by_uid(
-            self._read(
-                table, lambda handle: self._rows(handle, where, ["uid", "generation"])
+
+        def read(handle: Any) -> list[Row]:
+            rows: list[Row] = (
+                handle.search().where(where).select(["uid"]).limit(limit).to_list()
             )
-        )
+            return rows
+
+        return sorted({str(row["uid"]) for row in self._read(table, read)})
 
     def count_chunks(self, table: TableName) -> int:
         self._dimension(self._handle(table), table)

@@ -201,3 +201,42 @@ def test_orphan_that_was_waiting_is_forgotten(world: World) -> None:
     rescan(world)
     assert "x" not in world.state.failed
     assert world.chunk_counts() == {"a": 1}
+
+
+def test_reading_for_orphans_is_bounded_and_still_finds_all(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A big table was taken back to a small one: far more chunks without a
+    # document than one read takes.
+    monkeypatch.setattr(vectorize, "ORPHAN_ROWS", 2)
+    world.ready(world.doc("a"))
+    orphan(world, "s", "t", "u", "v", "w", "x", "y", "z")
+    limits: list[int] = []
+    real = world.backend.chunk_uids_between
+
+    def counted(table: Any, **kw: Any) -> list[str]:
+        limits.append(kw["limit"])
+        found: list[str] = real(table, **kw)
+        assert len(found) <= kw["limit"]
+        return found
+
+    world.backend.chunk_uids_between = counted  # type: ignore[method-assign]
+    world.state.missed = True
+    world.run()
+    assert set(limits) == {2}
+    assert world.chunk_counts() == {"a": 1}
+    assert world.state.state == "ready"
+
+
+def test_cursor_waits_until_a_read_finds_no_orphan(world: World) -> None:
+    world.ready(world.doc("a"), world.doc("b"))
+    orphan(world, "x")
+    world.state.missed = True
+    first = world.tick()
+    # The orphan is gone, but a bounded read may have missed others: the
+    # same stretch is read once more before the scan is over.
+    assert world.chunk_counts() == {"a": 1, "b": 1}
+    assert first.progressed and not first.cursor_moved
+    assert world.state.state == "building"
+    second = world.tick()
+    assert second.cursor_moved and world.state.state == "ready"

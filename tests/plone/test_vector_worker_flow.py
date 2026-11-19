@@ -34,6 +34,7 @@ from collective.lancedb.site import site_id_of
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.state import ensure_record
 from collective.lancedb.vector.state import state_of
+from plone import api
 
 pytestmark = [
     pytest.mark.plone,
@@ -209,10 +210,42 @@ def test_chunk_failure_in_after_apply_keeps_keyword_writes(
     state = vector.state()
     assert state.after_apply_failures == 1
     assert state.last_error == "BackendError"
-    # The comparison it asked for already ran in the same worker tick
-    # (after_commit): the chunks match the documents again.
+    # The comparison it asked for started in the same worker tick
+    # (after_commit) and removed the chunks that the failure left; it is
+    # over once a tick finds no such chunks any more.
     assert not state.missed
-    assert state.state == "ready"
+    assert vector.chunk_generation(uid) is None
+    vector.until_ready()
+    assert vector.chunk_generation(uid) is None
+
+
+def test_rollback_removes_chunks_of_a_document_the_restored_table_lacks(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+) -> None:
+    rig.start()
+    rig.until_switched()
+    # Made after the switch: the previous table has no row for it.
+    api.content.create(container=rig.portal, type="Document", id="late", title="Late")
+    transaction.commit()
+    uid = uid_of(rig, "late")
+    vector.until_ready()
+    assert vector.chunk_generation(uid) == vector.document_generation(uid)
+    kept = uid_of(rig, "doc0")
+    transaction.begin()
+    with use_settings(rig.settings):
+        rebuild.rollback(
+            rig.portal, rig.backend, ensure_writer_state(rig.portal), now=time.time()
+        )
+    transaction.commit()
+    table = manifest.active_table(rig.portal)
+    assert uid not in rig.backend.row_states(table, [uid])
+    assert vector.chunk_generation(uid) is not None
+    # The comparison that follows finds the chunks without a row and
+    # removes them; the other documents keep theirs.
+    vector.until_ready()
+    assert vector.chunk_generation(uid) is None
+    assert vector.chunk_generation(kept) == vector.document_generation(kept)
 
 
 def test_conflict_error_from_after_apply_aborts_the_tick(
