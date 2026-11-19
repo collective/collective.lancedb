@@ -1,0 +1,102 @@
+"""A recorded limit: a writer holding the documents table of before a switch.
+
+Chunks are written only as the set of the generation their document row has
+(spec 09; ``plan_chunk_sets``), checked against the documents table the
+writer names. A writer that lost its turn across a table switch still
+names the table of before. Its check passes against that table's older
+row, and its chunks of the older generation replace the newer ones; the
+new writer's next ticks do not notice. This pins what happens today (the
+docs say the check holds "on the same documents table"); it is not a
+guarantee. The same write checked against the current documents table is
+refused, which is the check this limit lies outside of. Real LanceDB, two
+connections.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from tests.unit.vector.conftest import DIMENSION
+from tests.unit.vector.conftest import SITE
+from tests.unit.vector.conftest import World
+from tests.unit.vector.conftest import gen
+
+from collective.lancedb.backend.embedded import EmbeddedBackend
+from collective.lancedb.backend.records import ChunkRow
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.schema import documents_table_name
+
+pytestmark = pytest.mark.lancedb
+
+PUBLIC = FilterColumns(("Anonymous",), None, None)
+
+
+class Switched:
+    def __init__(self, tmp_path: Path) -> None:
+        self.world = World()
+        self.world.backend = EmbeddedBackend(tmp_path / "db")
+        self.old = EmbeddedBackend(tmp_path / "db")
+        world = self.world
+        # The document at generation 1, embedded, in the table of before.
+        self.before = world.documents
+        world.backend.ensure_table(self.before)
+        world.write(world.doc("a", 1, chunks=1), tell=False)
+        world.run()
+        # A switch to a new documents table, then an edit (generation 3) by
+        # the new writer, embedded.
+        self.active = documents_table_name(SITE, seq=2)
+        world.backend.ensure_table(self.active)
+        world.documents = self.active
+        world.write(world.doc("a", 1, chunks=1), tell=False)
+        world.write(world.doc("a", 3, chunks=3))
+        world.run()
+        assert self.chunks() == ({"a": gen(3)}, 3)
+
+    def chunks(self) -> tuple[dict[str, str], int]:
+        backend = self.world.backend
+        backend.refresh(self.world.chunks)
+        return (
+            backend.chunk_generations(self.world.chunks, ["a"]),
+            backend.count_chunks(self.world.chunks),
+        )
+
+    def old_write(self, documents: str) -> object:
+        """The old writer's set of generation 1, checked against ``documents``."""
+        rows = (ChunkRow("a", gen(1), 0, 0, 1, [1.0] * DIMENSION, PUBLIC),)
+        return self.old.replace_chunk_sets(
+            self.world.chunks, documents, [ChunkSet("a", gen(1), rows)]
+        )
+
+    def close(self) -> None:
+        self.old.close()
+        self.world.backend.close()
+
+
+@pytest.fixture
+def switched(tmp_path: Path) -> Iterator[Switched]:
+    found = Switched(tmp_path)
+    yield found
+    found.close()
+
+
+def test_limit_an_old_writer_on_the_table_of_before_puts_old_chunks_back(
+    switched: Switched,
+) -> None:
+    result = switched.old_write(switched.before)
+    assert result.skipped_stale == ()  # type: ignore[attr-defined]
+    assert switched.chunks() == ({"a": gen(1)}, 1)
+    # The new writer does not notice: its ticks find nothing to do.
+    switched.world.run()
+    assert switched.chunks() == ({"a": gen(1)}, 1)
+    assert switched.world.state.state == "ready"
+
+
+def test_the_same_write_against_the_current_table_is_refused(
+    switched: Switched,
+) -> None:
+    result = switched.old_write(switched.active)
+    assert result.skipped_stale == ("a",)  # type: ignore[attr-defined]
+    assert switched.chunks() == ({"a": gen(3)}, 3)
