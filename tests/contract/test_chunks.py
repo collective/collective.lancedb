@@ -322,6 +322,97 @@ def test_replace_chunk_sets_skips_stale_generation(harness: Any, chunks: Any) ->
     assert keys(hits(harness, chunks)) == [("u1", 0), ("u2", 0)]
 
 
+@pytest.mark.parametrize(
+    "restored", [0, 1, 3, 5], ids=["empty", "fewer", "as-many", "more"]
+)
+def test_older_set_replaces_chunks_that_are_newer_than_the_document(
+    harness: Any, chunks: Any, restored: int
+) -> None:
+    # The documents table was taken back: its row is older than the chunks.
+    # The row is what counts, and a set made of it replaces them all,
+    # however many chunks it has, and also when it has none.
+    backend = harness.backend
+    harness.write(harness.record("u1", 3), harness.record("u2", 3))
+    backend.replace_chunk_sets(
+        chunks,
+        harness.table,
+        [chunk_set(harness, "u1", 3, [X, Y, Z]), chunk_set(harness, "u2", 3, [X])],
+    )
+    backend.delete_rows(harness.table, ["u1"])
+    harness.write(harness.record("u1", 1))
+    result = backend.replace_chunk_sets(
+        chunks, harness.table, [chunk_set(harness, "u1", 1, [XY] * restored)]
+    )
+    # The three newer chunks went, all of them; the set was written whole.
+    assert (result.rows_written, result.rows_removed) == (restored, 3)
+    assert (result.skipped_stale, result.skipped_missing) == ((), ())
+    found = {
+        (hit.uid, hit.chunk_index): hit.generation for hit in hits(harness, chunks)
+    }
+    expected = {("u1", index): harness.gen(1) for index in range(restored)}
+    assert found == expected | {("u2", 0): harness.gen(3)}
+    # Written again, nothing changes: the chunks are those of the row.
+    again = backend.replace_chunk_sets(
+        chunks, harness.table, [chunk_set(harness, "u1", 1, [XY] * restored)]
+    )
+    assert (again.rows_written, again.rows_removed) == (restored, 0)
+
+
+def test_restored_and_current_documents_in_one_write(harness: Any, chunks: Any) -> None:
+    # Each document is judged by its own row: one whose chunks are ahead of
+    # it, one that is written for the first time, one written again.
+    backend = harness.backend
+    harness.write(harness.record("u1", 3), harness.record("u3", 2))
+    backend.replace_chunk_sets(
+        chunks,
+        harness.table,
+        [chunk_set(harness, "u1", 3, [X, Y, Z]), chunk_set(harness, "u3", 2, [X, Y])],
+    )
+    backend.delete_rows(harness.table, ["u1"])
+    harness.write(harness.record("u1", 1), harness.record("u2", 5))
+    result = backend.replace_chunk_sets(
+        chunks,
+        harness.table,
+        [
+            chunk_set(harness, "u1", 1, [XY]),
+            chunk_set(harness, "u2", 5, [Z, Z]),
+            chunk_set(harness, "u3", 2, [Z]),
+        ],
+    )
+    assert (result.rows_written, result.rows_removed) == (4, 4)
+    found = {
+        (hit.uid, hit.chunk_index): hit.generation for hit in hits(harness, chunks)
+    }
+    assert found == {
+        ("u1", 0): harness.gen(1),
+        ("u2", 0): harness.gen(5),
+        ("u2", 1): harness.gen(5),
+        ("u3", 0): harness.gen(2),
+    }
+
+
+@pytest.mark.parametrize("set_generation", [2, 4], ids=["older", "newer"])
+def test_set_of_another_generation_than_the_document_is_not_written(
+    harness: Any, chunks: Any, set_generation: int
+) -> None:
+    # A set is made of one row of the documents table. If the row is of
+    # another generation by now, older or newer, the set is not of it.
+    backend = harness.backend
+    harness.write(harness.record("u1", 3))
+    backend.replace_chunk_sets(
+        chunks, harness.table, [chunk_set(harness, "u1", 3, [X, Y])]
+    )
+    result = backend.replace_chunk_sets(
+        chunks, harness.table, [chunk_set(harness, "u1", set_generation, [Z, Z, Z])]
+    )
+    assert result.skipped_stale == ("u1",)
+    assert (result.rows_written, result.rows_removed) == (0, 0)
+    found = {
+        (hit.uid, hit.chunk_index): hit.generation for hit in hits(harness, chunks)
+    }
+    assert found == {("u1", 0): harness.gen(3), ("u1", 1): harness.gen(3)}
+
+
 def test_replace_chunk_sets_reports_missing_document(harness: Any, chunks: Any) -> None:
     backend = harness.backend
     harness.write(harness.record("u1"), harness.record("u2"))

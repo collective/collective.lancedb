@@ -30,6 +30,7 @@ from collective.lancedb.backend.chunks import CHUNK_KEY
 from collective.lancedb.backend.chunks import CHUNK_STATE_COLUMNS
 from collective.lancedb.backend.chunks import DISTANCE
 from collective.lancedb.backend.chunks import DOCUMENT_STATE_COLUMNS
+from collective.lancedb.backend.chunks import ChunkPlan
 from collective.lancedb.backend.chunks import generations_by_uid
 from collective.lancedb.backend.chunks import plan_chunk_sets
 from collective.lancedb.backend.chunks import plan_filter_updates
@@ -211,6 +212,15 @@ def _not_newer_clause(
         for uid in uids
     ]
     return " OR ".join(parts)
+
+
+def _newer_clause(uids: Sequence[str], bounds: Mapping[str, str]) -> str:
+    """The chunks of ``uids`` that are newer than the generation of their
+    set (``bounds``)."""
+    return " OR ".join(
+        f"(uid = {quote_literal(uid)} AND generation > {quote_literal(bounds[uid])})"
+        for uid in uids
+    )
 
 
 class EmbeddedBackend:
@@ -781,63 +791,51 @@ class EmbeddedBackend:
     def replace_chunk_sets(
         self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
     ) -> ChunkSetsResult:
-        uids = require_distinct_uids(item.uid for item in items)
+        require_distinct_uids(item.uid for item in items)
         with self._write_lock:
             handle = self._writer(table)
             dimension = self._dimension(handle, table)
-            plan = plan_chunk_sets(
-                items, self._document_states(documents, uids), dimension
-            )
-            written = len(plan.rows)
-            removed = 0
+            plan = self._chunk_plan(documents, items, dimension)
+            written = removed = 0
             stale, missing = plan.skipped_stale, plan.skipped_missing
             try:
                 if plan.replaced:
-                    # One merge: rows with the same key are replaced, new ones
-                    # added, and the other rows of the same documents removed.
-                    # A delete followed by an add would leave a document
-                    # without chunks if the add never happened.
-                    #
-                    # Another writer may have written since the plan was made
-                    # (this one lost its turn and has not noticed yet): rows
-                    # of a newer generation are neither replaced nor removed.
-                    data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
                     bounds = {item.uid: item.generation for item in items}
-                    merged = (
-                        handle.merge_insert(CHUNK_KEY)
-                        .when_matched_update_all(where=NOT_OLDER)
-                        .when_not_matched_insert_all()
-                        .when_not_matched_by_source_delete(
-                            _not_newer_clause(
-                                plan.replaced, bounds, unbounded=plan.skipped_missing
-                            )
-                        )
-                        .execute(data)
+                    removed += self._merge_chunks(handle, plan, bounds)
+                    kept = [
+                        item
+                        for item in items
+                        if item.uid in plan.replaced and item.uid not in missing
+                    ]
+                    # The documents rows are what counts, and they are read
+                    # once more, now that the rows are in the table. A set
+                    # whose document was written or removed meanwhile lost
+                    # (another writer took over, and this one has not
+                    # noticed yet): its rows are taken out again.
+                    kept, late, gone = self._drop_overtaken(
+                        handle, documents, kept, bounds, dimension
                     )
-                    removed = int(merged.num_deleted_rows)
-                    # Rows that are new to the table cannot be held back by
-                    # a condition. The documents are read once more: a set
-                    # whose document was written or removed meanwhile is
-                    # taken out again, and reported as not written.
-                    kept = [item for item in items if item.rows]
-                    again = plan_chunk_sets(
-                        kept,
-                        self._document_states(documents, [item.uid for item in kept]),
-                        dimension,
-                    )
-                    overtaken = again.skipped_stale + again.skipped_missing
-                    late = [uid for uid in overtaken if uid not in stale + missing]
-                    if late:
-                        handle.delete(_not_newer_clause(late, bounds))
-                        written -= sum(
-                            len(item.rows) for item in items if item.uid in late
+                    # Then the chunks are compared with the sets. Chunks
+                    # newer than their document's row can only be left from
+                    # a table that was taken back: they go, and the sets of
+                    # those documents are written once more.
+                    ahead = self._chunks_ahead(handle, kept, bounds)
+                    if ahead:
+                        clause = _newer_clause(ahead, bounds)
+                        removed += int(handle.count_rows(clause))
+                        handle.delete(clause)
+                        again = [item for item in kept if item.uid in ahead]
+                        removed += self._merge_chunks(
+                            handle,
+                            self._chunk_plan(documents, again, dimension),
+                            bounds,
                         )
-                        stale += tuple(
-                            uid for uid in again.skipped_stale if uid in late
+                        kept, later, lost = self._drop_overtaken(
+                            handle, documents, kept, bounds, dimension
                         )
-                        missing += tuple(
-                            uid for uid in again.skipped_missing if uid in late
-                        )
+                        late, gone = late + later, gone + lost
+                    stale, missing = stale + late, missing + gone
+                    written = self._require_stored(handle, table, kept, bounds)
                     self._swap(table)
                 version = int(handle.version)
             except BackendError:
@@ -853,6 +851,99 @@ class EmbeddedBackend:
             skipped_stale=stale,
             skipped_missing=missing,
         )
+
+    def _chunk_plan(
+        self, documents: TableName, items: Sequence[ChunkSet], dimension: int
+    ) -> ChunkPlan:
+        """``plan_chunk_sets`` against the documents rows as they are now."""
+        return plan_chunk_sets(
+            items,
+            self._document_states(documents, [item.uid for item in items]),
+            dimension,
+        )
+
+    def _drop_overtaken(
+        self,
+        handle: Any,
+        documents: TableName,
+        items: list[ChunkSet],
+        bounds: Mapping[str, str],
+        dimension: int,
+    ) -> tuple[list[ChunkSet], tuple[str, ...], tuple[str, ...]]:
+        """Take out the rows of the sets whose document row is no longer of
+        their generation: the sets that are left, the uids whose document
+        was written again, and those whose document is gone."""
+        check = self._chunk_plan(documents, items, dimension)
+        lost = check.skipped_stale + check.skipped_missing
+        if lost:
+            handle.delete(_not_newer_clause(lost, bounds))
+        return (
+            [item for item in items if item.uid not in lost],
+            check.skipped_stale,
+            check.skipped_missing,
+        )
+
+    def _merge_chunks(
+        self, handle: Any, plan: ChunkPlan, bounds: Mapping[str, str]
+    ) -> int:
+        """Write a plan in one merge; the rows it removed.
+
+        Rows with the same key are replaced, new ones added, and the other
+        rows of the same documents removed. A delete followed by an add
+        would leave a document without chunks if the add never happened.
+
+        Rows of a newer generation are neither replaced nor removed:
+        another writer may have written them since the plan was made.
+        """
+        if not plan.replaced:
+            return 0
+        data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
+        merged = (
+            handle.merge_insert(CHUNK_KEY)
+            .when_matched_update_all(where=NOT_OLDER)
+            .when_not_matched_insert_all()
+            .when_not_matched_by_source_delete(
+                _not_newer_clause(plan.replaced, bounds, unbounded=plan.skipped_missing)
+            )
+            .execute(data)
+        )
+        return int(merged.num_deleted_rows)
+
+    def _chunk_generations_of(
+        self, handle: Any, uids: Sequence[str]
+    ) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {uid: [] for uid in uids}
+        if uids:
+            for row in self._rows(handle, _uid_clause(uids), ["uid", "generation"]):
+                found[str(row["uid"])].append(str(row["generation"]))
+        return found
+
+    def _chunks_ahead(
+        self, handle: Any, items: list[ChunkSet], bounds: Mapping[str, str]
+    ) -> list[str]:
+        """The uids of ``items`` that have chunks newer than their set."""
+        generations = self._chunk_generations_of(handle, [item.uid for item in items])
+        return [
+            item.uid
+            for item in items
+            if any(found > bounds[item.uid] for found in generations[item.uid])
+        ]
+
+    def _require_stored(
+        self,
+        handle: Any,
+        table: TableName,
+        items: list[ChunkSet],
+        bounds: Mapping[str, str],
+    ) -> int:
+        """The rows of ``items`` as the table has them now; an error unless
+        each document has exactly the chunks of its set. A write that the
+        table did not take is never counted as done."""
+        generations = self._chunk_generations_of(handle, [item.uid for item in items])
+        for item in items:
+            if generations[item.uid] != [bounds[item.uid]] * len(item.rows):
+                raise BackendError(f"write to {table} was not taken for every row")
+        return sum(len(item.rows) for item in items)
 
     def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
         with self._write_lock:
