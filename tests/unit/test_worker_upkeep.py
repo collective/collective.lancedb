@@ -610,3 +610,25 @@ def test_two_interrupted_tables_do_not_starve_a_third(
         worker.tick()
     assert documents_table_name("/b") in backend.maintained
     assert chunks in backend.maintained
+
+
+def test_an_early_site_due_every_tick_does_not_starve_a_later_site(
+    world: World,  # noqa: F811
+) -> None:
+    # Codex's trace: an early site keeps its documents and chunks tables
+    # due in every tick (each maintenance finishes, the next writes make
+    # it due again); a later site's table is due too.
+    from collective.lancedb.backend.schema import chunks_table_name
+
+    chunks = chunks_table_name("/a")
+    backend = CountingBackend()
+    backend.ensure_chunks_table(chunks, 4)
+    with world.edit() as sites:
+        sites["/a"]["derived"] = (chunks,)
+    worker = due_everywhere(world, backend)
+    later = documents_table_name("/b")
+    for _ in range(3):
+        worker.upkeep.request(documents_table_name("/a"))
+        worker.upkeep.request(chunks)
+        worker.tick()
+    assert later in backend.maintained
