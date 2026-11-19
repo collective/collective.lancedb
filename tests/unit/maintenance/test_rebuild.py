@@ -769,3 +769,20 @@ def test_rollback_without_an_outbox_is_refused_as_missing_records(
     with pytest.raises(manifest.ManifestMissing):
         rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
     assert manifest.read(rig.site) == before
+
+
+def test_rollback_goes_on_after_a_failed_build(rig: Rig) -> None:
+    """A build stopped by an error is not running: going back is allowed,
+    and the rows are distrusted as on any rollback."""
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    outbox = get_outbox(rig.site)
+    assert outbox is not None
+    outbox.request_build(now=int(NOW * 1_000_000))
+    outbox.fail_build("BackendReadError")
+    assert outbox.build_progress() is not None
+    assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10) == 1
+    assert manifest.read(rig.site).active == 1
+    assert outbox.rows_untrusted()

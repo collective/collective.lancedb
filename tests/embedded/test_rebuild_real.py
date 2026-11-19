@@ -206,3 +206,69 @@ def test_missing_new_table_is_reported_not_created(site: Any, tmp_path: Path) ->
         matches(reader, site, active, "word")
     assert not reader.table_exists(active)
     assert active not in EmbeddedBackend(uri).list_tables()
+
+
+def drop_unused(site: Any, backend: Any) -> list[Any]:
+    """What the worker does for the action drop_unused."""
+    dropped = manifest.unused_tables(site, backend)
+    for name in dropped:
+        backend.drop_table(name)
+    return dropped
+
+
+def opens(backend: Any, name: Any) -> bool:
+    try:
+        backend.refresh(name)
+        backend.count_rows(name)
+    except TableMissing:
+        return False
+    return True
+
+
+def test_unused_tables_go_and_the_tables_in_use_stay(site: Any, tmp_path: Path) -> None:
+    """The rule of the tables that may be deleted (spec 08 5.3 item 9), on
+    LanceDB: after a switch and in the middle of a rebuild, deleting the
+    unused tables leaves the current, the previous and the building table
+    able to open, and another site's tables alone."""
+    backend = EmbeddedBackend(tmp_path / "lance")
+    first = table(site, 1)
+    backend.ensure_table(first)
+    backend.apply(
+        first, WriteBatch(upserts=(record(site, "u1", "some text"),), indexed_at=WHEN)
+    )
+    manifest.record_first_build(site)
+    stray = table(site, 7)  # a leftover numbered table of this site
+    backend.ensure_table(stray)
+    other = schema.documents_table_name(site_id_of(site) + "x", 2)
+    backend.ensure_table(other)
+    # A name that starts like this site's but is not of its form.
+    lookalike = type(first)(f"{first}x")
+    backend.ensure_table(lookalike)
+
+    assert run_rebuild(site, backend, WriterState()).switched
+    current, previous = manifest.active_table(site), manifest.previous_table(site)
+    assert (current, previous) == (table(site, 2), first)
+    assert drop_unused(site, backend) == [stray]
+    assert opens(backend, current) and opens(backend, previous)
+    assert not opens(backend, stray)
+
+    # A second rebuild, stopped after making its table.
+    backend.ensure_table(stray)
+    rebuild.start(site, now=NOW)
+    rebuild.advance(
+        site,
+        backend,
+        WriterState(),
+        now=NOW,
+        lease_ok=lambda: True,
+        keepalive=keepalive,
+    )
+    building = manifest.build_table(site)
+    assert building is not None and opens(backend, building)
+    assert drop_unused(site, backend) == [stray]
+    for name in (current, previous, building):
+        assert opens(backend, name), name
+    assert not opens(backend, stray)
+    # Another site's table, and a name only starting like this site's, stay.
+    assert opens(backend, other)
+    assert opens(backend, lookalike)

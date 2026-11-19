@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import pytest
 import transaction
@@ -234,3 +235,55 @@ def test_document_deleted_after_the_switch_is_deleted_again_by_the_build(
     assert gone not in live
     # The documents the catalog has are not touched.
     assert kept <= live
+
+
+def test_a_failed_build_keeps_the_rows_distrusted_and_pressing_again_ends_it(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The way out of the distrust when the build after a rollback stops:
+    the rows stay distrusted while the build has an error, and indexing
+    every document again, to the end, trusts them again."""
+    from collective.lancedb.indexing import plone as plone_session
+    from collective.lancedb.indexing.worker import BuildUnavailable
+
+    roll_back_then_grant(world)
+    outbox = get_outbox(world.portal)
+    assert outbox.rows_untrusted()
+
+    real = plone_session.PloneSession.build_uids
+    failures = [1]
+
+    def fails_once(self: Any, after: Any, limit: int) -> list[str]:
+        if failures:
+            failures.pop()
+            raise BuildUnavailable("uid_index_missing")
+        return list(real(self, after, limit))
+
+    monkeypatch.setattr(plone_session.PloneSession, "build_uids", fails_once)
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(10):
+        world.worker().tick()
+        transaction.begin()
+        progress = get_outbox(world.portal).build_progress()
+        if progress is None or progress.error is not None:
+            break
+    progress = get_outbox(world.portal).build_progress()
+    assert progress is not None and progress.error == "uid_index_missing"
+    # Stopped: the rows are still not trusted, and nothing is shown.
+    assert get_outbox(world.portal).rows_untrusted()
+    no_secret(world, world.search(NEW))
+
+    # Pressing again starts the build anew; at its end the rows are trusted.
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if get_outbox(world.portal).build_progress() is None:
+            break
+    world.drain()
+    assert not get_outbox(world.portal).rows_untrusted()
+    item = item_of(world, world.search(NEW))
+    assert item is not None and item["snippet"] is not None
