@@ -1093,7 +1093,9 @@ class IndexWorker:
         build started is newer and stays (spec 08 5.3). They are written in
         batches of ``batch_limit``, as the worker's other writes: after a
         rollback they can be thousands, and each write is checked against
-        the lease's margin on its own.
+        the lease's margin on its own. The tick counts its rows as one
+        write for maintenance, while each batch adds a fragment: with many
+        rows, maintenance by rows written comes first.
         """
         table = session.table
         if not backend.table_exists(table):
