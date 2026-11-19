@@ -8,6 +8,7 @@ body and its chunks; then the old writer goes on.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections.abc import Callable
 from datetime import UTC
@@ -395,7 +396,10 @@ def test_write_that_lacks_a_row_is_an_error(
     start(pair)
     real = EmbeddedBackend._merge_chunks
 
+    merges: list[int] = []
+
     def short(self: Any, handle: Any, plan: Any, bounds: Any) -> int:
+        merges.append(len(plan.rows))
         plan.rows.pop()
         removed: int = real(self, handle, plan, bounds)
         return removed
@@ -404,7 +408,115 @@ def test_write_that_lacks_a_row_is_an_error(
     with pytest.raises(BackendError):
         pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(2, 3)])
     assert [row[2] for row in pair.rows()] == [gen(2), gen(2)]
+    # The set was written anew once, and not again and again.
+    assert merges == [3, 3]
     monkeypatch.setattr(EmbeddedBackend, "_merge_chunks", real)
     result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(2, 3)])
     assert result.rows_written == 3
     assert pair.rows() == rows_of(chunk_set(2, 3))
+
+
+# -- the same key twice --------------------------------------------------------
+
+
+def write_at_once(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch, chunks: ChunkSet
+) -> None:
+    """Both writers plan the same set for a document without chunks and
+    merge at once: two inserts of the same rows, which both go through."""
+    real_plan = embedded.plan_chunk_sets
+    barrier = threading.Barrier(2)
+    calls: dict[str, int] = {}
+
+    def together(*args: Any, **kw: Any) -> Any:
+        plan = real_plan(*args, **kw)
+        name = threading.current_thread().name
+        calls[name] = calls.get(name, 0) + 1
+        if calls[name] == 1:
+            barrier.wait(30)
+        return plan
+
+    monkeypatch.setattr(embedded, "plan_chunk_sets", together)
+
+    def write(backend: EmbeddedBackend) -> None:
+        # The writer that came second may be refused.
+        with contextlib.suppress(BackendError):
+            backend.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunks])
+
+    threads = [
+        threading.Thread(target=write, args=(backend,), name=name)
+        for name, backend in (("one", pair.old), ("two", pair.new))
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+        assert not thread.is_alive()
+    monkeypatch.setattr(embedded, "plan_chunk_sets", real_plan)
+
+
+def add_copy_of_every_chunk(pair: Pair) -> None:
+    """Put every chunk in the table a second time, as two inserts that
+    committed at once leave them."""
+    handle = pair.new._writer(CHUNKS)
+    handle.add(handle.search().limit(None).to_arrow())
+
+
+def test_two_writers_inserting_the_same_set_leave_one_set(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()
+    pair.write_document(document(1))
+    first = chunk_set(1, 2)
+    for round_ in range(5):
+        pair.new.delete_chunks(CHUNKS, ["a"])
+        write_at_once(pair, monkeypatch, first)
+        # However the two commits fell, the next write of the document goes
+        # through and leaves each chunk once.
+        result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [first])
+        assert result.rows_written == 2, round_
+        assert pair.rows() == rows_of(first), round_
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["same", "edited"])
+def test_document_with_doubled_chunks_can_be_written(pair: Pair, edited: bool) -> None:
+    # Each chunk is in the table twice. Writing the document again, or
+    # after an edit, removes the doubles instead of failing for good.
+    pair.write_document(document(1))
+    pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(1, 3)])
+    add_copy_of_every_chunk(pair)
+    assert len(pair.rows()) == 6
+    generation = 2 if edited else 1
+    if edited:
+        pair.write_document(document(2, EDITORS))
+    chunks = chunk_set(generation, 2, EDITORS)
+    result = pair.old.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunks])
+    assert result.rows_written == 2
+    # Six rows became two: four are gone.
+    assert result.rows_removed == 4
+    assert result.skipped_stale == ()
+    assert pair.rows() == rows_of(chunks)
+    again = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunks])
+    assert (again.rows_written, again.rows_removed) == (2, 0)
+
+
+def test_doubled_chunks_of_another_document_are_left_alone(pair: Pair) -> None:
+    # Only the documents of the write are looked at.
+    pair.write_document(document(1))
+    pair.new.apply(
+        DOCUMENTS,
+        WriteBatch(
+            upserts=(
+                DocumentRecord(
+                    SITE, "b", gen(1), "t", None, "b", FilterColumns(PUBLIC, None, None)
+                ),
+            ),
+            indexed_at=NOW,
+        ),
+    )
+    pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(1, 1, uid="b")])
+    add_copy_of_every_chunk(pair)
+    chunks = chunk_set(1, 2)
+    result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunks])
+    assert (result.rows_written, result.rows_removed) == (2, 0)
+    assert pair.rows() == rows_of(chunks) + rows_of(chunk_set(1, 1, uid="b")) * 2

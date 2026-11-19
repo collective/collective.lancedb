@@ -9,7 +9,6 @@ from tests.unit.vector.conftest import SITE
 from tests.unit.vector.conftest import World
 from tests.unit.vector.conftest import gen
 
-from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.records import ChunkRow
 from collective.lancedb.backend.records import ChunkSet
@@ -155,18 +154,20 @@ def test_write_that_did_not_restore_the_chunks_is_not_counted(
     # and the document stays to be embedded.
     world = taken_back(tmp_path, 1)
     try:
-        real_newer = embedded._newer_clause
-        real_ahead = EmbeddedBackend._chunks_ahead
-        if step == "remove":
+        real = EmbeddedBackend._chunks_amiss
+        calls = []
 
-            def broken(*args, **kw):
-                raise RuntimeError("cannot remove")
+        def unwell(self, handle, items, bounds):
+            calls.append(step)
+            if step == "remove":
+                raise RuntimeError("cannot compare, so cannot remove")
+            # Overlooked where the chunks would be written anew (the first
+            # look of a write); seen by the last look, which only reports.
+            if len(calls) % 2:
+                return [], 0
+            return real(self, handle, items, bounds)
 
-            monkeypatch.setattr(embedded, "_newer_clause", broken)
-        else:
-            monkeypatch.setattr(
-                EmbeddedBackend, "_chunks_ahead", lambda *args, **kw: []
-            )
+        monkeypatch.setattr(EmbeddedBackend, "_chunks_amiss", unwell)
         report = world.tick()
         assert report.done == 0
         assert report.failed == {"a": "chunk_write_failed"}
@@ -177,8 +178,7 @@ def test_write_that_did_not_restore_the_chunks_is_not_counted(
         assert dict(world.state.pending) == {"a": 1}
         assert world.backend.chunk_generations(world.chunks, ["a"]) != {"a": gen(1)}
         # Once the table can be written properly, the next ticks do it.
-        monkeypatch.setattr(embedded, "_newer_clause", real_newer)
-        monkeypatch.setattr(EmbeddedBackend, "_chunks_ahead", real_ahead)
+        monkeypatch.setattr(EmbeddedBackend, "_chunks_amiss", real)
         world.run()
         assert world.state.state == "ready"
         assert world.backend.chunk_generations(world.chunks, ["a"]) == {"a": gen(1)}
@@ -195,17 +195,22 @@ def test_document_written_while_its_chunks_are_restored_wins(tmp_path, monkeypat
     world = taken_back(tmp_path, 2)
     other = EmbeddedBackend(tmp_path / "db")
     try:
-        real = embedded._newer_clause
+        real = EmbeddedBackend._chunks_amiss
+        calls = []
 
-        def overtaken(*args, **kw):
-            result = other.apply(
-                world.documents,
-                WriteBatch(upserts=(world.doc("a", 5),), indexed_at=NOW),
-            )
-            assert result.rows_written == 1
-            return real(*args, **kw)
+        def overtaken(self, handle, items, bounds):
+            found = real(self, handle, items, bounds)
+            calls.append(found)
+            if len(calls) == 1:
+                # Seen that the chunks are ahead; not removed yet.
+                result = other.apply(
+                    world.documents,
+                    WriteBatch(upserts=(world.doc("a", 5),), indexed_at=NOW),
+                )
+                assert result.rows_written == 1
+            return found
 
-        monkeypatch.setattr(embedded, "_newer_clause", overtaken)
+        monkeypatch.setattr(EmbeddedBackend, "_chunks_amiss", overtaken)
         record = world.doc("a", 1, chunks=2)
         rows = tuple(
             ChunkRow("a", gen(1), index, index, index + 1, [1.0] * DIMENSION, PUBLIC)

@@ -214,15 +214,6 @@ def _not_newer_clause(
     return " OR ".join(parts)
 
 
-def _newer_clause(uids: Sequence[str], bounds: Mapping[str, str]) -> str:
-    """The chunks of ``uids`` that are newer than the generation of their
-    set (``bounds``)."""
-    return " OR ".join(
-        f"(uid = {quote_literal(uid)} AND generation > {quote_literal(bounds[uid])})"
-        for uid in uids
-    )
-
-
 class EmbeddedBackend:
     """``LanceBackend`` on a local LanceDB directory."""
 
@@ -815,19 +806,22 @@ class EmbeddedBackend:
                     kept, late, gone = self._drop_overtaken(
                         handle, documents, kept, bounds, dimension
                     )
-                    # Then the chunks are compared with the sets. Chunks
-                    # newer than their document's row are taken as left from
-                    # a table that was taken back: they go, and the sets of
-                    # those documents are written once more. (The row is
-                    # that of the table this call was given. A writer still
-                    # holding a table that was replaced since looks the
-                    # same from here; nothing in this call tells them apart.)
-                    ahead = self._chunks_ahead(handle, kept, bounds)
-                    if ahead:
-                        clause = _newer_clause(ahead, bounds)
-                        removed += int(handle.count_rows(clause))
-                        handle.delete(clause)
-                        again = [item for item in kept if item.uid in ahead]
+                    # Then the chunks are compared with the sets. Where a
+                    # document does not have exactly the chunks of its set,
+                    # its chunks go and its set is written once more, once:
+                    #
+                    # - chunks newer than the row, taken as left from a
+                    #   table that was taken back. (The row is that of the
+                    #   table this call was given. A writer still holding a
+                    #   table that was replaced since looks the same from
+                    #   here; nothing in this call tells them apart.)
+                    # - the same chunk twice, left by two writers that
+                    #   inserted the same set at once.
+                    amiss, surplus = self._chunks_amiss(handle, kept, bounds)
+                    if amiss:
+                        removed += surplus
+                        handle.delete(_uid_clause(amiss))
+                        again = [item for item in kept if item.uid in amiss]
                         removed += self._merge_chunks(
                             handle,
                             self._chunk_plan(documents, again, dimension),
@@ -921,16 +915,21 @@ class EmbeddedBackend:
                 found[str(row["uid"])].append(str(row["generation"]))
         return found
 
-    def _chunks_ahead(
+    def _chunks_amiss(
         self, handle: Any, items: list[ChunkSet], bounds: Mapping[str, str]
-    ) -> list[str]:
-        """The uids of ``items`` that have chunks newer than their set."""
+    ) -> tuple[list[str], int]:
+        """The uids of ``items`` whose chunks in the table are not exactly
+        those of their set, and how many rows writing those sets anew will
+        have removed (the rows there now that are not rows of the set)."""
         generations = self._chunk_generations_of(handle, [item.uid for item in items])
-        return [
-            item.uid
-            for item in items
-            if any(found > bounds[item.uid] for found in generations[item.uid])
-        ]
+        amiss: list[str] = []
+        surplus = 0
+        for item in items:
+            found, wanted = generations[item.uid], bounds[item.uid]
+            if found != [wanted] * len(item.rows):
+                amiss.append(item.uid)
+                surplus += len(found) - min(found.count(wanted), len(item.rows))
+        return amiss, surplus
 
     def _require_stored(
         self,
@@ -942,10 +941,8 @@ class EmbeddedBackend:
         """The rows of ``items`` as the table has them now; an error unless
         each document has exactly the chunks of its set. A write that the
         table did not take is never counted as done."""
-        generations = self._chunk_generations_of(handle, [item.uid for item in items])
-        for item in items:
-            if generations[item.uid] != [bounds[item.uid]] * len(item.rows):
-                raise BackendError(f"write to {table} was not taken for every row")
+        if self._chunks_amiss(handle, items, bounds)[0]:
+            raise BackendError(f"write to {table} was not taken for every row")
         return sum(len(item.rows) for item in items)
 
     def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
