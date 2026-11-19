@@ -18,7 +18,7 @@ searches below that object.
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `q` | (required) | The query, in the syntax of [search-behaviour.md](search-behaviour.md); at most 1,000 characters. |
+| `q` | (required) | The query, in the syntax of [search-behaviour.md](search-behaviour.md); at most 1,000 characters. With `mode=vector` it is a sentence and no syntax applies to it (see [vector.md](vector.md#searching)). |
 | `mode` | `keyword` | `keyword`, `vector` (by meaning) or `hybrid` (both rankings merged); see [vector.md](vector.md). In `vector` and `hybrid`, `b_start + b_size` is at most 100. |
 | `b_start` | 0 | The first result, from 0 to 1,000. |
 | `b_size` | 25 | Results per page, from 1 to 100. |
@@ -97,7 +97,7 @@ be set by a request.
 | Status | When | `reason` |
 |---|---|---|
 | `400` | An argument is missing, unknown or out of range | `invalid_request` |
-| `400` | The query cannot be used | `parse_error`, `unsupported_syntax` |
+| `400` | The query cannot be used (not with `mode=vector`, which reads no syntax) | `parse_error`, `unsupported_syntax` |
 | `501` | The mode is not offered | `vector_not_installed`, `vector_disabled` |
 | `503` | The search could not run | the reasons of the kind *availability* in [reasons.md](reasons.md) |
 

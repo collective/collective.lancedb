@@ -128,10 +128,18 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
 - `b_start + b_size` is at most 100: deeper pages are refused with `400`.
   Ranking always looks at the best 100 results, so going to the next page
   does not change the order.
-- The query syntax is the one of keyword search, except that a negation
-  is refused with `400` (`unsupported_syntax`). `AND`, `OR`, phrases and
-  parentheses are accepted; the vector side embeds the words of the
-  query, without the operators and quotes.
+- **`mode=vector` takes the text as a sentence, not as a query.** It is
+  embedded as it was typed (trimmed): `?`, `*`, quotes, parentheses and
+  the words `AND`, `OR` and `NOT` have no special meaning, and nothing is
+  refused for its syntax. A question such as `opening hours?` is a
+  search like any other. No word can be excluded in this mode. A text
+  without any letter or digit is refused with `400`.
+- **`mode=hybrid` keeps the query syntax of keyword search**, since its
+  keyword side answers the query: `AND`, `OR`, phrases and parentheses
+  are accepted, and the vector side embeds the words of the query,
+  without the operators and quotes. A negation is refused with `400`
+  (`unsupported_syntax`), and so is what keyword search refuses, a `?`
+  among it.
 - A query longer than the model's token limit answers `503`
   (`query_too_long`).
 - `mode=hybrid` merges the keyword and the vector rankings by reciprocal

@@ -33,6 +33,7 @@ from collective.lancedb.vector.service import DEPTH
 from collective.lancedb.vector.service import RankedHits
 from collective.lancedb.vector.service import RankingRefused
 from collective.lancedb.vector.service import rank_candidates
+from collective.lancedb.vector.service import vector_text
 
 SITE = "/site"
 GEN = "0000000000000001"
@@ -108,6 +109,12 @@ class World:
         self.catalog = Catalog()
 
     def rank(self, mode: str, node: Any, **filters: Any) -> RankedHits:
+        """A hybrid search for the query ``node``; a vector search for the
+        sentence ``node`` (a query's words, when a query is given)."""
+        text = None
+        if mode == "vector":
+            text = node if isinstance(node, str) else vector_text(node)
+            node = None
         return rank_candidates(
             self.backend,
             FinalAuthorizer(self.catalog),
@@ -119,6 +126,7 @@ class World:
             node=node,
             filters=filters,
             provider=self.model,
+            text=text,
         )
 
 
@@ -210,16 +218,49 @@ def test_incomplete_keyword_side_fails_hybrid() -> None:
     assert uids(world.rank("vector", Term("search")))
 
 
-def test_negation_is_unsupported_in_vector_and_hybrid() -> None:
+def test_negation_is_unsupported_in_hybrid() -> None:
     world = World(BODIES)
     node = All((Term("search"), Not(Term("secret"))))
-    for mode in ("vector", "hybrid"):
-        with pytest.raises(RankingRefused) as refused:
-            world.rank(mode, node)
-        assert refused.value.reason == reasons.UNSUPPORTED_SYNTAX
+    with pytest.raises(RankingRefused) as refused:
+        world.rank("hybrid", node)
+    assert refused.value.reason == reasons.UNSUPPORTED_SYNTAX
     # Refused before anything is embedded or read.
     assert world.model.calls == []
     assert world.backend.match_calls == []
+
+
+@pytest.mark.parametrize(
+    "text", ["search NOT secret", "is this not a search?", "search -secret", "(search"]
+)
+def test_vector_search_embeds_the_text_as_it_is(text: str) -> None:
+    # A sentence, not a query: no word excludes, no sign is an operator.
+    world = World(BODIES)
+    assert uids(world.rank("vector", f"  {text} "))
+    assert world.model.calls == [("query", (text,))]
+    assert world.backend.match_calls == []
+
+
+def test_each_mode_is_asked_with_its_own_input() -> None:
+    world = World(BODIES)
+    for mode, node, text in (
+        ("vector", Term("search"), None),
+        ("hybrid", None, "search"),
+    ):
+        with pytest.raises(ValueError):
+            rank_candidates(
+                world.backend,
+                FinalAuthorizer(world.catalog),
+                documents=DOCUMENTS,
+                chunks=CHUNKS,
+                site_id=SITE,
+                tokens=TOKENS,
+                mode=mode,
+                node=node,
+                filters={},
+                provider=world.model,
+                text=text,
+            )
+    assert world.model.calls == []
 
 
 def test_query_over_the_token_limit_is_query_too_long() -> None:
