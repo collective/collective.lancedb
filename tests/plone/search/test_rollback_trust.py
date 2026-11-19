@@ -173,3 +173,64 @@ def test_going_forward_again_distrusts_the_table_taken_back(
     rows = world.rows_for(NEW)
     assert rows
     assert all(SECRET not in row.body for row in rows.values())
+
+
+def live_uids(world: World) -> set[str]:  # noqa: F811
+    """The uids with a live (not deleted) row in the active table."""
+    from collective.lancedb.site import site_id_of
+
+    transaction.begin()
+    table = manifest.active_table(world.portal)
+    world.backend.refresh(table)
+    return {uid for uid, _ in world.backend.row_keys(table, site_id_of(world.portal))}
+
+
+def test_document_deleted_after_the_switch_is_deleted_again_by_the_build(
+    world: World,  # noqa: F811
+) -> None:
+    """A document deleted after a switch comes back as a live row with its
+    text when the switch is undone. The whole build after the rollback
+    writes the documents of the catalog only: its end deletes the rows of
+    the documents the catalog no longer has, before the rows are trusted
+    again. The documents the catalog has keep their rows."""
+    from plone import api
+
+    old = manifest.active_table(world.portal)
+    rebuild.start(world.portal, now=time.time())
+    transaction.commit()
+    for _ in range(40):
+        world.worker().tick()
+        transaction.begin()
+        if manifest.active_table(world.portal) != old:
+            break
+    gone = world.uid
+    api.content.delete(obj=world.portal["doc"])
+    transaction.commit()
+    world.drain()
+    assert gone not in live_uids(world)
+    transaction.begin()
+    rebuild.rollback(
+        world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
+    )
+    transaction.commit()
+    # The table taken back still has the deleted document's row.
+    assert gone in live_uids(world)
+    kept = live_uids(world) - {gone}
+    assert world.other in kept
+
+    actions.run(world.portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(60):
+        world.worker().tick()
+        transaction.begin()
+        # Never trusted while the deleted document's row is alive.
+        if not get_outbox(world.portal).rows_untrusted():
+            assert gone not in live_uids(world)
+        if get_outbox(world.portal).build_progress() is None:
+            break
+    world.drain()
+    assert not get_outbox(world.portal).rows_untrusted()
+    live = live_uids(world)
+    assert gone not in live
+    # The documents the catalog has are not touched.
+    assert kept <= live

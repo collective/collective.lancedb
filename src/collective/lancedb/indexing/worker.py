@@ -69,6 +69,8 @@ WRITE_REFUSED_PAUSE = 60.0
 TABLE_ABSENT_RECHECK = 5.0
 
 Op = DocumentRecord | Tombstone | FilterUpdate
+#: Uids read from the catalog at a time, to find the rows it no longer has.
+_CATALOG_PAGE = 1000
 
 
 class WorkerAlreadyRunning(RuntimeError):
@@ -876,6 +878,9 @@ class IndexWorker:
                 failed=unreadable,
             )
             if build.exhausted and not outbox.build_retries_pending():
+                # Before the build ends (and its end trusts the rows again):
+                # rows of documents the catalog no longer has are deleted.
+                self._delete_missing(session, backend, build.generation, manager)
                 outbox.finish_build()
                 session.on_build_finished()
                 blocked = self._site_blocked.get(session.site_id)
@@ -1065,6 +1070,48 @@ class IndexWorker:
             self._lease = None if got is None else got.lease
             if self._remaining(now) < settings.write_margin:
                 raise _Abort
+
+    def _delete_missing(
+        self,
+        session: SiteSession,
+        backend: LanceBackend,
+        generation: str,
+        manager: Any,
+    ) -> int:
+        """Write a tombstone for each live row whose uid the catalog no
+        longer has; returns how many.
+
+        A whole build writes the documents of the catalog only. A row of a
+        document deleted while the table was not active (a rollback takes
+        an older table back) would stay live, with the text it had, until
+        the table is built again from empty. Read once per build: the uids
+        and generations of the live rows, and the catalog's uids. The
+        tombstones carry the build's generation: a row written after the
+        build started is newer and stays (spec 08 5.3).
+        """
+        table = session.table
+        if not backend.table_exists(table):
+            return 0
+        live = {uid for uid, _ in backend.row_keys(table, session.site_id)}
+        if not live:
+            return 0
+        known: set[str] = set()
+        after: str | None = None
+        while True:
+            page = session.build_uids(after, _CATALOG_PAGE)
+            known.update(page)
+            if len(page) < _CATALOG_PAGE:
+                break
+            after = page[-1]
+        missing = sorted(live - known)
+        if missing:
+            self._apply(
+                session,
+                backend,
+                [Tombstone(session.site_id, uid, generation) for uid in missing],
+                manager,
+            )
+        return len(missing)
 
     def _take_build_page(
         self, session: SiteSession, taken: int, limit: int

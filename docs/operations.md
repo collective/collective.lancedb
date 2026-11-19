@@ -319,7 +319,10 @@ Until that build has ended, the rows are not trusted (the warning
   of the row.
 
 A build that stops with an error, and the vectors being compared again,
-do not end it; only a whole build started after going back does. Going
+do not end it; only a whole build started after going back does. The
+end of that build also deletes the rows of documents deleted since the
+switch: the table taken back still had them, with their text, and the
+build itself writes only the documents the catalog has. Going
 forward again with the same button starts it again.
 
 What stays possible meanwhile: searches still find documents by the words
