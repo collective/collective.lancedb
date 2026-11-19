@@ -64,6 +64,8 @@ DOCS_PER_TICK = 8
 CHUNKS_PER_TICK = 64
 #: Documents whose generation the building scan looks at in one tick.
 CURSOR_SCAN = 500
+#: Documents that are gone whose chunks one tick removes at most (one write).
+ORPHANS_PER_TICK = 500
 #: After this many seconds no further document is started in a tick.
 MAX_TICK_SECONDS = 5.0
 #: Attempts before a document is given up.
@@ -318,7 +320,13 @@ def run_tick(
     embedded: list[_Document] = []
     # The lease is kept alive only while there is something to embed or
     # to write.
-    with keepalive() if taken or gone else nullcontext(_NoKeepAlive()) as keep:
+    orphans = scan.orphans[:ORPHANS_PER_TICK] if scan is not None else []
+    #: Chunks without a document are left in the stretch the scan read: the
+    #: cursor must not pass them.
+    held = scan is not None and len(scan.orphans) > len(orphans)
+    with (
+        keepalive() if taken or gone or orphans else nullcontext(_NoKeepAlive())
+    ) as keep:
         embedded = _embed(taken, provider, clock, started, failed)
         sets = [_chunk_set(document) for document in embedded]
         sets.extend(ChunkSet(uid, _NO_GENERATION, ()) for uid in gone)
@@ -343,12 +351,28 @@ def run_tick(
                 state.embedded(document.uid)
                 state.count_truncated(1 if document.truncated else 0)
                 done += 1
+        if orphans:
+            if keep.may_continue() and lease_ok():
+                try:
+                    written += backend.delete_chunks(context.chunks, orphans)
+                except ConflictError:
+                    raise
+                except Exception as exc:
+                    # Tried again with the next tick, from the same cursor.
+                    state.count_failure(type(exc).__name__)
+                    held = True
+                else:
+                    for uid in orphans:
+                        state.drop(uid)
+                    done += len(orphans)
+            else:
+                held = True
     for uid, stage in failed.items():
         state.note_failure(uid, stage, limit=MAX_ATTEMPTS)
 
     skipped = 0
     moved = False
-    if scan is not None:
+    if scan is not None and not held:
         resolved = {document.uid for document in embedded} | set(failed)
         skipped, moved, finished = scan.advance(state, resolved)
         if finished:
@@ -421,6 +445,8 @@ class _Scan:
     passed: set[str]
     #: Whether the scan read to the end of the table.
     complete: bool
+    #: uids with chunks in the range read whose document is gone, in order.
+    orphans: list[str]
 
     @classmethod
     def read(cls, context: TickContext, backend: LanceBackend) -> _Scan:
@@ -433,9 +459,17 @@ class _Scan:
             with_body=False,
         )
         keys = [(record.uid, record.generation) for record in records]
-        generations = backend.chunk_generations(
-            context.chunks, [uid for uid, _ in keys]
+        complete = len(records) < CURSOR_SCAN
+        # Every chunk of the same stretch of uids, not only those of the
+        # documents read: chunks whose document is gone show up here and
+        # nowhere else (a failed removal, a table that was taken back).
+        generations = backend.chunk_generations_between(
+            context.chunks,
+            after_uid=state.cursor_uid or None,
+            through_uid=None if complete else keys[-1][0],
         )
+        live = {uid for uid, _ in keys}
+        orphans = sorted(uid for uid in generations if uid not in live)
         # A pending or failed uid is not judged by its generation: an ACL
         # update moves the generation of chunks that stand for an old body.
         # Such a uid is passed over; the pending set, a retry or its next
@@ -449,7 +483,7 @@ class _Scan:
             if uid not in passed
             and (state.distrusted or generations.get(uid) != generation)
         ]
-        return cls(keys, candidates, passed, complete=len(records) < CURSOR_SCAN)
+        return cls(keys, candidates, passed, complete, orphans)
 
     def documents(self, context: TickContext, backend: LanceBackend) -> list[_Document]:
         uids = self.candidates[:DOCS_PER_TICK]

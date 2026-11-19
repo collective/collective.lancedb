@@ -845,6 +845,20 @@ class EmbeddedBackend:
             )
         )
 
+    def chunk_generations_between(
+        self, table: TableName, *, after_uid: str | None, through_uid: str | None
+    ) -> dict[str, str]:
+        self._dimension(self._handle(table), table)
+        clauses = [f"uid > {quote_literal(after_uid or '')}"]
+        if through_uid is not None:
+            clauses.append(f"uid <= {quote_literal(through_uid)}")
+        where = " AND ".join(clauses)
+        return generations_by_uid(
+            self._read(
+                table, lambda handle: self._rows(handle, where, ["uid", "generation"])
+            )
+        )
+
     def count_chunks(self, table: TableName) -> int:
         self._dimension(self._handle(table), table)
         return self.count_rows(table)

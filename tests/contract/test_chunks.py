@@ -444,6 +444,46 @@ def test_chunk_generations_by_uid(harness: Any, chunks: Any) -> None:
     assert harness.reader().chunk_generations(chunks, ["u1"]) == {"u1": harness.gen(3)}
 
 
+def test_chunk_generations_between_reads_a_range_of_uids(
+    harness: Any, chunks: Any
+) -> None:
+    backend = harness.backend
+    assert (
+        backend.chunk_generations_between(chunks, after_uid=None, through_uid=None)
+        == {}
+    )
+    harness.write(*(harness.record(uid, 2) for uid in ("u1", "u2", "u3", "u4")))
+    backend.replace_chunk_sets(
+        chunks,
+        harness.table,
+        [chunk_set(harness, uid, 2, [X, Y]) for uid in ("u1", "u2", "u3", "u4")],
+    )
+    # Chunks whose document is gone are found too: nothing else reads them.
+    backend.delete_rows(harness.table, ["u3"])
+    two = harness.gen(2)
+
+    def between(after: str | None, through: str | None) -> dict[str, str]:
+        return backend.chunk_generations_between(
+            chunks, after_uid=after, through_uid=through
+        )
+
+    assert between(None, None) == {"u1": two, "u2": two, "u3": two, "u4": two}
+    # After is exclusive, through is inclusive.
+    assert between("u1", "u3") == {"u2": two, "u3": two}
+    assert between("u2", None) == {"u3": two, "u4": two}
+    assert between(None, "u1") == {"u1": two}
+    assert between("u4", None) == {}
+    assert between("", None) == between(None, None)
+    assert between("u0", "u0z") == {}
+
+
+def test_chunk_generations_between_needs_a_chunks_table(harness: Any) -> None:
+    with pytest.raises(SchemaMismatch):
+        harness.backend.chunk_generations_between(
+            harness.table, after_uid=None, through_uid=None
+        )
+
+
 def add_raw_chunk(harness: Any, table: Any, row: dict[str, Any]) -> None:
     """Add a chunks row without the contract, as another process could."""
     backend = harness.backend
