@@ -241,8 +241,9 @@ failure there does not stop the keyword index; it is counted in
 
 - **A deletion or a permission update of vectors failed.** Every document
   is compared with its vectors again (`vector.missed`), and those that
-  differ are embedded again. Vectors of a deleted document may stay in the
-  table; they are never shown, since the document is gone.
+  differ are embedded again. The same pass removes the vectors of
+  documents that are gone, so those of a deleted document do not stay.
+  Until then they are never shown, since the document is gone.
 - **The step itself failed.** Its notes are undone, and the documents of
   that write wait to be embedded instead (`vector.pending`), the deleted
   and the re-permitted ones included: the worker removes the vectors of
@@ -265,8 +266,7 @@ failure there does not stop the keyword index; it is counted in
 
 **Build the vectors again** (confirmed) empties the chunks table and
 embeds every document with the configured model. Use it after changing
-the model (`model_mismatch`), or when `vector.after_apply_failures` is not
-0 (chunks of deleted documents may be left).
+the model (`model_mismatch`).
 
 It runs in two rounds of the worker. After the first, the result is
 `scheduled` and vector and hybrid searches answer `chunks_not_built`;

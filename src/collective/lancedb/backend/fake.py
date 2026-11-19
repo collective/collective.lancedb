@@ -416,6 +416,17 @@ class FakeBackend:
         wanted = set(uids)
         return generations_by_uid(row for row in state.rows if row["uid"] in wanted)
 
+    def chunk_generations_between(
+        self, table: TableName, *, after_uid: str | None, through_uid: str | None
+    ) -> dict[str, str]:
+        state, _ = self._chunks(table)
+        return generations_by_uid(
+            row
+            for row in state.rows
+            if (not after_uid or row["uid"] > after_uid)
+            and (through_uid is None or row["uid"] <= through_uid)
+        )
+
     def count_chunks(self, table: TableName) -> int:
         state, _ = self._chunks(table)
         return len(state.rows)
