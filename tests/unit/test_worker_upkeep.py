@@ -632,3 +632,25 @@ def test_an_early_site_due_every_tick_does_not_starve_a_later_site(
         worker.upkeep.request(chunks)
         worker.tick()
     assert later in backend.maintained
+
+
+def test_a_waiting_table_no_longer_due_does_not_hold_back_the_next(
+    world: World,  # noqa: F811
+) -> None:
+    # /a waited for the slot, then was maintained some other way and is no
+    # longer due: /b, seen after it in the same tick, need not leave the
+    # slot to it.
+    from collective.lancedb.backend.records import MaintenancePolicy
+
+    backend = CountingBackend()
+    worker = due_everywhere(world, backend)
+    first, later = documents_table_name("/a"), documents_table_name("/b")
+    worker.tick()  # /a takes the slot, /b waits
+    worker.upkeep.request(first)
+    worker.tick()  # /b, never tried, takes it; /a waits
+    report = backend.maintain(first, MaintenancePolicy(retention_seconds=900))
+    worker.upkeep.done(first, report, now=world.clock())
+    worker.upkeep.request(later)
+    backend.maintained.clear()
+    worker.tick()
+    assert backend.maintained == [later]
