@@ -318,14 +318,21 @@ again, it embeds the documents that waited, without starting over.
   same comparison runs then.
 - **A writer that was taken over while it was still running** (its lease
   ran out, another host took the work, and the first one goes on for a
-  moment) cannot put older vectors over newer ones: a write is checked
-  against the document's row. In rare overlaps a document can be left
-  with vectors of an older text beside the newer ones, or without
-  vectors. Nothing starts a comparison by itself then: such a document
-  gets its vectors again with its next edit. After an unusual takeover,
-  make sure the earlier writer has stopped, and if in doubt about the
-  vector results, **Build the vectors again**. Texts are never shown from
-  the vectors; a document whose vectors are of an older text may still be
+  moment) is held back by a check of each write against the document's
+  row: on the same documents table, it cannot put older vectors over
+  newer ones. This does not cover every overlap:
+  - A document can be left with vectors of an older text beside the newer
+    ones, or without vectors.
+  - If the documents table was replaced meanwhile (a rebuild ended) and
+    the earlier writer still works on the table from before, it can
+    replace a document's newer vectors by those of the older text, and
+    takes that for a proper write.
+
+  Nothing starts a comparison by itself then: such a document gets its
+  vectors again with its next edit. After an unusual takeover, make sure
+  the earlier writer has stopped, and if in doubt about the vector
+  results, **Build the vectors again**. Texts are never shown from the
+  vectors; a document whose vectors are of an older text may still be
   found by that text until then.
 
 ## Memory and threads

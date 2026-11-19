@@ -385,3 +385,26 @@ def test_racing_chunk_merges_keep_the_newer_generation(
             assert found["old"].skipped_stale == ("a",), round_
             assert found["old"].rows_written == 0, round_
         assert pair.rows() == rows_of(newer), round_
+
+
+def test_write_that_lacks_a_row_is_an_error(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The table took all but one row of the set: every chunk there is of
+    # the right generation, and still the document is not written.
+    start(pair)
+    real = EmbeddedBackend._merge_chunks
+
+    def short(self: Any, handle: Any, plan: Any, bounds: Any) -> int:
+        plan.rows.pop()
+        removed: int = real(self, handle, plan, bounds)
+        return removed
+
+    monkeypatch.setattr(EmbeddedBackend, "_merge_chunks", short)
+    with pytest.raises(BackendError):
+        pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(2, 3)])
+    assert [row[2] for row in pair.rows()] == [gen(2), gen(2)]
+    monkeypatch.setattr(EmbeddedBackend, "_merge_chunks", real)
+    result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(2, 3)])
+    assert result.rows_written == 3
+    assert pair.rows() == rows_of(chunk_set(2, 3))
