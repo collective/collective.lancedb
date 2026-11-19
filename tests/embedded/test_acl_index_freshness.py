@@ -92,13 +92,18 @@ def test_roles_taken_away_are_gone_from_the_filters_at_once(
     assert readable(backend, "Manager") == hidden
 
 
-def test_roles_given_reach_the_filters_at_once(backend: EmbeddedBackend) -> None:
+@pytest.mark.parametrize("maintained", [False, True], ids=["unindexed", "indexed"])
+def test_roles_given_reach_the_filters_at_once(
+    backend: EmbeddedBackend, maintained: bool
+) -> None:
     given = set(UIDS[:3])
     updates = tuple(
         FilterUpdate(SITE, uid, "0000000000000002", roles("Anonymous", "user:new"))
         for uid in sorted(given)
     )
     backend.apply(TABLE, WriteBatch(filter_updates=updates, indexed_at=NOW))
+    if maintained:
+        backend.maintain(TABLE, MaintenancePolicy(retention_seconds=900))
     assert matches(backend, "user:new") == given
     assert readable(backend, "user:new") == given
 
