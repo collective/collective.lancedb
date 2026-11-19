@@ -520,3 +520,116 @@ def test_doubled_chunks_of_another_document_are_left_alone(pair: Pair) -> None:
     result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunks])
     assert (result.rows_written, result.rows_removed) == (2, 0)
     assert pair.rows() == rows_of(chunks) + rows_of(chunk_set(1, 1, uid="b")) * 2
+
+
+# -- overlaps after the plan: around the removals --------------------------------
+#
+# What follows is not prevented. The removals below carry no condition that
+# could spare another writer's rows, and a check made afterwards cannot put
+# back what is gone. The tests fix the order of events and show what is
+# left, and that the document gets its chunks again with its next write.
+
+
+def test_document_written_before_chunks_ahead_of_its_row_are_removed(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The old writer restores chunks after the table was taken back: the
+    # row is at generation 1, the chunks at 3. It has merged, read the
+    # documents again, found the chunks ahead of the row, and stops right
+    # before removing them. The new writer writes the document and its
+    # chunks at generation 5. Then the old writer goes on.
+    monkeypatch.undo()  # this test pauses elsewhere than at the plan
+    pair.write_document(document(1))
+    pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(1, 1)])
+    # As after going back: chunks of a later generation than the row.
+    pair.new.delete_rows(DOCUMENTS, ["a"])
+    pair.write_document(document(3))
+    pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(3, 3)])
+    pair.new.delete_rows(DOCUMENTS, ["a"])
+    pair.write_document(document(1))
+    real = EmbeddedBackend._chunks_amiss
+
+    def paused(self: Any, handle: Any, items: Any, bounds: Any) -> Any:
+        found = real(self, handle, items, bounds)
+        if threading.current_thread().name == OLD and not pair.planned.is_set():
+            # It has seen the chunks ahead of the row; nothing is removed yet.
+            assert found[0] == ["a"]
+            pair.planned.set()
+            assert pair.go_on.wait(30)
+        return found
+
+    monkeypatch.setattr(EmbeddedBackend, "_chunks_amiss", paused)
+    newer = chunk_set(5, 2, EDITORS)
+
+    def new() -> None:
+        pair.write_document(document(5, EDITORS))
+        result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+        assert result.rows_written == 2
+        assert pair.rows() == rows_of(newer)
+
+    result = pair.overlap(
+        lambda: pair.old.replace_chunk_sets(CHUNKS, DOCUMENTS, [chunk_set(1, 2)]),
+        new,
+    )
+    # The old writer removed everything newer than its set, the new
+    # writer's chunks with it. It then saw that the document had been
+    # written, took its own rows out again and reports its set as not
+    # written. The document is left without chunks.
+    assert result.skipped_stale == ("a",)
+    assert result.rows_written == 0
+    assert pair.rows() == []
+    # Nothing of an older body is left, and the next write of the document
+    # (its next edit, or a comparison of every document) gives it chunks.
+    again = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+    assert again.rows_written == 2
+    assert pair.rows() == rows_of(newer)
+
+
+def test_document_made_again_while_its_chunks_are_cleared_as_gone(
+    pair: Pair,
+) -> None:
+    # The old writer found no row for the document and is about to remove
+    # its chunks, all of them, whatever their generation. It stops right
+    # before the merge. The new writer makes the document again and writes
+    # its chunks. Then the old writer goes on.
+    start(pair)
+    pair.new.delete_rows(DOCUMENTS, ["a"])
+    newer = chunk_set(3, 2, EDITORS)
+
+    def new() -> None:
+        pair.write_document(document(3, EDITORS))
+        pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+        assert pair.rows() == rows_of(newer)
+
+    result = pair.overlap(
+        lambda: pair.old.replace_chunk_sets(
+            CHUNKS, DOCUMENTS, [ChunkSet("a", gen(0), ())]
+        ),
+        new,
+    )
+    # The removal went through: the old writer reports the document as
+    # gone, and nothing reads the documents again for a set that had no
+    # rows to take back. The new document is left without chunks.
+    assert result.skipped_missing == ("a",)
+    assert result.rows_removed == 2
+    assert pair.rows() == []
+    again = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+    assert again.rows_written == 2
+    assert pair.rows() == rows_of(newer)
+
+
+def test_chunks_removed_by_uid_after_the_document_was_made_again(pair: Pair) -> None:
+    # The other removal without a condition: by uid, as for a deleted
+    # document or for chunks whose document a comparison did not find. It
+    # is one call, so the order is simply: decided, then made again, then
+    # removed.
+    start(pair)
+    pair.new.delete_rows(DOCUMENTS, ["a"])
+    newer = chunk_set(3, 2, EDITORS)
+    pair.write_document(document(3, EDITORS))
+    pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+    assert pair.old.delete_chunks(CHUNKS, ["a"]) == 2
+    assert pair.rows() == []
+    again = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+    assert again.rows_written == 2
+    assert pair.rows() == rows_of(newer)
