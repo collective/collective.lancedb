@@ -950,6 +950,27 @@ def retry_failed(site: Any) -> int:
     return 0 if state is None else state.retry_failed()
 
 
+def request_rescan(site: Any) -> bool:
+    """Ask for the chunks to be compared with every document.
+
+    For a caller that knows that writes to the documents table may not
+    have reached the chunks, and no more than that. The next tick that can
+    embed starts the comparison: documents whose chunks are of another
+    generation are embedded again, and chunks whose document is gone are
+    removed. Vector searches answer ``chunks_not_built`` until it is over.
+
+    Only the site's record is written, so the request is committed, or
+    undone, with the caller's transaction. False, and nothing is written,
+    for a site without a record or without chunks (vector search was
+    never turned on).
+    """
+    state = state_of(site)
+    if state is None or state.state == ABSENT:
+        return False
+    state.missed = True
+    return True
+
+
 def preload_site(site: Any) -> bool:
     """Start loading the site's model in the background, if it can embed.
 
