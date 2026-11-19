@@ -880,7 +880,10 @@ class IndexWorker:
             if build.exhausted and not outbox.build_retries_pending():
                 # Before the build ends (and its end trusts the rows again):
                 # rows of documents the catalog no longer has are deleted.
-                self._delete_missing(session, backend, build.generation, manager)
+                # Counted for maintenance like the rows written above.
+                rows += self._delete_missing(
+                    session, backend, build.generation, manager
+                )
                 outbox.finish_build()
                 session.on_build_finished()
                 blocked = self._site_blocked.get(session.site_id)
@@ -1079,7 +1082,7 @@ class IndexWorker:
         manager: Any,
     ) -> int:
         """Write a tombstone for each live row whose uid the catalog no
-        longer has; returns how many.
+        longer has; returns the rows written, which count for maintenance.
 
         A whole build writes the documents of the catalog only. A row of a
         document deleted while the table was not active (a rollback takes
@@ -1087,7 +1090,10 @@ class IndexWorker:
         the table is built again from empty. Read once per build: the uids
         and generations of the live rows, and the catalog's uids. The
         tombstones carry the build's generation: a row written after the
-        build started is newer and stays (spec 08 5.3).
+        build started is newer and stays (spec 08 5.3). They are written in
+        batches of ``batch_limit``, as the worker's other writes: after a
+        rollback they can be thousands, and each write is checked against
+        the lease's margin on its own.
         """
         table = session.table
         if not backend.table_exists(table):
@@ -1104,14 +1110,20 @@ class IndexWorker:
                 break
             after = page[-1]
         missing = sorted(live - known)
-        if missing:
-            self._apply(
+        written = 0
+        size = self.worker_settings.batch_limit
+        for start in range(0, len(missing), size):
+            result = self._apply(
                 session,
                 backend,
-                [Tombstone(session.site_id, uid, generation) for uid in missing],
+                [
+                    Tombstone(session.site_id, uid, generation)
+                    for uid in missing[start : start + size]
+                ],
                 manager,
             )
-        return len(missing)
+            written += result.rows_written
+        return written
 
     def _take_build_page(
         self, session: SiteSession, taken: int, limit: int

@@ -219,3 +219,113 @@ def test_a_fragment_count_that_cannot_be_read_is_retried_on_the_next_tick(
     assert not worker.upkeep.seeded(CHUNKS)
     worker.tick()
     assert worker.upkeep.seeded(CHUNKS)
+
+
+def test_rows_deleted_at_a_build_end_reach_maintenance(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+) -> None:
+    """The tombstones a whole build writes at its end, for rows the catalog
+    no longer has, count for maintenance like any rows written."""
+    from datetime import UTC
+    from datetime import datetime
+
+    from tests.unit.test_worker import request_build
+
+    from collective.lancedb.backend.records import DocumentRecord
+    from collective.lancedb.backend.records import FilterColumns
+    from collective.lancedb.backend.records import WriteBatch
+
+    upkeep = UpkeepSchedule(
+        UpkeepSettings(optimize_rows=4, optimize_max_age=3600, optimize_writes=1000)
+    )
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    worker.tick()  # the table is made and counted
+    table = documents_table_name("/a")
+    # Rows of documents the catalog no longer has (a table taken back).
+    counting.apply(
+        table,
+        WriteBatch(
+            upserts=tuple(
+                DocumentRecord(
+                    "/a",
+                    f"gone{n}",
+                    "0" * 15 + "1",
+                    "t",
+                    None,
+                    "b",
+                    FilterColumns(("Anonymous",), None, None),
+                )
+                for n in range(4)
+            ),
+            indexed_at=datetime.now(UTC),
+        ),
+    )
+    counting.maintained.clear()
+    assert request_build(world, "/a")
+    for _ in range(10):
+        worker.tick()
+        if world.read("/a")["outbox"].build_progress() is None:
+            break
+    assert world.read("/a")["outbox"].build_progress() is None
+    assert not set(counting.row_keys(table, "/a")) & {
+        (f"gone{n}", "0" * 15 + "1") for n in range(4)
+    }
+    # 1 document written and 4 rows deleted: optimize_rows (4) reached.
+    assert table in counting.maintained
+
+
+def test_rows_deleted_at_a_build_end_are_written_in_batches(
+    world: World,  # noqa: F811
+    counting: CountingBackend,  # noqa: F811
+    monkeypatch: Any,
+) -> None:
+    from datetime import UTC
+    from datetime import datetime
+
+    from tests.unit.test_worker import request_build
+
+    from collective.lancedb.backend.records import DocumentRecord
+    from collective.lancedb.backend.records import FilterColumns
+    from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.indexing.worker import WorkerSettings
+
+    worker = world.worker(worker_settings=WorkerSettings(batch_limit=2))
+    world.save("/a", "u1")
+    worker.tick()
+    table = documents_table_name("/a")
+    counting.apply(
+        table,
+        WriteBatch(
+            upserts=tuple(
+                DocumentRecord(
+                    "/a",
+                    f"gone{n}",
+                    "0" * 15 + "1",
+                    "t",
+                    None,
+                    "b",
+                    FilterColumns(("Anonymous",), None, None),
+                )
+                for n in range(5)
+            ),
+            indexed_at=datetime.now(UTC),
+        ),
+    )
+    deletes: list[int] = []
+    real = counting.apply
+
+    def spy(table: Any, batch: Any) -> Any:
+        if batch.deletes:
+            deletes.append(len(batch.deletes))
+        return real(table, batch)
+
+    monkeypatch.setattr(counting, "apply", spy)
+    assert request_build(world, "/a")
+    for _ in range(10):
+        worker.tick()
+        if world.read("/a")["outbox"].build_progress() is None:
+            break
+    assert deletes == [2, 2, 1]
+    assert {uid for uid, _ in counting.row_keys(table, "/a")} == {"u1"}
