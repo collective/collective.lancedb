@@ -21,6 +21,7 @@ from tests.plone.test_rebuild_worker import edit
 from tests.plone.test_rebuild_worker import rig  # noqa: F401
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.config import use_settings
@@ -561,3 +562,54 @@ def test_chunks_table_is_maintained_without_another_chunk_write(
         transaction.commit()
     rig.tick(4)
     assert vector.chunks in maintained
+
+
+@pytest.fixture
+def real_rig(functional: Any, tmp_path: Any) -> Any:
+    """The rig on a LanceDB directory: what the merges of the chunks table
+    really do shows only there."""
+    found = Rig(functional, tmp_path)
+    (tmp_path / "lance").mkdir()
+    found.backend = EmbeddedBackend(tmp_path / "lance")  # type: ignore[assignment]
+    for number in range(3):
+        api.content.create(
+            container=found.portal, type="Document", id=f"doc{number}", title="T"
+        )
+    transaction.commit()
+    found.settle()
+    yield found
+    found.backend.close()
+
+
+def test_rollback_gives_the_chunks_of_the_restored_rows_on_lancedb(
+    real_rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = real_rig  # noqa: F811
+    vector = Vector(rig, monkeypatch)
+    vector.switch_on()
+    vector.until_ready()
+    uid = uid_of(rig, "doc1")
+    before_switch = vector.document_generation(uid)
+    assert vector.chunk_generation(uid) == before_switch
+    rig.start()
+    rig.until_switched()
+    edit(rig, "doc1", "Edited after the switch")
+    vector.until_ready()
+    edited = vector.chunk_generation(uid)
+    assert edited == vector.document_generation(uid) != before_switch
+    transaction.begin()
+    with use_settings(rig.settings):
+        rebuild.rollback(
+            rig.portal, rig.backend, ensure_writer_state(rig.portal), now=time.time()
+        )
+    transaction.commit()
+    assert vector.document_generation(uid) == before_switch
+    # The rows taken back are older than the chunks of the edit. The
+    # comparison embeds the document again, and its chunks are those of the
+    # row that is there now, not the newer ones left from the edit.
+    vector.until_ready()
+    assert vector.chunk_generation(uid) == before_switch
+    for number in (0, 2):
+        other = uid_of(rig, f"doc{number}")
+        assert vector.chunk_generation(other) == vector.document_generation(other)

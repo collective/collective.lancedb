@@ -19,6 +19,7 @@ import pytest
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
+from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.predicate import ANY_TIME
 from collective.lancedb.backend.predicate import UNRESTRICTED
 from collective.lancedb.backend.predicate import Predicate
@@ -317,3 +318,70 @@ def test_chunks_of_a_document_without_a_row_go_whatever_the_set_names(
     result = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [ChunkSet("a", gen(0), ())])
     assert pair.rows() == []
     assert (result.skipped_missing, result.rows_removed) == (("a",), 2)
+
+
+def test_racing_chunk_merges_keep_the_newer_generation(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Both writers have planned and merge at once: the old one a set of the
+    # row it read, the new one a set of the newer row it wrote itself.
+    # Whichever commits first, the chunks end as the new writer's. Its
+    # write may be refused once while the old writer's rows are in its
+    # way; then it writes again, as the next tick does.
+    monkeypatch.undo()  # the pausing plans of the fixture are not used here
+    real_plan = embedded.plan_chunk_sets
+    pair.write_document(document(1))
+    for round_ in range(10):
+        base = 10 * (round_ + 1)
+        pair.write_document(document(base + 1))
+        barrier = threading.Barrier(2)
+        calls: dict[str, int] = {}
+
+        def together(
+            *args: Any, barrier: Any = barrier, calls: Any = calls, **kw: Any
+        ) -> Any:
+            plan = real_plan(*args, **kw)
+            name = threading.current_thread().name
+            calls[name] = calls.get(name, 0) + 1
+            if calls[name] == 1:
+                # Only the first plan of each writer: the checks that
+                # follow the merge are not held back.
+                barrier.wait(30)
+            return plan
+
+        monkeypatch.setattr(embedded, "plan_chunk_sets", together)
+        older = chunk_set(base + 1, 3 if round_ % 2 else 1)
+        newer = chunk_set(base + 2, 2, EDITORS)
+        found: dict[str, Any] = {}
+
+        def old(older: Any = older, found: Any = found) -> None:
+            try:
+                found["old"] = pair.old.replace_chunk_sets(CHUNKS, DOCUMENTS, [older])
+            except BackendError as error:
+                found["old"] = error
+
+        def new(newer: Any = newer, found: Any = found, base: int = base) -> None:
+            # Its own document write comes first, as in a tick.
+            pair.write_document(document(base + 2, EDITORS))
+            try:
+                found["new"] = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+            except BackendError as error:
+                found["new"] = error
+
+        threads = [
+            threading.Thread(target=old, name="old"),
+            threading.Thread(target=new, name="new"),
+        ]
+        for thread in threads if round_ % 2 else threads[::-1]:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+            assert not thread.is_alive()
+        monkeypatch.setattr(embedded, "plan_chunk_sets", real_plan)
+        if isinstance(found["new"], BackendError):
+            found["new"] = pair.new.replace_chunk_sets(CHUNKS, DOCUMENTS, [newer])
+        assert found["new"].rows_written == 2, round_
+        if not isinstance(found["old"], BackendError):
+            assert found["old"].skipped_stale == ("a",), round_
+            assert found["old"].rows_written == 0, round_
+        assert pair.rows() == rows_of(newer), round_

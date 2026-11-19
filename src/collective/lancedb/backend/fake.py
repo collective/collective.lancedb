@@ -362,11 +362,25 @@ class FakeBackend:
             if plan.replaced:
                 replaced = set(plan.replaced)
                 kept = {(row["uid"], row["chunk_index"]) for row in plan.rows}
+                bounds = {item.uid: item.generation for item in items}
+                # Chunks newer than the set (left from a table that was
+                # taken back) are removed as a whole before the set is
+                # written; of the others, those the set no longer has.
+                ahead = {
+                    row["uid"]
+                    for row in state.rows
+                    if row["uid"] in replaced
+                    and row["uid"] not in plan.skipped_missing
+                    and row["generation"] > bounds[row["uid"]]
+                }
                 removed = sum(
                     1
                     for row in state.rows
                     if row["uid"] in replaced
-                    and (row["uid"], row["chunk_index"]) not in kept
+                    and (
+                        row["uid"] in ahead
+                        or (row["uid"], row["chunk_index"]) not in kept
+                    )
                 )
                 state.rows = [row for row in state.rows if row["uid"] not in replaced]
                 state.rows.extend(plan.rows)

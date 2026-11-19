@@ -85,10 +85,11 @@ def plan_chunk_sets(
 ) -> ChunkPlan:
     """Decide what replacing these chunk sets writes.
 
-    ``documents`` holds the current documents rows of the sets' uids. A set
-    older than its document row is not written (the body changed after it
-    was embedded; the old chunks stay until the new body is embedded). A
-    document without a row, or with a tombstone, loses its chunks.
+    ``documents`` holds the current documents rows of the sets' uids, which
+    are what counts. A set of another generation than its document row is
+    not written (the body changed after it was embedded; the chunks stay
+    as they are until the body that is there is embedded). A document
+    without a row, or with a tombstone, loses its chunks.
     """
     rows: list[Row] = []
     replaced: list[str] = []
@@ -107,7 +108,10 @@ def plan_chunk_sets(
         if document is None or document["is_deleted"]:
             missing.append(item.uid)
             replaced.append(item.uid)
-        elif str(document["generation"]) > item.generation:
+        elif str(document["generation"]) != item.generation:
+            # The set is not made of the row that is there: of an older one
+            # (the document was written since) or of a newer one (the table
+            # was taken back to older rows).
             stale.append(item.uid)
         else:
             replaced.append(item.uid)
