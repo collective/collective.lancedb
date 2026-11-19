@@ -114,6 +114,16 @@ they are missing ("apply the profile of collective.lancedb again": the
 profile makes the missing records) or cannot be read (the warning
 `manifest_broken`).
 
+Failed jobs (`outbox.dead`) matter while they wait. While the text of a
+document has failed, a change of its permissions is written together
+with its text, and no snippet of it is shown: the stored row may still
+hold an older text. Clear them with **Retry failed jobs**, which queues
+each document's text again (a job that keeps failing comes back as
+failed). Do not remove failed jobs by other means, such as a script or a
+debug prompt that edits the queue: the package would no longer know that
+the row's text may be older than the document's, and a later permission
+change could open that older text to more users.
+
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, after 150 writes, or when
 rows have waited outside the full-text indexes for an hour (the default),
