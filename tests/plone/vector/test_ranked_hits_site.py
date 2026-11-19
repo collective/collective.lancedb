@@ -66,12 +66,11 @@ class Searching:
 
     def search(self, text: str, mode: str, **filters: Any) -> RankedHits:
         request = SearchRequest(text=text, mode=mode, filters=filters)
+        # As the search service does: the text of a vector search is not
+        # parsed.
+        parsed = None if mode == "vector" else parse_catalog_text(text)
         return ranked_hits(
-            self.handle,
-            self.catalog,
-            request,
-            parse_catalog_text(text),
-            principal_tokens(self.catalog),
+            self.handle, self.catalog, request, parsed, principal_tokens(self.catalog)
         )
 
     def found(self, ranked: RankedHits) -> list[str]:
@@ -156,6 +155,14 @@ def test_negation_gives_unsupported_syntax(searching: Searching) -> None:
     assert searching.site.asked == []
 
 
+def test_vector_mode_takes_a_text_with_negation_as_a_sentence(
+    searching: Searching,
+) -> None:
+    ranked = searching.search("search -index", "vector")
+    assert set(searching.found(ranked)) == set(BODIES)
+    assert searching.site.search_model.calls == [("query", ("search -index",))]
+
+
 def test_building_table_gives_chunks_not_built(searching: Searching) -> None:
     state = state_of(searching.site.portal)
     assert state is not None
@@ -200,8 +207,9 @@ def test_chunks_handle_is_refreshed_before_the_search(
     # another host sees new chunks only through this.
     assert calls == [(searching.handle, searching.site.chunks)]
     calls.clear()
+    # A search that is refused for its query does not get that far.
     with pytest.raises(SearchUnavailable):
-        searching.search("search -index", "vector")
+        searching.search("search -index", "hybrid")
     assert calls == []
 
 

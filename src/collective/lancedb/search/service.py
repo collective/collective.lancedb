@@ -53,6 +53,8 @@ SNIPPET_BODY_LIMIT = 200_000
 MODES = ("keyword", "vector", "hybrid")
 #: Modes ranked by vector search (spec 09 8.1).
 VECTOR_MODES = ("vector", "hybrid")
+#: The mode whose search text is a sentence to embed as it is: no syntax.
+PLAIN_TEXT_MODE = "vector"
 
 DISPLAY_UNAVAILABLE = "display_unavailable"
 NOT_REQUESTED = "not_requested"
@@ -151,19 +153,27 @@ class SearchService:
             # Another index would answer: not this service's answer.
             declare(INDEX_NOT_REPLACED)
             raise SearchUnavailable(INDEX_NOT_REPLACED)
-        parsed = parse_catalog_text(request.text)
-        if parsed.empty:
-            raise InvalidRequest("the search text has no word")
-        if parsed.reason is not None:
-            declare(parsed.reason)
-            raise SearchUnavailable(parsed.reason)
-        assert parsed.node is not None
+        if request.mode == PLAIN_TEXT_MODE:
+            # A sentence to embed as it was typed, not a query: the syntax
+            # of the full-text search is not applied to it.
+            if not any(character.isalnum() for character in request.text):
+                raise InvalidRequest("the search text has no word")
+            parsed = None
+        else:
+            parsed = parse_catalog_text(request.text)
+            if parsed.empty:
+                raise InvalidRequest("the search text has no word")
+            if parsed.reason is not None:
+                declare(parsed.reason)
+                raise SearchUnavailable(parsed.reason)
+            assert parsed.node is not None
         try:
             filters = validate_filters(request.filters)
         except InvalidFilter as exc:
             raise InvalidRequest(str(exc)) from exc
         if request.mode in VECTOR_MODES:
             return self._ranked(replace(request, filters=filters), parsed)
+        assert parsed is not None and parsed.node is not None
         with collected() as seen:
             brains = self.catalog.searchResults(SearchableText=request.text, **filters)
         refused = _first_refusal(seen)
@@ -186,9 +196,13 @@ class SearchService:
             mode=request.mode,
         )
 
-    def _ranked(self, request: SearchRequest, parsed: ParsedText) -> SearchResponse:
+    def _ranked(
+        self, request: SearchRequest, parsed: ParsedText | None
+    ) -> SearchResponse:
         """mode=vector or mode=hybrid: the ranking is vector search's; the
-        page, the display reads and the snippets are this service's."""
+        page, the display reads and the snippets are this service's.
+
+        ``parsed`` is None for mode=vector, whose text is not parsed."""
         from collective.lancedb.vector import service as vector_service
 
         try:
@@ -216,10 +230,11 @@ class SearchService:
         end = request.offset + request.limit
         hits = list(ranked.hits[request.offset : end])
         if request.include_snippet and hits:
-            assert parsed.node is not None
-            items = self._with_snippets(
-                hits, highlight_terms(parsed.node), spans=ranked.spans
-            )
+            # Words are marked where the keyword side found the document.
+            # A vector search has no such side: its excerpts are those of
+            # the nearest chunks.
+            terms = () if parsed is None else highlight_terms(parsed.node)  # type: ignore[arg-type]
+            items = self._with_snippets(hits, terms, spans=ranked.spans)
         else:
             items = tuple(SearchItem(hit, None, NOT_REQUESTED) for hit in hits)
         return SearchResponse(

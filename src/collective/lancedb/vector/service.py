@@ -227,11 +227,17 @@ def rank_candidates(
     site_id: str,
     tokens: Tokens,
     mode: str,
-    node: TextQuery,
+    node: TextQuery | None,
     filters: Mapping[str, Any],
     provider: Any,
+    text: str | None = None,
 ) -> RankedHits:
-    """The ranked hits of a vector or hybrid search for ``node``.
+    """The ranked hits of a vector or hybrid search.
+
+    A vector search is asked with ``text``, a sentence that is embedded as
+    it is (trimmed): nothing in it is an operator. A hybrid search is
+    asked with ``node``, the parsed query that its keyword side answers;
+    the words of that query are what is embedded.
 
     Both sides are read with the user's ACL tokens and every hit went
     through the final authorization. Raises ``RankingRefused`` with the
@@ -240,11 +246,19 @@ def rank_candidates(
     """
     if mode not in (VECTOR, HYBRID):
         raise ValueError(f"not a vector mode: {mode!r}")
-    if has_negation(node):
-        # A word cannot be excluded by meaning.
-        raise RankingRefused(reasons.UNSUPPORTED_SYNTAX)
+    if mode == VECTOR:
+        if text is None:
+            raise ValueError("a vector search is asked with its text")
+        sentence = text.strip()
+    else:
+        if node is None:
+            raise ValueError("a hybrid search is asked with its parsed query")
+        if has_negation(node):
+            # A word cannot be excluded by meaning.
+            raise RankingRefused(reasons.UNSUPPORTED_SYNTAX)
+        sentence = vector_text(node)
     try:
-        query = provider.embed_query(vector_text(node))
+        query = provider.embed_query(sentence)
     except ConflictError:
         raise
     except EmbeddingInputTooLong as exc:
@@ -269,6 +283,7 @@ def rank_candidates(
             ranking = rank_vector(vector)
             keyword_uids: frozenset[str] = frozenset()
         else:
+            assert node is not None
             keyword = _keyword_side(
                 backend, authorizer, documents, predicate, node, filters
             )
@@ -324,7 +339,8 @@ def ranked_hits(
     """The ranked hits for a search request in mode vector or hybrid.
 
     ``handle`` is the site's search handle, ``request`` the service's
-    request and ``parsed`` its parsed text. When the search cannot be
+    request and ``parsed`` its parsed text (None for mode vector, whose
+    text is embedded as it is and not parsed). When the search cannot be
     answered the reason is declared and ``SearchUnavailable`` is raised;
     it is never answered as a keyword search instead.
     """
@@ -339,7 +355,8 @@ def ranked_hits(
         declare(reason)
         return SearchUnavailable(reason)
 
-    if has_negation(parsed.node):
+    plain = request.mode == VECTOR
+    if not plain and has_negation(parsed.node):
         raise refuse(reasons.UNSUPPORTED_SYNTAX)
     site = aq_parent(aq_inner(catalog))
     # The search loads the model if this process has not yet.
@@ -364,9 +381,10 @@ def ranked_hits(
             site_id=handle.site_id,
             tokens=tokens,
             mode=request.mode,
-            node=parsed.node,
+            node=None if plain else parsed.node,
             filters=request.filters,
             provider=provider,
+            text=request.text if plain else None,
         )
     except RankingRefused as exc:
         raise refuse(exc.reason) from exc
