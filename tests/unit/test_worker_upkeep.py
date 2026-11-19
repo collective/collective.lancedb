@@ -547,3 +547,66 @@ def test_maintenance_runs_only_with_lease(
     worker.tick()
     assert counting.maintained == []
     assert worker.upkeep.due(documents_table_name("/a"), now=world.clock())
+
+
+# -- a table whose maintenance keeps being interrupted ------------------------------
+
+
+class InterruptingBackend(CountingBackend):
+    """Every maintenance of the given tables stops before its first step,
+    as when a large table outlasts the lease's keepalive every time."""
+
+    def __init__(self, stuck: set[TableName]) -> None:
+        super().__init__()
+        self.stuck = stuck
+
+    def maintain(self, table: TableName, policy: Any, *, should_continue: Any = None):  # type: ignore[no-untyped-def]
+        if table in self.stuck:
+            should_continue = lambda: False  # noqa: E731
+        return super().maintain(table, policy, should_continue=should_continue)
+
+
+def due_everywhere(world: World, backend: CountingBackend) -> IndexWorker:  # noqa: F811
+    world.backend = backend
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=60))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker.tick()  # creates both tables; nothing is due yet
+    world.clock.now += 61  # both tables are due now
+    return worker
+
+
+def test_an_interrupted_table_does_not_keep_the_slot_from_the_next_site(
+    world: World,  # noqa: F811
+) -> None:
+    # spec 03 r1.12 5.1: the tables that are due take the one slot in turn;
+    # an interrupted table stays due but goes behind the others.
+    stuck = documents_table_name("/a")
+    backend = InterruptingBackend({stuck})
+    worker = due_everywhere(world, backend)
+    for _ in range(3):
+        worker.tick()
+    assert documents_table_name("/b") in backend.maintained
+    # The interrupted table is still tried again, not dropped.
+    assert backend.maintained.count(stuck) >= 2
+
+
+def test_two_interrupted_tables_do_not_starve_a_third(
+    world: World,  # noqa: F811
+) -> None:
+    from collective.lancedb.backend.schema import chunks_table_name
+
+    chunks = chunks_table_name("/a")
+    stuck = {documents_table_name("/a"), chunks}
+    backend = InterruptingBackend(stuck)
+    backend.ensure_chunks_table(chunks, 4)
+    with world.edit() as sites:
+        sites["/a"]["derived"] = (chunks,)
+    worker = due_everywhere(world, backend)
+    worker.upkeep.request(chunks)  # due until a maintenance finishes
+    # Three tables are due: each is tried within three ticks of the others.
+    for _ in range(4):
+        worker.tick()
+    assert documents_table_name("/b") in backend.maintained
+    assert chunks in backend.maintained

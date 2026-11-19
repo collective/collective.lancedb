@@ -353,6 +353,16 @@ class IndexWorker:
         self._halted = False
         #: Set once a table was maintained in this tick: one table per tick.
         self._maintained = False
+        #: The tables that are due take that one slot in turn (spec 03
+        #: r1.12 5.1): the tick of each table's last maintenance (tried,
+        #: also when interrupted), and the tables that were due in the
+        #: previous tick without getting the slot. A due table leaves the
+        #: slot to one of those tried before it, so a table whose
+        #: maintenance keeps being interrupted does not keep it.
+        self._ticks = 0
+        self._tried: dict[TableName, int] = {}
+        self._waited: set[TableName] = set()
+        self._waiting: set[TableName] = set()
         #: table -> clock time until which it is taken as missing.
         self._table_absent_until: dict[TableName, float] = {}
         self._last_duplicate_scan: DuplicateScan | None = None
@@ -525,6 +535,8 @@ class IndexWorker:
             worked = False
             self._halted = False
             self._maintained = False
+            self._ticks += 1
+            self._waited, self._waiting = self._waiting, set()
             manager = transaction.TransactionManager(explicit=True)
             connection = self.db.open(transaction_manager=manager)
             try:
@@ -1220,14 +1232,29 @@ class IndexWorker:
             )
         else:
             self.upkeep.note_written(table, rows, now=now)
-        if (
-            self._lease is not None
-            and not self._maintained
-            and self.upkeep.due(table, now=now, settings=upkeep)
-        ):
+        if not self.upkeep.due(table, now=now, settings=upkeep):
+            self._waited.discard(table)
+            return
+        if self._lease is not None and not self._maintained and not self._yields(table):
             # One table per tick: writing is not held back for long.
             self._maintained = True
+            self._tried[table] = self._ticks
+            self._waited.discard(table)
             self._maintain(connection, manager, site_id, backend, table, upkeep)
+        else:
+            self._waiting.add(table)
+
+    def _yields(self, table: TableName) -> bool:
+        """Whether a table that waited in the previous tick was maintained
+        less recently than ``table`` (never, at the oldest): it gets the
+        slot first. A waiting table that is no longer due when its turn
+        comes leaves the slot unused for that one tick at the most."""
+        mine = self._tried.get(table, -1)
+        return any(
+            self._tried.get(other, -1) < mine
+            for other in self._waited
+            if other != table
+        )
 
     def _table_exists(
         self, backend: LanceBackend, table: TableName, now: float
