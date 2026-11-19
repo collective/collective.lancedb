@@ -334,3 +334,65 @@ def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> No
         if get_outbox(portal).build_progress() is None:
             break
     assert not get_outbox(portal).rows_untrusted()
+
+
+def test_document_deleted_after_a_switch_leaves_no_chunks_after_the_build(
+    flow: Flow,
+) -> None:
+    """A document deleted after a switch comes back with the older table
+    on a rollback, and the comparison of the vectors embeds it again. The
+    whole build afterwards deletes its row (it is not in the catalog), and
+    the deletion reaches its chunks as any deletion does."""
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.indexing.outbox import get_outbox
+    from collective.lancedb.indexing.state import ensure_writer_state
+    from collective.lancedb.maintenance import actions
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.maintenance import rebuild
+    from collective.lancedb.site import site_id_of
+    from plone import api
+
+    until_ready(flow)
+    portal = flow.portal
+    backend = flow.world.backend
+    site_id = site_id_of(portal)
+    chunks = chunks_table_name(site_id)
+    old = manifest.active_table(portal)
+    rebuild.start(portal, now=1.0)
+    transaction.commit()
+    for _ in range(60):
+        flow.tick()
+        if manifest.active_table(portal) != old:
+            break
+    gone = portal["doc07"].UID()
+    kept = portal["doc03"].UID()
+    api.content.delete(obj=portal["doc07"])
+    transaction.commit()
+    for _ in range(10):
+        flow.tick()
+    rebuild.rollback(portal, backend, ensure_writer_state(portal), now=time.time())
+    transaction.commit()
+    until_ready(flow)  # the vectors compared with the rows taken back
+
+    def live() -> set[str]:
+        table = manifest.active_table(portal)
+        backend.refresh(table)
+        return {uid for uid, _ in backend.row_keys(table, site_id)}
+
+    assert gone in live()  # back, with its text
+
+    actions.run(portal, "reindex_all", now=time.time())
+    transaction.commit()
+    for _ in range(80):
+        flow.tick()
+        if get_outbox(portal).build_progress() is None:
+            break
+    for _ in range(20):
+        flow.tick()
+    assert not get_outbox(portal).rows_untrusted()
+    assert gone not in live()
+    backend.refresh(chunks)
+    assert backend.chunk_generations(chunks, [gone]) == {}
+    # The documents the catalog has keep their rows and chunks.
+    assert kept in live()
+    assert kept in backend.chunk_generations(chunks, [kept])
