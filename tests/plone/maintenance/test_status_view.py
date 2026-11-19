@@ -305,3 +305,21 @@ def test_unreadable_fragments_do_not_break_the_page(
     report = _status_with(site, backend, tmp_path)
     assert "tables.fragments" in report.unreadable
     assert "rows" not in report.unreadable
+
+
+@pytest.mark.parametrize(("bound", "warned"), [(901, True), (900, False)])
+def test_retention_below_what_readers_need_is_warned(
+    site: Site, monkeypatch: pytest.MonkeyPatch, bound: int, warned: bool
+) -> None:
+    """The form refuses a retention below what readers need; the warning
+    is for what changes later (the readers' timings made longer) or a
+    value written another way. At the bound itself, nothing is said."""
+    from collective.lancedb import interfaces
+
+    monkeypatch.setattr(interfaces, "retention_reader_bound", lambda: bound)
+    transaction.begin()
+    report = status.collect_status(site.portal)
+    settings = report.values["settings"]
+    assert settings["retention_seconds"] == 900  # the default
+    assert settings["retention_reader_bound"] == bound
+    assert ("retention_below_reader_bound" in report.warnings) is warned
