@@ -64,6 +64,8 @@ class Pair:
     old: EmbeddedBackend
     new: EmbeddedBackend
     closers: list[Callable[[], None]] = field(default_factory=list)
+    #: rows_written of the old writer's write in ``staged``.
+    old_rows_written: int = -1
 
     def rows(self) -> list[tuple[str, str, bool]]:
         """Every stored row of the document: (generation, body, deleted)."""
@@ -117,7 +119,9 @@ def staged(
 
     def run_old() -> None:
         try:
-            found["old"] = pair.old.apply(TABLE, stale).outcomes["doc"]
+            result = pair.old.apply(TABLE, stale)
+            found["old"] = result.outcomes["doc"]
+            pair.old_rows_written = result.rows_written
         except Exception as exc:  # pragma: no cover - reported below
             found["error"] = exc
 
@@ -145,6 +149,8 @@ def test_a_stale_upsert_does_not_put_back_the_older_body(
         upsert(3, "current public summary"),
     )
     assert outcomes == (Outcome.SKIPPED_STALE, Outcome.WRITTEN)
+    # Nothing was written: no version to publish, nothing for maintenance.
+    assert pair.old_rows_written == 0
     assert pair.rows() == [(gen(3), "current public summary", False)]
     assert pair.shown() == "current public summary"
 
