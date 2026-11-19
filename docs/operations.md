@@ -90,7 +90,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Optimize the table** | Asks the worker to optimize the site's tables now: the documents table and, with vector search, its chunks table. | no |
 | **Look for duplicated rows** | Asks the worker to scan the table for duplicated uids. | no |
 | **Delete tables no longer used** | Asks the worker to delete this site's numbered tables that are neither the current one, the previous one kept for going back, nor one being built. | yes |
-| **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. | yes |
+| **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. With vector search on, the end of the build also has the vectors compared with the documents again (see [vector.md](vector.md#when-the-documents-table-changes)). | yes |
 | **Build the index again from empty** | Starts a new, empty table under a new number and builds it. Searches answer `not_built` until it is done. The old tables stay until **Delete tables no longer used**. Use it when the columns changed or the table is damaged. | yes |
 | **Mark the index ready** | Declares the index ready by hand (refused while a table is built from empty). | yes |
 | **Retry failed jobs** | Queues the failed jobs again, up to 1,000 at a time. | no |

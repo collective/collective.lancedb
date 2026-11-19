@@ -284,6 +284,15 @@ again, it embeds the documents that waited, without starting over.
 
 ## When the documents table changes
 
+- **The end of every whole build** (**Index every document again**,
+  **Build the index again from empty**) has the vectors compared with the
+  documents again: the build's end deletes the rows of documents the
+  catalog no longer has, and the comparison removes their vectors, also
+  when the write that deleted them was interrupted. Vector and hybrid
+  searches answer `chunks_not_built` (`503`) until it is over; documents
+  whose vectors match are not embedded again. For 60,000 documents that is
+  about 120 rounds of the worker (500 documents each). How long a round
+  takes was not measured; measure it when vector search is first set up.
 - **A rebuild of the documents table** (see
   [operations.md](operations.md#rebuilding-into-a-new-table)) changes
   nothing for the vectors: the rows keep their generations, and no
