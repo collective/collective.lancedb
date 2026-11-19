@@ -47,6 +47,7 @@ from collective.lancedb.backend.predicate import compile_chunk_predicate
 from collective.lancedb.backend.predicate import compile_predicate
 from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
+from collective.lancedb.backend.predicate import timestamp_literal
 from collective.lancedb.backend.records import BatchResult
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
@@ -56,6 +57,7 @@ from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
+from collective.lancedb.backend.records import Outcome
 from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import UidPage
 from collective.lancedb.backend.records import VectorPage
@@ -88,6 +90,13 @@ from collective.lancedb.text.fulltext import FullTextResult
 from collective.lancedb.text.fulltext import enumerate_full_text
 
 _T = TypeVar("_T")
+
+#: The merge updates a stored row only with a generation at least as new:
+#: a writer that planned from older rows (one that lost the lease and went
+#: on) cannot put back an older version over a newer writer's row. Lance
+#: checks it against the rows of the version it commits to, also when it
+#: retries a merge after a concurrent commit.
+NOT_OLDER = "target.generation <= source.generation"
 
 #: The capacities of the connection's caches (spec 01 4.7), passed
 #: explicitly. lancedb's default session allows far larger caches (6 GiB of
@@ -421,20 +430,40 @@ class EmbeddedBackend:
                     for row in self._rows(handle, _uid_clause(uids)):
                         current.setdefault(row["uid"], []).append(row)
                 plan = plan_batch(batch, current)
+                # The plan was made from the rows read above. Another writer
+                # (a process that lost the lease, or took it) may store a
+                # newer generation before this write lands: the stores below
+                # leave such a row alone, and the items it overtook end as
+                # skipped (spec 01 4.3).
+                check: set[str] = set()
                 if plan.repaired:
                     schema = table_schema()
                     handle.add(pa.Table.from_pylist(plan.repaired, schema=schema))
                     self._fail_point("repair_delete")
-                    handle.delete(older_copies_clause(plan.cutoffs))
+                    handle.delete(
+                        older_copies_clause(plan.cutoffs, plan.repaired_generations)
+                    )
                     self._fail_point("after_repair_delete")
+                    check.update(plan.repair)
                 if plan.rows:
                     data = pa.Table.from_pylist(plan.rows, schema=table_schema())
-                    (
+                    merged = (
                         handle.merge_insert("uid")
-                        .when_matched_update_all()
+                        # "<=", not "<": a tick that aborted after its write
+                        # writes the same generation again, and must succeed.
+                        .when_matched_update_all(where=NOT_OLDER)
                         .when_not_matched_insert_all()
                         .execute(data)
                     )
+                    stored = merged.num_updated_rows + merged.num_inserted_rows
+                    if stored < len(plan.rows):
+                        check.update(str(row["uid"]) for row in plan.rows)
+                outcomes = dict(plan.outcomes)
+                if check:
+                    handle.checkout_latest()
+                    overtaken = self._overtaken(handle, plan, check)
+                    for uid in overtaken:
+                        outcomes[uid] = Outcome.SKIPPED_STALE
                 version = int(handle.version)
                 if plan.repaired or plan.rows:
                     self._swap(table)
@@ -444,12 +473,44 @@ class EmbeddedBackend:
                 raise BackendError(
                     f"write to {table} failed ({type(exc).__name__})"
                 ) from exc
+        skipped = sum(
+            1
+            for uid, outcome in outcomes.items()
+            if outcome is Outcome.SKIPPED_STALE
+            and plan.outcomes[uid] is Outcome.WRITTEN
+        )
         return BatchResult(
-            outcomes=plan.outcomes,
+            outcomes=outcomes,
             version=version,
-            rows_written=plan.rows_written,
+            rows_written=plan.rows_written - skipped,
             repaired_duplicates=plan.repair,
         )
+
+    def _overtaken(self, handle: Any, plan: Any, uids: set[str]) -> set[str]:
+        """The uids of ``plan`` whose stored newest generation is newer than
+        the one this write carries: another writer stored it meanwhile.
+        A repaired row added beside such a row is deleted again, so that
+        no older copy is left to match."""
+        planned = {str(row["uid"]): str(row["generation"]) for row in plan.rows}
+        planned.update(plan.repaired_generations)
+        stored: dict[str, str] = {}
+        for row in self._rows(handle, _uid_clause(sorted(uids)), ["uid", "generation"]):
+            uid = str(row["uid"])
+            stored[uid] = max(stored.get(uid, ""), str(row["generation"]))
+        overtaken = {
+            uid for uid in uids if uid in planned and stored.get(uid, "") > planned[uid]
+        }
+        added = [row for row in plan.repaired if str(row["uid"]) in overtaken]
+        if added:
+            handle.delete(
+                " OR ".join(
+                    f"(uid = {quote_literal(str(row['uid']))}"
+                    f" AND generation = {quote_literal(str(row['generation']))}"
+                    f" AND indexed_at = {timestamp_literal(row['indexed_at'])})"
+                    for row in added
+                )
+            )
+        return overtaken
 
     def delete_rows(self, table: TableName, uids: Sequence[str]) -> int:
         if not uids:

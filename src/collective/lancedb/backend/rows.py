@@ -117,6 +117,11 @@ class BatchPlan:
         return tuple(self.cutoffs)
 
     @property
+    def repaired_generations(self) -> dict[str, str]:
+        """Duplicated uid -> generation of its repaired row."""
+        return {str(row["uid"]): str(row["generation"]) for row in self.repaired}
+
+    @property
     def rows_written(self) -> int:
         return len(self.rows) + len(self.repaired)
 

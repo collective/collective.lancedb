@@ -19,7 +19,11 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
   60 seconds.
 - The lease is a best effort, not a lock: two writers may, in rare cases,
   write the same job twice. Rows carry the generation of the object they
-  were written from, so an older write never replaces a newer one.
+  were written from, and the write itself checks the stored row: a row of
+  the documents table is never replaced by an older generation, also when
+  a writer that lost the lease goes on and writes what it prepared before
+  a newer writer wrote. Such a write ends as skipped
+  (`worker.skipped_stale` on the status page).
 
 ## Where the writer runs
 
