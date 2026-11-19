@@ -17,6 +17,7 @@ import random
 import threading
 import time
 from collections.abc import Callable
+from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,28 @@ def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
 
 def _uid_clause(uids: Sequence[str]) -> str:
     return f"uid IN ({', '.join(quote_literal(uid) for uid in uids)})"
+
+
+#: The condition of a merge on rows that carry a generation: a row that
+#: another writer made newer meanwhile is left alone. Writing the same
+#: generation again (a tick that was aborted) goes through.
+NOT_NEWER = "target.generation <= source.generation"
+
+
+def _not_newer_clause(
+    uids: Sequence[str], bounds: Mapping[str, str], *, unbounded: Sequence[str] = ()
+) -> str:
+    """The chunks of ``uids`` that are not newer than the generation of
+    their set (``bounds``); every chunk of the ``unbounded`` ones, whose
+    document is gone."""
+    parts = [
+        f"uid = {quote_literal(uid)}"
+        if uid in unbounded
+        else f"(uid = {quote_literal(uid)}"
+        f" AND generation <= {quote_literal(bounds[uid])})"
+        for uid in uids
+    ]
+    return " OR ".join(parts)
 
 
 class EmbeddedBackend:
@@ -748,6 +771,19 @@ class EmbeddedBackend:
                 self._ensure_index(handle, spec)
             self._swap(table)
 
+    def _document_states(
+        self, documents: TableName, uids: Sequence[str]
+    ) -> dict[str, list[Row]]:
+        """The documents rows of ``uids`` as they are now, by uid."""
+        current: dict[str, list[Row]] = {}
+        if uids:
+            rows = self._rows(
+                self._writer(documents), _uid_clause(uids), DOCUMENT_STATE_COLUMNS
+            )
+            for row in rows:
+                current.setdefault(row["uid"], []).append(row)
+        return current
+
     def replace_chunk_sets(
         self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
     ) -> ChunkSetsResult:
@@ -755,30 +791,59 @@ class EmbeddedBackend:
         with self._write_lock:
             handle = self._writer(table)
             dimension = self._dimension(handle, table)
-            current: dict[str, list[Row]] = {}
-            if uids:
-                rows = self._rows(
-                    self._writer(documents), _uid_clause(uids), DOCUMENT_STATE_COLUMNS
-                )
-                for row in rows:
-                    current.setdefault(row["uid"], []).append(row)
-            plan = plan_chunk_sets(items, current, dimension)
+            plan = plan_chunk_sets(
+                items, self._document_states(documents, uids), dimension
+            )
+            written = len(plan.rows)
             removed = 0
+            stale, missing = plan.skipped_stale, plan.skipped_missing
             try:
                 if plan.replaced:
                     # One merge: rows with the same key are replaced, new ones
                     # added, and the other rows of the same documents removed.
                     # A delete followed by an add would leave a document
                     # without chunks if the add never happened.
+                    #
+                    # Another writer may have written since the plan was made
+                    # (this one lost its turn and has not noticed yet): rows
+                    # of a newer generation are neither replaced nor removed.
                     data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
+                    bounds = {item.uid: item.generation for item in items}
                     merged = (
                         handle.merge_insert(CHUNK_KEY)
-                        .when_matched_update_all()
+                        .when_matched_update_all(where=NOT_NEWER)
                         .when_not_matched_insert_all()
-                        .when_not_matched_by_source_delete(_uid_clause(plan.replaced))
+                        .when_not_matched_by_source_delete(
+                            _not_newer_clause(
+                                plan.replaced, bounds, unbounded=plan.skipped_missing
+                            )
+                        )
                         .execute(data)
                     )
                     removed = int(merged.num_deleted_rows)
+                    # Rows that are new to the table cannot be held back by
+                    # a condition. The documents are read once more: a set
+                    # whose document was written or removed meanwhile is
+                    # taken out again, and reported as not written.
+                    kept = [item for item in items if item.rows]
+                    again = plan_chunk_sets(
+                        kept,
+                        self._document_states(documents, [item.uid for item in kept]),
+                        dimension,
+                    )
+                    overtaken = again.skipped_stale + again.skipped_missing
+                    late = [uid for uid in overtaken if uid not in stale + missing]
+                    if late:
+                        handle.delete(_not_newer_clause(late, bounds))
+                        written -= sum(
+                            len(item.rows) for item in items if item.uid in late
+                        )
+                        stale += tuple(
+                            uid for uid in again.skipped_stale if uid in late
+                        )
+                        missing += tuple(
+                            uid for uid in again.skipped_missing if uid in late
+                        )
                     self._swap(table)
                 version = int(handle.version)
             except BackendError:
@@ -789,10 +854,10 @@ class EmbeddedBackend:
                 ) from exc
         return ChunkSetsResult(
             rows_removed=removed,
-            rows_written=len(plan.rows),
+            rows_written=written,
             version=version,
-            skipped_stale=plan.skipped_stale,
-            skipped_missing=plan.skipped_missing,
+            skipped_stale=stale,
+            skipped_missing=missing,
         )
 
     def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
@@ -809,6 +874,7 @@ class EmbeddedBackend:
             self._dimension(handle, table)
             if not uids:
                 return 0
+            updated = 0
             try:
                 rows = plan_filter_updates(
                     updates,
@@ -820,9 +886,14 @@ class EmbeddedBackend:
                     names = list(rows[0])
                     partial = pa.schema([handle.schema.field(name) for name in names])
                     data = pa.Table.from_pylist(rows, schema=partial)
-                    handle.merge_insert(CHUNK_KEY).when_matched_update_all().execute(
-                        data
+                    # Chunks that another writer made of a newer generation
+                    # since the rows were read keep their filters.
+                    merged = (
+                        handle.merge_insert(CHUNK_KEY)
+                        .when_matched_update_all(where=NOT_NEWER)
+                        .execute(data)
                     )
+                    updated = int(merged.num_updated_rows)
                     self._swap(table)
             except BackendError:
                 raise
@@ -830,7 +901,7 @@ class EmbeddedBackend:
                 raise BackendError(
                     f"write to {table} failed ({type(exc).__name__})"
                 ) from exc
-        return len(rows)
+        return updated
 
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]
