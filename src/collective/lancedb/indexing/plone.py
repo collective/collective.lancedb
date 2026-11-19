@@ -241,6 +241,13 @@ class PloneSession:
 
         from collective.lancedb.indexing.events import BuildFinished
 
+        # The chunks are compared with the rows again, after every whole
+        # build: what its end deleted (rows the catalog no longer has) may
+        # not have reached them when that write's tick was aborted, and the
+        # tick that ended the build again found nothing left to delete.
+        # Asked in this transaction, the one that ends the build: committed
+        # with it, or undone with it (spec 08 5.3, spec 09 6.3).
+        _vectorize().request_rescan(self.site)
         notify(BuildFinished(self.site_id))
 
     def on_build_failed(self, reason: str) -> None:

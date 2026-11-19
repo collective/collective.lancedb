@@ -37,6 +37,7 @@ class StandIn:
         self.missed_batches: list[tuple[Any, Any]] = []
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
+        self.rescans: list[Any] = []
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> Any:
         self.applied.append((site, batch, result))
@@ -63,6 +64,10 @@ class StandIn:
     def preload_if_enabled(self, db: Any) -> int:
         self.preloads.append(db)
         return 0
+
+    def request_rescan(self, site: Any) -> bool:
+        self.rescans.append(site)
+        return True
 
     def request_rebuild(self, site: Any) -> tuple[bool, str]:
         self.rebuilds.append(site)
