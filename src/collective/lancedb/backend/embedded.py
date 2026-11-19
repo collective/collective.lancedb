@@ -816,9 +816,12 @@ class EmbeddedBackend:
                         handle, documents, kept, bounds, dimension
                     )
                     # Then the chunks are compared with the sets. Chunks
-                    # newer than their document's row can only be left from
+                    # newer than their document's row are taken as left from
                     # a table that was taken back: they go, and the sets of
-                    # those documents are written once more.
+                    # those documents are written once more. (The row is
+                    # that of the table this call was given. A writer still
+                    # holding a table that was replaced since looks the
+                    # same from here; nothing in this call tells them apart.)
                     ahead = self._chunks_ahead(handle, kept, bounds)
                     if ahead:
                         clause = _newer_clause(ahead, bounds)
