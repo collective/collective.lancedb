@@ -244,6 +244,10 @@ failure there does not stop the keyword index; it is counted in
   differ are embedded again. The same pass removes the vectors of
   documents that are gone, so those of a deleted document do not stay.
   Until then they are never shown, since the document is gone.
+  Should removing them keep failing, the pass does not end: `vector.state`
+  stays `building`, `vector.after_apply_failures` keeps growing, and vector
+  and hybrid searches answer `chunks_not_built`. `vector.last_error` names
+  the error; if it does not go away, **Build the vectors again**.
 - **The step itself failed.** Its notes are undone, and the documents of
   that write wait to be embedded instead (`vector.pending`), the deleted
   and the re-permitted ones included: the worker removes the vectors of

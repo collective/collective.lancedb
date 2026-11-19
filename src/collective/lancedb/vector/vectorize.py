@@ -66,6 +66,8 @@ CHUNKS_PER_TICK = 64
 CURSOR_SCAN = 500
 #: Documents that are gone whose chunks one tick removes at most (one write).
 ORPHANS_PER_TICK = 500
+#: Rows one tick reads at most when looking for such chunks.
+ORPHAN_ROWS = 10_000
 #: After this many seconds no further document is started in a tick.
 MAX_TICK_SECONDS = 5.0
 #: Attempts before a document is given up.
@@ -83,6 +85,7 @@ STAGES = (CHUNKING_FAILED, EMBEDDING_FAILED, CHUNK_WRITE_FAILED)
 class VectorizeReport:
     """What one tick of embedding did."""
 
+    #: Documents dealt with: embedded, or gone and their chunks removed.
     done: int
     #: Documents whose chunks were up to date: nothing was embedded.
     skipped: int
@@ -321,9 +324,10 @@ def run_tick(
     # The lease is kept alive only while there is something to embed or
     # to write.
     orphans = scan.orphans[:ORPHANS_PER_TICK] if scan is not None else []
-    #: Chunks without a document are left in the stretch the scan read: the
-    #: cursor must not pass them.
-    held = scan is not None and len(scan.orphans) > len(orphans)
+    #: The cursor does not pass a stretch in which chunks without a document
+    #: were found: the bounded read may not have shown all of them. The next
+    #: tick reads it again, and moves on when it finds none.
+    held = bool(orphans)
     with (
         keepalive() if taken or gone or orphans else nullcontext(_NoKeepAlive())
     ) as keep:
@@ -351,22 +355,18 @@ def run_tick(
                 state.embedded(document.uid)
                 state.count_truncated(1 if document.truncated else 0)
                 done += 1
-        if orphans:
-            if keep.may_continue() and lease_ok():
-                try:
-                    written += backend.delete_chunks(context.chunks, orphans)
-                except ConflictError:
-                    raise
-                except Exception as exc:
-                    # Tried again with the next tick, from the same cursor.
-                    state.count_failure(type(exc).__name__)
-                    held = True
-                else:
-                    for uid in orphans:
-                        state.drop(uid)
-                    done += len(orphans)
+        if orphans and keep.may_continue() and lease_ok():
+            try:
+                written += backend.delete_chunks(context.chunks, orphans)
+            except ConflictError:
+                raise
+            except Exception as exc:
+                # Tried again with the next tick, from the same cursor.
+                state.count_failure(type(exc).__name__)
             else:
-                held = True
+                for uid in orphans:
+                    state.drop(uid)
+                done += len(orphans)
     for uid, stage in failed.items():
         state.note_failure(uid, stage, limit=MAX_ATTEMPTS)
 
@@ -445,7 +445,8 @@ class _Scan:
     passed: set[str]
     #: Whether the scan read to the end of the table.
     complete: bool
-    #: uids with chunks in the range read whose document is gone, in order.
+    #: uids with chunks in the stretch read whose document is gone, in
+    #: order; maybe not all of them.
     orphans: list[str]
 
     @classmethod
@@ -460,16 +461,20 @@ class _Scan:
         )
         keys = [(record.uid, record.generation) for record in records]
         complete = len(records) < CURSOR_SCAN
-        # Every chunk of the same stretch of uids, not only those of the
-        # documents read: chunks whose document is gone show up here and
-        # nowhere else (a failed removal, a table that was taken back).
-        generations = backend.chunk_generations_between(
+        uids = [uid for uid, _ in keys]
+        generations = backend.chunk_generations(context.chunks, uids)
+        # The chunks in the same stretch of uids that belong to none of the
+        # documents read: their document is gone (a failed removal, a table
+        # that was taken back), and nothing else would ever look at them.
+        # The read is bounded; what it did not reach is found by the next
+        # tick, which reads the same stretch again.
+        orphans = backend.chunk_uids_between(
             context.chunks,
             after_uid=state.cursor_uid or None,
-            through_uid=None if complete else keys[-1][0],
+            through_uid=None if complete else uids[-1],
+            without=uids,
+            limit=ORPHAN_ROWS,
         )
-        live = {uid for uid, _ in keys}
-        orphans = sorted(uid for uid in generations if uid not in live)
         # A pending or failed uid is not judged by its generation: an ACL
         # update moves the generation of chunks that stand for an old body.
         # Such a uid is passed over; the pending set, a retry or its next

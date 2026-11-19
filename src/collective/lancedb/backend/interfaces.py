@@ -234,14 +234,24 @@ class LanceBackend(Protocol):
         """uid -> generation of its chunks; uids without chunks are left out."""
         ...
 
-    def chunk_generations_between(
-        self, table: TableName, *, after_uid: str | None, through_uid: str | None
-    ) -> dict[str, str]:
-        """uid -> generation of its chunks, for every uid of the table after
-        ``after_uid`` and up to ``through_uid`` (included); None leaves that
-        side open. Unlike ``chunk_generations`` this also finds chunks whose
-        document is gone: it reads what is in the table, not what is asked
-        for."""
+    def chunk_uids_between(
+        self,
+        table: TableName,
+        *,
+        after_uid: str | None,
+        through_uid: str | None,
+        without: Sequence[str],
+        limit: int,
+    ) -> list[str]:
+        """The uids, in order, that have chunks in the table, after
+        ``after_uid`` and up to ``through_uid`` (included; None leaves that
+        side open), apart from those named in ``without``.
+
+        This reads what is in the table, not what is asked for: it finds
+        the chunks of documents that are gone. At most ``limit`` rows are
+        read, whichever they are, so the answer may lack uids; it never
+        names one that is not there.
+        """
         ...
 
     def count_chunks(self, table: TableName) -> int:
