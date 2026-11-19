@@ -175,12 +175,17 @@ def chunk_predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> 
     return predicate.uids is None or row["uid"] in predicate.uids
 
 
-def older_copies_clause(cutoffs: Mapping[str, datetime]) -> str:
+def older_copies_clause(
+    cutoffs: Mapping[str, datetime], generations: Mapping[str, str]
+) -> str:
     """The rows of each uid stored before its repaired row: the copies a
-    duplicate repair deletes."""
+    duplicate repair deletes. Only copies no newer than the repaired row:
+    a row another writer stored meanwhile with a newer generation stays,
+    whatever the clocks of the two writers say."""
     if not cutoffs:
         raise ValueError("there are no copies to delete")
     return " OR ".join(
-        f"(uid = {quote_literal(uid)} AND indexed_at < {timestamp_literal(cutoff)})"
+        f"(uid = {quote_literal(uid)} AND indexed_at < {timestamp_literal(cutoff)}"
+        f" AND generation <= {quote_literal(generations[uid])})"
         for uid, cutoff in sorted(cutoffs.items())
     )

@@ -183,6 +183,8 @@ class FakeBackend:
                     if not (
                         row["uid"] in plan.cutoffs
                         and row["indexed_at"] < plan.cutoffs[row["uid"]]
+                        and str(row["generation"])
+                        <= plan.repaired_generations[row["uid"]]
                     )
                 ]
                 state.version += 1
