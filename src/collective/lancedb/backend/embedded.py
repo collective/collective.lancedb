@@ -197,12 +197,6 @@ def _uid_clause(uids: Sequence[str]) -> str:
     return f"uid IN ({', '.join(quote_literal(uid) for uid in uids)})"
 
 
-#: The condition of a merge on rows that carry a generation: a row that
-#: another writer made newer meanwhile is left alone. Writing the same
-#: generation again (a tick that was aborted) goes through.
-NOT_NEWER = "target.generation <= source.generation"
-
-
 def _not_newer_clause(
     uids: Sequence[str], bounds: Mapping[str, str], *, unbounded: Sequence[str] = ()
 ) -> str:
@@ -811,7 +805,7 @@ class EmbeddedBackend:
                     bounds = {item.uid: item.generation for item in items}
                     merged = (
                         handle.merge_insert(CHUNK_KEY)
-                        .when_matched_update_all(where=NOT_NEWER)
+                        .when_matched_update_all(where=NOT_OLDER)
                         .when_not_matched_insert_all()
                         .when_not_matched_by_source_delete(
                             _not_newer_clause(
@@ -890,7 +884,7 @@ class EmbeddedBackend:
                     # since the rows were read keep their filters.
                     merged = (
                         handle.merge_insert(CHUNK_KEY)
-                        .when_matched_update_all(where=NOT_NEWER)
+                        .when_matched_update_all(where=NOT_OLDER)
                         .execute(data)
                     )
                     updated = int(merged.num_updated_rows)
