@@ -281,6 +281,7 @@ def rank_candidates(
             query=query,
             filters=filters,
             wanted=DEPTH,
+            current=current,
         )
         vector = Side(found.hits, found.truncated)
         if mode == VECTOR:

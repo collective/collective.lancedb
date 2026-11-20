@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -22,6 +24,7 @@ from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.security.authorizer import FinalAuthorizer
 from collective.lancedb.security.authorizer import InvalidFilter
 from collective.lancedb.vector import search as search_module
@@ -120,7 +123,16 @@ def backend_with(documents: dict[str, list[tuple[float, float]]]) -> Recording:
                 GEN,
                 tuple(
                     ChunkRow(
-                        uid, GEN, index, index * 10, index * 10 + 5, vector, PUBLIC
+                        uid,
+                        GEN,
+                        index,
+                        index * 10,
+                        index * 10 + 5,
+                        vector,
+                        PUBLIC,
+                        body_version=TEST_VERSION,
+                        body_contract=BODY_CONTRACT,
+                        chunk_total=len(vectors),
                     )
                     for index, vector in enumerate(vectors)
                 ),
@@ -142,6 +154,7 @@ def collect(
         query=QUERY,
         filters=filters,
         wanted=wanted,
+        current=EVERY_UID,
     )
 
 
@@ -206,7 +219,16 @@ class Scripted:
 
 
 def chunk(uid: str, index: int, distance: float) -> VectorHit:
-    return VectorHit(uid, GEN, index, distance, index * 10, index * 10 + 5)
+    return VectorHit(
+        uid,
+        GEN,
+        index,
+        distance,
+        index * 10,
+        index * 10 + 5,
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
+    )
 
 
 def test_representative_chunk_is_reassigned_after_later_round() -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.unit.vector.conftest import DIMENSION
@@ -28,6 +29,7 @@ from collective.lancedb.backend.records import ChunkRow
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -65,7 +67,20 @@ class Switched:
 
     def old_write(self, documents: str) -> object:
         """The old writer's set of generation 1, checked against ``documents``."""
-        rows = (ChunkRow("a", gen(1), 0, 0, 1, [1.0] * DIMENSION, PUBLIC),)
+        rows = (
+            ChunkRow(
+                "a",
+                gen(1),
+                0,
+                0,
+                1,
+                [1.0] * DIMENSION,
+                PUBLIC,
+                body_version=1,
+                body_contract=BODY_CONTRACT,
+                chunk_total=1,
+            ),
+        )
         return self.old.replace_chunk_sets(
             self.world.chunks, documents, [ChunkSet("a", gen(1), rows)]
         )
@@ -92,6 +107,43 @@ def test_limit_an_old_writer_on_the_table_of_before_puts_old_chunks_back(
     switched.world.run()
     assert switched.chunks() == ({"a": gen(1)}, 1)
     assert switched.world.state.state == "ready"
+
+
+def test_the_old_chunks_are_no_vector_candidates(switched: Switched) -> None:
+    from collective.lancedb.backend.predicate import ANY_TIME
+    from collective.lancedb.backend.predicate import UNRESTRICTED
+    from collective.lancedb.backend.predicate import Predicate
+    from collective.lancedb.security.current import CurrentVersions
+    from collective.lancedb.vector.search import collect_vector
+
+    switched.old_write(switched.before)
+    backend = switched.world.backend
+    backend.refresh(switched.world.chunks)
+    # The current body is the one of generation 3 (W-5).
+    current = CurrentVersions(versions={"a": 3}, contract=BODY_CONTRACT)
+
+    class Catalog:
+        def allow_inactive(self, query: Any) -> bool:
+            return True
+
+        def searchResults(self, **query: Any) -> list[Any]:
+            from types import SimpleNamespace
+
+            return [SimpleNamespace(UID=uid) for uid in query["UID"]]
+
+    from collective.lancedb.security.authorizer import FinalAuthorizer
+
+    found = collect_vector(
+        backend,
+        FinalAuthorizer(Catalog()),
+        switched.world.chunks,
+        Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME),
+        query=[1.0] * DIMENSION,
+        filters={},
+        wanted=5,
+        current=current,
+    )
+    assert [hit.uid for hit in found.hits] == []
 
 
 def test_the_same_write_against_the_current_table_is_refused(
