@@ -9,11 +9,13 @@ from tests.unit.test_worker import World
 from tests.unit.test_worker import world  # noqa: F401
 from tests.unit.test_worker_upkeep import CountingBackend
 from tests.unit.test_worker_upkeep import counting  # noqa: F401
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 CHUNKS = chunks_table_name("/a")
 
@@ -144,6 +146,8 @@ def test_a_new_worker_takes_the_writes_from_the_fragments(
             None,
             "B",
             FilterColumns(("a",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
         counting.apply(table, WriteBatch(upserts=(record,), indexed_at=world_now(T0)))
     counting.maintain(table, MaintenancePolicy(retention_seconds=900))
@@ -256,6 +260,8 @@ def test_rows_deleted_at_a_build_end_reach_maintenance(
                     None,
                     "b",
                     FilterColumns(("Anonymous",), None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 )
                 for n in range(4)
             ),
@@ -307,6 +313,8 @@ def test_rows_deleted_at_a_build_end_are_written_in_batches(
                     None,
                     "b",
                     FilterColumns(("Anonymous",), None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 )
                 for n in range(5)
             ),

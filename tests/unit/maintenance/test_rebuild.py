@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.fake import FakeBackend
@@ -30,6 +31,7 @@ from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
 from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.maintenance import manifest
 from collective.lancedb.maintenance import rebuild
 from collective.lancedb.site import site_id_of
@@ -76,6 +78,8 @@ class Rig:
             description=None,
             body=f"body of {uid}",
             filters=FilterColumns(("Anonymous",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     def write(self, table: Any, *items: Any) -> None:

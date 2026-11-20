@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from BTrees.OOBTree import OOBTree
+from tests.versions import TEST_VERSION
 from ZODB.POSException import ConflictError
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -27,6 +28,7 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.models import DEFAULT_MODEL
 from collective.lancedb.embedding.models import spec_of
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import READY
@@ -49,7 +51,17 @@ def gen(number: int) -> str:
 
 
 def record(uid: str, generation: int = 1) -> DocumentRecord:
-    return DocumentRecord(SITE, uid, gen(generation), "t", None, "body", PUBLIC)
+    return DocumentRecord(
+        SITE,
+        uid,
+        gen(generation),
+        "t",
+        None,
+        "body",
+        PUBLIC,
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
+    )
 
 
 def ready_state() -> VectorState:

@@ -9,6 +9,7 @@ from urllib.parse import quote
 import pytest
 import transaction
 from DateTime import DateTime
+from tests.versions import TEST_VERSION
 from tests.versions import stamped
 
 from collective.lancedb.backend.errors import BackendReadError
@@ -17,6 +18,7 @@ from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
 from collective.lancedb.declare import HEADER
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.snippet.markup import highlight_html
 from collective.lancedb.store import StoreMisconfigured
 from collective.lancedb.text.fulltext import INCOMPLETE
@@ -392,6 +394,8 @@ def test_xss_text_stays_plain(site: Site) -> None:
         None,
         '<script>alert("x")</script> kumquat',
         FilterColumns(site.acl_of("pub2"), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     record = stamped(site.portal, record)
     site.backend.apply(

@@ -24,6 +24,7 @@ from plone.app.textfield.value import RichTextValue
 from plone.indexer.decorator import indexer
 from plone.testing.zope import Browser
 from Products.ZCatalog.interfaces import IZCatalog
+from tests.versions import TEST_VERSION
 from zope.component import getGlobalSiteManager
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -43,6 +44,7 @@ from collective.lancedb.config import use_settings
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.plone import PloneSiteSource
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 from collective.lancedb.security.current import current_versions
@@ -378,6 +380,8 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
         "",
         f"zebra report The {SECRET} plans",
         FilterColumns((f"user:{OLD}", "Manager"), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     world.backend.delete_rows(world.table, [world.uid])
     world.backend.apply(

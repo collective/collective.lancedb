@@ -61,10 +61,28 @@ def test_a_filter_update_keeps_the_version(harness: Any) -> None:
     assert (record.body_version, record.body_contract) == (11, 2)
 
 
-def test_a_record_without_a_version_reads_back_without_one(harness: Any) -> None:
-    harness.write(
-        dataclasses.replace(harness.record("u1"), body_version=None, body_contract=None)
-    )
+def test_a_record_without_a_version_is_not_written(harness: Any) -> None:
+    import pytest
+
+    for missing in ({"body_version": None}, {"body_contract": None}):
+        record = dataclasses.replace(versioned(harness, "u1"), **missing)
+        with pytest.raises(ValueError):
+            harness.write(record)
+    assert harness.texts("u1") == {}
+
+
+def test_a_row_written_before_the_columns_reads_back_without_them(
+    harness: Any,
+) -> None:
+    from collective.lancedb.backend.rows import document_row
+
+    # A row as code from before the columns wrote it: the read back keeps
+    # the missing values, and no search uses the row.
+    row = document_row(versioned(harness, "u1"), harness.now)
+    row["body_version"] = None
+    row["body_contract"] = None
+    harness._raw(harness.table, row)
+    harness.backend.refresh(harness.table)
     record = stored(harness, "u1")
     assert (record.body_version, record.body_contract) == (None, None)
 

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import BackendError
@@ -32,6 +33,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -65,7 +67,17 @@ def backend_with(tmp_path: Path, dimension: int, uids: list[str]) -> EmbeddedBac
         DOCUMENTS,
         WriteBatch(
             upserts=tuple(
-                DocumentRecord(SITE, uid, GEN, "t", None, "b", filters())
+                DocumentRecord(
+                    SITE,
+                    uid,
+                    GEN,
+                    "t",
+                    None,
+                    "b",
+                    filters(),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
+                )
                 for uid in uids
             ),
             indexed_at=NOW,

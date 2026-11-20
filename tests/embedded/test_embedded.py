@@ -11,6 +11,7 @@ import lancedb
 import pyarrow as pa
 import pytest
 from tests.versions import ANY_ROW
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.embedded import is_file_vanished
@@ -26,6 +27,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.rows import document_row
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -43,6 +45,8 @@ def record(uid: str, generation: int, title: str = "T") -> DocumentRecord:
         None,
         "B",
         FilterColumns(("a",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
 
 

@@ -55,6 +55,7 @@ from persistent.mapping import PersistentMapping
 from tests.unit.test_worker import Clock
 from tests.unit.test_worker import Session
 from tests.unit.test_worker import Sites
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -69,6 +70,7 @@ from collective.lancedb.config import Settings
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 
 SITE = "/a"
@@ -88,7 +90,15 @@ class BodySession(Session):
         if work.kind == "security_update":
             return FilterUpdate(self.site_id, work.uid, work.generation, filters)
         return DocumentRecord(
-            self.site_id, work.uid, work.generation, "T", None, doc["body"], filters
+            self.site_id,
+            work.uid,
+            work.generation,
+            "T",
+            None,
+            doc["body"],
+            filters,
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
 
@@ -445,6 +455,8 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
         None,
         "v2 current public body",
         FilterColumns(("a",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     stored = writers.y_backend.apply(
         TABLE, WriteBatch(upserts=(body,), indexed_at=when)

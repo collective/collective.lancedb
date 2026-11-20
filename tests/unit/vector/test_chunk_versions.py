@@ -60,12 +60,21 @@ def test_chunks_copy_the_numbers_of_their_document_row(world: World) -> None:  #
 def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None:  # noqa: F811
     # Rows written before the columns existed: the chunks say so too, and
     # the reader decides about them (they are not given a number).
+    from datetime import UTC
+    from datetime import datetime
+
+    from collective.lancedb.backend.rows import document_row
+
+    from .both import raw_rows
+
     world.ready()
-    world.write(
-        dataclasses.replace(
-            world.doc("a", chunks=2), body_version=None, body_contract=None
-        )
-    )
+    # Written as code from before the columns wrote it (a write today
+    # refuses a record without its numbers): a raw row, then the work.
+    row = document_row(world.doc("a", chunks=2), datetime.now(UTC))
+    row["body_version"] = None
+    row["body_contract"] = None
+    raw_rows(world, world.documents, [row])
+    world.state.add_pending("a")
     world.tick()
     assert numbers(world) == {"a": {(None, None, 2)}}
 

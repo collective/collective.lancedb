@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import ZEO
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.records import DocumentRecord
@@ -39,6 +40,7 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.indexing.signals import install_sigterm
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 
@@ -63,6 +65,8 @@ class Session:
             None,
             "B",
             FilterColumns(("a",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     def begin_tick(self, now_us: int) -> None:
