@@ -366,8 +366,14 @@ def run_tick(
                 for uid in orphans:
                     state.drop(uid)
                 done += len(orphans)
+    numbers = {
+        document.uid: (document.record.body_version, document.record.body_contract)
+        for document in documents
+    }
     for uid, stage in failed.items():
-        state.note_failure(uid, stage, limit=MAX_ATTEMPTS)
+        state.note_failure(
+            uid, stage, limit=MAX_ATTEMPTS, numbers=numbers.get(uid, (None, None))
+        )
 
     skipped = 0
     moved = False
@@ -477,7 +483,17 @@ class _Scan:
         # A pending or failed uid is not judged by its generation: an ACL
         # update moves the generation of chunks that stand for an old body.
         # Such a uid is passed over; the pending set, a retry or its next
-        # edit takes care of it.
+        # edit takes care of it. A failed uid whose row is now another body
+        # (a table taken back, then forward again: no write, so no hook)
+        # is pending again, with a fresh count.
+        rows = {
+            record.uid: (record.body_version, record.body_contract)
+            for record in records
+        }
+        for uid, _ in keys:
+            numbers = state.failed_numbers(uid)
+            if numbers is not None and numbers != rows[uid]:
+                state.add_pending(uid)
         passed = {uid for uid, _ in keys if state.is_unreflected(uid)}
         # While the pending set is not trusted, the generations are not
         # either: every document is embedded again.

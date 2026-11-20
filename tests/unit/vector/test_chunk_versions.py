@@ -11,57 +11,22 @@ LanceDB.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
-import pytest
-
-from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.schema import documents_table_name
 
+from .both import world  # noqa: F401
 from .conftest import SITE
 from .conftest import World
-
-
-class RealBackend(EmbeddedBackend):
-    """LanceDB, with the counters the world reads."""
-
-    def __init__(self, uri: Path) -> None:
-        super().__init__(uri)
-        self.replaces: list[list[str]] = []
-        self.fail_replace: set[str] = set()
-        self.body_reads: list[list[str] | None] = []
-
-    def replace_chunk_sets(self, table: Any, documents: Any, items: Any) -> Any:
-        self.replaces.append([item.uid for item in items])
-        return super().replace_chunk_sets(table, documents, items)
-
-    def read_records(self, table: Any, site_id: str, **kw: Any) -> Any:
-        if kw.get("with_body", True):
-            self.body_reads.append(kw.get("uids"))
-        return super().read_records(table, site_id, **kw)
-
-
-@pytest.fixture(params=["fake", pytest.param("lancedb", marks=pytest.mark.lancedb)])
-def world(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[World]:
-    found = World()
-    if request.param == "lancedb":
-        real = RealBackend(tmp_path / "db")
-        real.ensure_table(found.documents)
-        found.backend = real  # type: ignore[assignment]
-    yield found
-    if isinstance(found.backend, EmbeddedBackend):
-        found.backend.close()
 
 
 def versioned(record: DocumentRecord, version: int, contract: int) -> DocumentRecord:
     return dataclasses.replace(record, body_version=version, body_contract=contract)
 
 
-def numbers(world: World) -> dict[str, set[tuple[Any, Any, Any]]]:
+def numbers(world: World) -> dict[str, set[tuple[Any, Any, Any]]]:  # noqa: F811
     """uid -> the (body_version, body_contract, chunk_total) of its chunks."""
     backend: Any = world.backend
     if isinstance(backend, FakeBackend):
@@ -77,7 +42,7 @@ def numbers(world: World) -> dict[str, set[tuple[Any, Any, Any]]]:
     return found
 
 
-def test_chunks_copy_the_numbers_of_their_document_row(world: World) -> None:
+def test_chunks_copy_the_numbers_of_their_document_row(world: World) -> None:  # noqa: F811
     world.ready()
     world.write(
         versioned(world.doc("a", chunks=3), 41, 2),
@@ -92,7 +57,7 @@ def test_chunks_copy_the_numbers_of_their_document_row(world: World) -> None:
     }
 
 
-def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None:
+def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None:  # noqa: F811
     # Rows written before the columns existed: the chunks say so too, and
     # the reader decides about them (they are not given a number).
     world.ready()
@@ -105,7 +70,7 @@ def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None:
     assert numbers(world) == {"a": {(None, None, 2)}}
 
 
-def test_chunks_follow_the_documents_table_they_read(world: World) -> None:
+def test_chunks_follow_the_documents_table_they_read(world: World) -> None:  # noqa: F811
     # A writer that still holds the documents table of before a switch
     # writes chunks of that table's row, with that row's number, so that
     # readers of the current number can tell them apart (W-5).
@@ -129,7 +94,7 @@ def test_chunks_follow_the_documents_table_they_read(world: World) -> None:
     assert numbers(world) == {"a": {(5, 2, 2)}}
 
 
-def test_an_acl_change_keeps_the_numbers_of_the_chunks(world: World) -> None:
+def test_an_acl_change_keeps_the_numbers_of_the_chunks(world: World) -> None:  # noqa: F811
     world.ready()
     world.write(versioned(world.doc("a", 1, chunks=2), 41, 2))
     world.tick()

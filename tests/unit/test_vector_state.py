@@ -220,7 +220,7 @@ def test_failed_after_max_attempts() -> None:
         assert state.pending["a"] == attempt
     assert state.note_failure("a", "chunk_write_failed", limit=5) is True
     assert "a" not in state.pending
-    assert dict(state.failed) == {"a": "chunk_write_failed"}
+    assert dict(state.failed) == {"a": ("chunk_write_failed", None, None)}
     assert state.is_unreflected("a")
     # A uid that was not pending (found by the cursor) starts counting.
     assert state.note_failure("b", "chunking_failed", limit=5) is False
@@ -263,7 +263,7 @@ def test_new_edit_moves_uid_from_failed_to_pending() -> None:
     world.write(record("a", 1))
     for _ in range(5):
         world.state.note_failure("a", "embedding_failed", limit=5)
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     world.write(record("a", 2))
     # A new body gets its own five attempts.
     assert dict(world.state.pending) == {"a": 0}
@@ -325,11 +325,11 @@ def test_acl_update_on_failed_uid_deletes_its_chunks() -> None:
     world.embed("a", 1)
     world.write(record("a", 2))
     world.state.note_failure("a", "embedding_failed", limit=1)
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     world.write(FilterUpdate(SITE, "a", gen(3), EDITORS))
     assert world.backend.count_chunks(CHUNKS) == 0
     # Still failed: an ACL change is not a new body.
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     assert len(world.state.pending) == 0
 
 

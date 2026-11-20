@@ -194,7 +194,11 @@ failures and pauses add to it.
 
 A document whose embedding failed 5 times is set aside
 (`vector.failed`, warning `vectorize_failed`). **Retry failed
-embeddings** queues them again; editing such a document also does.
+embeddings** queues them again; editing such a document also does. So
+does a comparison of the vectors with the documents that finds the
+document's row holding another body than the one that failed (after
+going back to the previous table and forward again, for example); while
+the row is the same, the comparison leaves it set aside.
 
 ## The status page
 
