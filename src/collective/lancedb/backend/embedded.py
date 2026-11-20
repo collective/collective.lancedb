@@ -51,12 +51,14 @@ from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
 from collective.lancedb.backend.predicate import timestamp_literal
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkKeyPage
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import KeyPage
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import Outcome
@@ -65,16 +67,21 @@ from collective.lancedb.backend.records import UidPage
 from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
+from collective.lancedb.backend.rows import CHUNK_KEY_COLUMNS
+from collective.lancedb.backend.rows import ROW_KEY_COLUMNS
 from collective.lancedb.backend.rows import SOURCE_COLUMNS
 from collective.lancedb.backend.rows import STATE_ONLY_COLUMNS
 from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_key_limit
 from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import chunk_key
 from collective.lancedb.backend.rows import document_record
 from collective.lancedb.backend.rows import document_text
 from collective.lancedb.backend.rows import live_newest
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
+from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
@@ -991,6 +998,66 @@ class EmbeddedBackend:
                     f"write to {table} failed ({type(exc).__name__})"
                 ) from exc
         return updated
+
+    def scan_document_keys(
+        self, table: TableName, site_id: str, *, after_uid: str | None, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        where = f"site_id = {quote_literal(site_id)}"
+        if after_uid is not None:
+            where += f" AND uid > {quote_literal(after_uid)}"
+
+        def read(handle: Any) -> list[Row]:
+            from lancedb.query import ColumnOrdering
+
+            # Ordered and stopped by LanceDB: one row more than the limit
+            # says whether there are more.
+            rows: list[Row] = (
+                handle.search()
+                .where(where)
+                .select(ROW_KEY_COLUMNS)
+                .order_by([ColumnOrdering(column_name="uid")])
+                .limit(limit + 1)
+                .to_list()
+            )
+            return rows
+
+        rows = self._read(table, read)
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def chunk_keys(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> ChunkKeyPage:
+        check_key_limit(limit)
+        self._dimension(self._handle(table), table)
+        if not uids:
+            return ChunkKeyPage(rows=(), cut=False)
+        where = _uid_clause(uids)
+
+        def read(handle: Any) -> list[Row]:
+            from lancedb.query import ColumnOrdering
+
+            rows: list[Row] = (
+                handle.search()
+                .where(where)
+                .select(CHUNK_KEY_COLUMNS)
+                .order_by(
+                    [
+                        ColumnOrdering(column_name="uid"),
+                        ColumnOrdering(column_name="chunk_index"),
+                    ]
+                )
+                .limit(limit + 1)
+                .to_list()
+            )
+            return rows
+
+        rows = self._read(table, read)
+        return ChunkKeyPage(
+            rows=tuple(chunk_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
 
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]

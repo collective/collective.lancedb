@@ -27,12 +27,14 @@ from typing import runtime_checkable
 if TYPE_CHECKING:
     from collective.lancedb.backend.predicate import Predicate
     from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import ChunkKeyPage
     from collective.lancedb.backend.records import ChunkSet
     from collective.lancedb.backend.records import ChunkSetsResult
     from collective.lancedb.backend.records import DocumentRecord
     from collective.lancedb.backend.records import DocumentText
     from collective.lancedb.backend.records import DuplicateReport
     from collective.lancedb.backend.records import FilterUpdate
+    from collective.lancedb.backend.records import KeyPage
     from collective.lancedb.backend.records import MaintenancePolicy
     from collective.lancedb.backend.records import MaintenanceReport
     from collective.lancedb.backend.records import RowState
@@ -237,6 +239,21 @@ class LanceBackend(Protocol):
         self, table: TableName, uids: Sequence[str]
     ) -> dict[str, str]:
         """uid -> generation of its chunks; uids without chunks are left out."""
+        ...
+
+    def scan_document_keys(
+        self, table: TableName, site_id: str, *, after_uid: str | None, limit: int
+    ) -> KeyPage:
+        """The keys of ``site_id``'s rows after ``after_uid``, in uid order,
+        at most ``limit`` rows (stopped by the backend, not after reading
+        everything). Every row of a duplicated uid is returned."""
+        ...
+
+    def chunk_keys(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> ChunkKeyPage:
+        """The keys of the chunks of ``uids``, in (uid, chunk_index) order,
+        at most ``limit`` rows (stopped by the backend)."""
         ...
 
     def chunk_uids_between(
