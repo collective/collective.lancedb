@@ -39,7 +39,7 @@ lancedb and pylance versions checked together (see
 ## Install
 
 ```
-pip install collective.lancedb==1.0.0a1
+pip install collective.lancedb==1.0.0a1 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 Then activate the add-on in Site Setup. **Right after the install, every
