@@ -42,7 +42,7 @@ def on_database_opened(event: Any) -> None:
     global _db
     current_settings()  # ConfigurationError stops the start-up here
     # A wrong thread count stops it too, in every process: a typing mistake
-    # must not quietly turn vector search off (spec 09 4.3). Not set is no
+    # must not quietly turn vector search off. Not set is no
     # mistake: vector search then just does not run.
     embedding_threads(os.environ)
     _db = event.database
@@ -124,7 +124,7 @@ def start_worker(db: Any) -> IndexWorker | None:
 def _start_preload(db: Any) -> None:
     """Load the embedding model once, in a daemon thread: a download or a
     load takes tens of seconds, and the worker's ticks must not wait for it
-    (they only start the load again later, spec 09 4.3). Nothing is loaded
+    (they only start the load again later). Nothing is loaded
     without the extra, the embedding threads or vector search switched on."""
     global _preload_thread
 

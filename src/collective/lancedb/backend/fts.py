@@ -137,7 +137,7 @@ class LanceFullTextSource:
                 strict=True,
             ):
                 # A row of another body than the current one is no match
-                # (spec 11, R0), checked before the rows of a uid merge.
+                # (see ``security.current``), checked before the rows of a uid merge.
                 if not accepts(uid, version, contract):
                     continue
                 # A duplicated uid is returned once, with its best score.

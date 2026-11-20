@@ -42,7 +42,7 @@ def post_install(context: Any) -> None:
 
 
 def _create_vector_state(site: Any) -> None:
-    """The state of the site's chunks (spec 09 6.2), kept when it is there.
+    """The state of the site's chunks, kept when it is there.
 
     It needs neither the extra nor the setting.
     """

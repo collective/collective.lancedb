@@ -1,6 +1,6 @@
 """Checks a writer makes when it takes the lease, before writing.
 
-Writes that returned are not forced to disk (the version spike, S5): a
+Writes that returned are not forced to disk (``docs/compat/version-spike.md``, S5): a
 host that stops can lose versions. The writer compares the table's
 version with the version it published in the ZODB; a table behind it lost
 writes, and its rows can carry old text with an old ACL. The whole index

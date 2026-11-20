@@ -111,7 +111,7 @@ class LanceBackend(Protocol):
         """Every row that matches ``node`` and ``predicate``, with its rank.
 
         Only rows that ``current`` accepts are matched, each checked before
-        the rows of one uid are merged (spec 11, R0).
+        the rows of one uid are merged (see ``security.current``).
 
         The result is complete, or says why not (``incomplete``,
         ``lance_timeout``); a partial set is never returned. ``deadline`` is
@@ -137,7 +137,7 @@ class LanceBackend(Protocol):
 
     def fragment_count(self, table: TableName) -> int:
         """The table's fragments: each write adds one, maintenance compacts
-        them (spec 01, spec 03 5.1). ``TableMissing`` without the table."""
+        them. ``TableMissing`` without the table."""
         ...
 
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:

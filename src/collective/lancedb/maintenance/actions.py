@@ -181,7 +181,7 @@ def _vector_retry_failed(site: Any, now: float) -> str:
     return f"{count} documents set aside will be embedded again"
 
 
-#: What to do when binding the store again is refused (spec 02 7.1 (5)).
+#: What to do when binding the store again is refused.
 _STORE_REFUSALS = {
     "not_writer": "run it in a process with the role writer",
     "no_worker": ("this process has no indexing worker: run it in the writer process"),

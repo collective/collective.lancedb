@@ -221,7 +221,7 @@ def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
     # The rows went back to older generations: what was derived from the
     # newer ones (the chunks of vector search) is checked against them again.
     # A row of a document edited since the switch holds an older body
-    # version than the document's: no search uses it (spec 11, R0), and the
+    # version than the document's: no search uses it (see ``security.current``), and the
     # periodic reconciliation writes it again.
     state.bump_epoch()
     return record.previous

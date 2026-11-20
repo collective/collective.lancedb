@@ -59,7 +59,7 @@ _CEILING_YEAR = 2499
 
 
 def _vectorize() -> Any:
-    """The vector side of the worker (spec 09 6.3), looked up in this one
+    """The vector side of the worker, looked up in this one
     place. It is imported with the first write; it loads no embedding
     library until vector search is switched on."""
     return importlib.import_module("collective.lancedb.vector.vectorize")
@@ -166,7 +166,7 @@ def extract_document(
     """The document as the catalog would index it.
 
     ``body_version`` is the document's current version, read by the caller
-    in the same transaction as ``obj`` (spec 11, W0): the record holds the
+    in the same transaction as ``obj``: the record holds the
     text together with the version that text has.
     """
     if not isinstance(body_version, int) or isinstance(body_version, bool):
@@ -244,14 +244,14 @@ class PloneSession:
         return int(found)
 
     def reconcile(self, backend: Any, *, now: float, page: int, interval: float) -> Any:
-        """One range of the reconciliation (spec 11 4.9.1); the caller
+        """One range of the reconciliation; the caller
         commits."""
         from collective.lancedb.indexing import reconcile
 
         step = reconcile.step(self, backend, now=now, page=page, interval=interval)
         if step.finished:
             # The chunks are compared at the end of every pass, in the same
-            # transaction (spec 11 4.9.1); nothing when vector search is off.
+            # transaction; nothing when vector search is off.
             _vectorize().request_rescan(self.site)
         return step
 
@@ -300,7 +300,7 @@ class PloneSession:
         # not have reached them when that write's tick was aborted, and the
         # tick that ended the build again found nothing left to delete.
         # Asked in this transaction, the one that ends the build: committed
-        # with it, or undone with it (spec 08 5.3, spec 09 6.3).
+        # with it, or undone with it.
         _vectorize().request_rescan(self.site)
         notify(BuildFinished(self.site_id))
 
@@ -400,7 +400,7 @@ class PloneSession:
             did = progress.progressed or did
         if "vector_rebuild" in requested:
             # The first step writes the ZODB only and is committed by the
-            # worker; a later tick empties the chunks table (spec 09 6.4).
+            # worker; a later tick empties the chunks table.
             ok, detail = _vectorize().request_rebuild(self.site)
             self.record_result("vector_rebuild", ok=ok, detail=detail)
             did = True
@@ -477,8 +477,8 @@ class PloneSiteSource:
 
         A site whose extraction contract is newer than this code's is left
         out altogether: no write, no reset, no request and no upkeep there,
-        so that this code never extracts by a contract the site has left
-        (spec 11 4.8). A worker with the current code does the work.
+        so that this code never extracts by a contract the site has left.
+        A worker with the current code does the work.
         """
         from Products.CMFCore.interfaces import ISiteRoot
 
@@ -613,8 +613,8 @@ STORE_REASONS = frozenset(
 
 
 def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
-    """Bind the store again where no worker can take the lease (spec 02 7.1
-    (5)): the directory was lost, or restored on its own, or a binding's
+    """Bind the store again where no worker can take the lease: the
+    directory was lost, or restored on its own, or a binding's
     commit failed and the process started again. Called by the
     administrator's actions ``store_rebind_new`` (``mode="new"``) and
     ``store_adopt`` (``mode="adopt"``), in a writer process's request;

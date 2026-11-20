@@ -313,7 +313,7 @@ class VectorState:
         """Start the scan over when a comparison is due; True when it did.
 
         A table that answers keeps answering while it is compared: chunks
-        of an older body are told apart by their body version (spec 11).
+        of an older body are told apart by their body version.
         Pending and failed uids stay as they are.
         """
         if not self.missed or self.state == ABSENT:

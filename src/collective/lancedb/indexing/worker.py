@@ -105,7 +105,7 @@ class WorkerSettings:
     #: The longest one LanceDB write is expected to take (seconds).
     write_margin: float = 20.0
     keepalive_max_seconds: float = 1800.0
-    #: Reconciliation (spec 11 4.9.1): catalog uids per range, and seconds
+    #: Reconciliation: catalog uids per range, and seconds
     #: from the end of a pass to the next one.
     reconcile_page: int = RECONCILE_PAGE
     reconcile_interval: float = RECONCILE_INTERVAL
@@ -123,7 +123,7 @@ class WorkerSettings:
 
 @dataclass(frozen=True)
 class AfterCommitResult:
-    """What a session's ``after_commit`` did (spec 02 section 15)."""
+    """What a session's ``after_commit`` did."""
 
     #: A step was done: the worker goes on without waiting.
     did: bool = False
@@ -366,8 +366,8 @@ class IndexWorker:
         self._halted = False
         #: Set once a table was maintained in this tick: one table per tick.
         self._maintained = False
-        #: The tables that are due take that one slot in turn (spec 03
-        #: r1.12 5.1): the tick of each table's last maintenance (tried,
+        #: The tables that are due take that one slot in turn: the
+        #: tick of each table's last maintenance (tried,
         #: also when interrupted), and the tables that were due in the
         #: previous tick without getting the slot. A due table leaves the
         #: slot to one of those tried before it, so a table whose
@@ -515,7 +515,8 @@ class IndexWorker:
         if got.previous == "expired":
             # The previous holder may have written what the outbox does not
             # know of: duplicated rows are looked for once its writes are
-            # over. Its rows of an older body are used by no search (R0).
+            # over. Its rows of an older body are used by no search (see
+            # ``security.current``).
             self._duplicate_scan_at = now + 2 * ttl
             self._duplicate_scan_left = None
         unbound = (
@@ -713,7 +714,7 @@ class IndexWorker:
                 self._apply_written = []
                 table = session.table
                 # Read again in every tick: nothing of an earlier tick is
-                # carried over (spec 02 15).
+                # carried over.
                 requested: frozenset[str] = frozenset()
                 upkeep_settings = self.upkeep.settings
                 derived: Sequence[TableName] = ()
@@ -742,8 +743,8 @@ class IndexWorker:
                             session, backend, limit, manager
                         )
                     else:
-                        # No work and no build start while a switch waits
-                        # (spec 02 5.2, 3.1 to 3.8); the requests, the
+                        # No work and no build start while a switch waits;
+                        # the requests, the
                         # commit, the sweep and after_commit still run.
                         worked, rows = False, 0
             manager.commit()
@@ -776,7 +777,7 @@ class IndexWorker:
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
         if held is None and not self._stop.is_set():
             self._reconcile(connection, manager, site_id, backend)
-        # The session's own work after the commit (spec 02 5.2, 3.9). The
+        # The session's own work after the commit. The
         # requests taken in the tick are handed over from memory; when it
         # cannot run, their results say so.
         written: Mapping[TableName, int] = {}
@@ -789,7 +790,7 @@ class IndexWorker:
         elif requested:
             self._record_interrupted(connection, manager, site_id, requested)
         # Also on ticks without work: rows left unindexed by the last edit
-        # are maintained once optimize_max_age passes (spec 03 5.1).
+        # are maintained once optimize_max_age passes.
         if self._lease is not None and not self._halted and held is None:
             # A held table is not maintained: an optimize asked for meanwhile
             # waits until writing goes on.
@@ -1108,7 +1109,7 @@ class IndexWorker:
         the table is built again from empty. Read once per build: the uids
         and generations of the live rows, and the catalog's uids. The
         tombstones carry the build's generation: a row written after the
-        build started is newer and stays (spec 08 5.3). They are written in
+        build started is newer and stays. They are written in
         batches of ``batch_limit``, as the worker's other writes: after a
         rollback they can be thousands, and each write is checked against
         the lease's margin on its own. The tick counts its rows as one
@@ -1230,7 +1231,7 @@ class IndexWorker:
         except ConflictError:
             raise
         except Exception as exc:
-            # A bug in the hook: the keyword writes go on (spec 02 15). What
+            # A bug in the hook: the keyword writes go on. What
             # it wrote before failing is undone, not committed half-done,
             # and the session is told, to have its derived data checked
             # again later.
@@ -1243,7 +1244,7 @@ class IndexWorker:
                 raise
             except Exception as again:
                 # Nothing recorded what the batch owes: the work must not be
-                # completed. The next tick writes it again (spec 02 15 (c));
+                # completed. The next tick writes it again;
                 # a failure that stays stops the site's keyword writes too,
                 # which last_error and the log show.
                 logger.exception("the site's after_apply_failed failed")
@@ -1409,7 +1410,7 @@ class IndexWorker:
             # Compact whenever more than one fragment is left, not only above
             # the default threshold: what maintenance leaves, the next writes
             # add to, and each write's cost and memory grow with the
-            # fragments (spec 03 r1.9 5.1).
+            # fragments.
             policy = MaintenancePolicy(
                 retention_seconds=upkeep.retention_seconds,
                 compact_fragments_above=1,
