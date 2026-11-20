@@ -458,6 +458,27 @@ class FakeBackend:
             rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
         )
 
+    def document_keys(
+        self, table: TableName, site_id: str, uids: Sequence[str], *, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        wanted = set(uids)
+        rows = [
+            row
+            for row in self._table(table).rows
+            if row["site_id"] == site_id and row["uid"] in wanted
+        ]
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def count_live_rows(self, table: TableName, site_id: str) -> int:
+        return sum(
+            1
+            for row in self._table(table).rows
+            if row["site_id"] == site_id and not row["is_deleted"]
+        )
+
     def chunk_keys(
         self, table: TableName, uids: Sequence[str], *, limit: int
     ) -> ChunkKeyPage:

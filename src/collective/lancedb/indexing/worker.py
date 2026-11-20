@@ -36,6 +36,7 @@ from typing import Protocol
 import transaction
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
@@ -53,9 +54,12 @@ from collective.lancedb.indexing import lease
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.outbox import merge_build_page
+from collective.lancedb.indexing.reconcile import RECONCILE_INTERVAL
+from collective.lancedb.indexing.reconcile import RECONCILE_PAGE
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.security.current import VersionsUnreadable
 from collective.lancedb.store import StoreCheck
 from collective.lancedb.store import StoreReport
 
@@ -98,6 +102,10 @@ class WorkerSettings:
     #: The longest one LanceDB write is expected to take (seconds).
     write_margin: float = 20.0
     keepalive_max_seconds: float = 1800.0
+    #: Reconciliation (spec 11 4.9.1): catalog uids per range, and seconds
+    #: from the end of a pass to the next one.
+    reconcile_page: int = RECONCILE_PAGE
+    reconcile_interval: float = RECONCILE_INTERVAL
     max_attempts: int = 5
     conflict_backoff_after: int = 3
 
@@ -280,6 +288,7 @@ class _Counters:
     keepalive_exceeded: int = 0
     after_commit_conflicts: int = 0
     sweep_conflicts: int = 0
+    reconcile_conflicts: int = 0
     last_error: str | None = None
     last_tick_at: float | None = None
     last_write_at: float | None = None
@@ -752,6 +761,8 @@ class IndexWorker:
         # The sweep runs in its own short transaction: the tick itself never
         # removes keys of the queue's trees.
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
+        if held is None and not self._stop.is_set():
+            self._reconcile(connection, manager, site_id, backend)
         # The session's own work after the commit (spec 02 5.2, 3.9). The
         # requests taken in the tick are handed over from memory; when it
         # cannot run, their results say so.
@@ -1258,6 +1269,41 @@ class IndexWorker:
             # The sweep gives way to edits; the keys stay until a later one.
             manager.abort()
             self._counters.sweep_conflicts += 1
+        except BaseException:
+            manager.abort()
+            raise
+
+    def _reconcile(
+        self, connection: Any, manager: Any, site_id: str, backend: LanceBackend
+    ) -> None:
+        """One range of the reconciliation, in a short transaction of its
+        own: the work it queues and the cursor's move commit together."""
+        if self._lease is None:
+            return
+        settings = self.worker_settings
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                # Only sessions that keep body versions reconcile.
+                step = getattr(session, "reconcile", None)
+                if step is None:
+                    manager.abort()
+                    return
+                step(
+                    backend,
+                    now=self.clock(),
+                    page=settings.reconcile_page,
+                    interval=settings.reconcile_interval,
+                )
+            manager.commit()
+        except ConflictError:
+            # Gives way to edits: the same range is read again next time.
+            manager.abort()
+            self._counters.reconcile_conflicts += 1
+        except (BackendError, VersionsUnreadable) as exc:
+            manager.abort()
+            self._counters.last_error = type(exc).__name__
+            logger.warning("the reconciliation of %s failed (%s)", site_id, exc)
         except BaseException:
             manager.abort()
             raise
