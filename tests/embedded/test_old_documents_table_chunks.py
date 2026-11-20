@@ -1,15 +1,15 @@
-"""A recorded limit: a writer holding the documents table of before a switch.
+"""A writer holding the documents table of before a switch (spec 11, S-4).
 
 Chunks are written only as the set of the generation their document row has
 (spec 09; ``plan_chunk_sets``), checked against the documents table the
 writer names. A writer that lost its turn across a table switch still
 names the table of before. Its check passes against that table's older
-row, and its chunks of the older generation replace the newer ones; the
-new writer's next ticks do not notice. This pins what happens today (the
-docs say the check holds "on the same documents table"); it is not a
-guarantee. The same write checked against the current documents table is
-refused, which is the check this limit lies outside of. Real LanceDB, two
-connections.
+row, and its chunks of the older generation replace the newer ones. Those
+chunks carry the older body's version and are no vector candidates, and
+the comparison of the chunks with the documents (asked at the end of
+every reconciliation pass) puts the current ones back: no edit, no build
+and no person is needed. The same write checked against the current
+documents table is refused. Real LanceDB, two connections.
 """
 
 from __future__ import annotations
@@ -97,16 +97,24 @@ def switched(tmp_path: Path) -> Iterator[Switched]:
     found.close()
 
 
-def test_limit_an_old_writer_on_the_table_of_before_puts_old_chunks_back(
+def test_old_chunks_put_back_are_replaced_by_the_comparison_alone(
     switched: Switched,
 ) -> None:
     result = switched.old_write(switched.before)
     assert result.skipped_stale == ()  # type: ignore[attr-defined]
     assert switched.chunks() == ({"a": gen(1)}, 1)
-    # The new writer does not notice: its ticks find nothing to do.
+    # Without a comparison the new writer's ticks find nothing to do.
     switched.world.run()
     assert switched.chunks() == ({"a": gen(1)}, 1)
-    assert switched.world.state.state == "ready"
+    # The comparison the end of a reconciliation pass asks for (the
+    # request itself is tested with the pass) is all it takes.
+    switched.world.state.missed = True
+    switched.world.run()
+    assert switched.chunks() == ({"a": gen(3)}, 3)
+    assert (switched.world.state.state, switched.world.state.scanning) == (
+        "ready",
+        False,
+    )
 
 
 def test_the_old_chunks_are_no_vector_candidates(switched: Switched) -> None:
