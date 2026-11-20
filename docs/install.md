@@ -15,11 +15,15 @@
 
 ## Install the package
 
-This is a pre-release: name the version.
+This is a pre-release: name the version. Install it with the constraints
+of your Plone version, as other add-ons:
 
 ```
-pip install collective.lancedb==1.0.0a1
+pip install collective.lancedb==1.0.0a1 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
+
+lancedb and pylance are not in Plone's constraints; pip takes the versions
+this package allows.
 
 Restart the Zope processes, then activate **collective.lancedb** in Site
 Setup, Add-ons (or apply the profile `collective.lancedb:default`).
