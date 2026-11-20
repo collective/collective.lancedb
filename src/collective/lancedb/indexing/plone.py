@@ -248,7 +248,12 @@ class PloneSession:
         commits."""
         from collective.lancedb.indexing import reconcile
 
-        return reconcile.step(self, backend, now=now, page=page, interval=interval)
+        step = reconcile.step(self, backend, now=now, page=page, interval=interval)
+        if step.finished:
+            # The chunks are compared at the end of every pass, in the same
+            # transaction (spec 11 4.9.1); nothing when vector search is off.
+            _vectorize().request_rescan(self.site)
+        return step
 
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         """The next uids of the catalog's UID index after ``after``."""
@@ -518,6 +523,12 @@ class PloneSiteSource:
         outbox = get_outbox(site)
         if outbox is None:
             raise LookupError("the site has no outbox")
+        if contract_behind(outbox):
+            # Checked again in the snapshot every piece of work opens the
+            # site in: the contract may have moved on since the list.
+            from collective.lancedb.indexing.worker import SiteSkipped
+
+            raise SiteSkipped(site_id)
         previous_site, previous_request = getSite(), getRequest()
         previous_security = getSecurityManager()
         setSite(site)

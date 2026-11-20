@@ -132,3 +132,60 @@ def test_the_status_page_warns_of_a_site_ahead_of_the_code(
     raise_the_site_contract(world)
     transaction.begin()
     assert "contract_behind" in collect_status(world.portal).warnings
+
+
+def test_a_contract_raised_after_the_site_list_still_stops_the_worker(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing.plone import PloneSiteSource
+
+    table = world.table
+    before = lance_version(world, table)
+    transaction.begin()
+    world.portal["doc"].title = "Changed"
+    world.portal["doc"].reindexObject()
+    transaction.commit()
+    waiting = pending(world)
+    original = PloneSiteSource.site_ids
+
+    def listed_then_raised(self: PloneSiteSource, connection: object) -> list[str]:
+        found = original(self, connection)
+        # An upgrade step commits between the list and the site's tick.
+        raise_the_site_contract(world)
+        return found
+
+    monkeypatch.setattr(PloneSiteSource, "site_ids", listed_then_raised)
+    world.worker().tick()
+    monkeypatch.setattr(PloneSiteSource, "site_ids", original)
+    assert lance_version(world, table) == before
+    assert pending(world) == waiting
+    # Skipped quietly: not a failure of the site.
+    assert world.worker().status().last_error is None
+
+
+def test_a_waiting_duplicate_scan_waits_while_the_site_is_ahead(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.site import site_id_of
+
+    calls: list[object] = []
+    original = world.backend.find_duplicate_uids
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(world.backend, "find_duplicate_uids", counted)
+    worker = world.worker()
+    site_id = site_id_of(world.portal)
+    raise_the_site_contract(world)
+    worker._scan_requested.add(site_id)
+    worker.tick()
+    assert calls == []
+    assert site_id in worker._scan_requested  # not taken: it waits
+    monkeypatch.setattr(versions, "BODY_CONTRACT", versions.BODY_CONTRACT + 1)
+    worker.tick()
+    assert calls
+    assert site_id not in worker._scan_requested

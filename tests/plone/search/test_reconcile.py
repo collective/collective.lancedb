@@ -187,3 +187,91 @@ def test_the_status_page_shows_the_last_pass(world: World) -> None:  # noqa: F81
     # The drain after the pass may have started the next one (interval 0).
     assert found["last_pass"]["documents"] >= 2
     assert found["last_pass"]["queued"] == 0
+
+
+def test_no_pass_runs_while_a_build_runs(world: World) -> None:  # noqa: F811
+    # One document a tick: the build lasts several ticks.
+    world.set_batch_limit(1)
+    every_range_now(world, page=50)
+    world.backend.delete_rows(world.table, [world.uid])
+    transaction.begin()
+    get_outbox(world.portal).request_build(now=0)
+    transaction.commit()
+    # The build's own ticks: the pass neither starts nor queues.
+    ended = outbox(world).reconcile_ended_at
+    cursor = outbox(world).reconcile_cursor
+    queued = outbox(world).reconcile_queued_in_pass
+    world.worker().tick()
+    assert outbox(world).build is not None  # still building
+    assert outbox(world).reconcile_cursor == cursor
+    assert outbox(world).reconcile_ended_at == ended
+    assert outbox(world).reconcile_queued_in_pass == queued
+    # After the build, a pass runs again.
+    world.drain(limit=100)
+    assert outbox(world).build is None
+    one_pass(world)
+    assert stored(world).body_version == current(world)
+
+
+def test_the_end_of_a_pass_asks_for_the_chunks_rescan(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing import plone
+
+    asked: list[object] = []
+
+    class Vectorize:
+        @staticmethod
+        def request_rescan(site: object) -> bool:
+            asked.append(site)
+            return True
+
+    monkeypatch.setattr(plone, "_vectorize", lambda: Vectorize)
+    every_range_now(world, page=50)
+    one_pass(world)
+    assert len(asked) >= 1
+
+
+def test_the_rescan_is_asked_in_the_transaction_that_ends_the_pass(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing import plone
+
+    class Conflicting:
+        @staticmethod
+        def request_rescan(site: object) -> bool:
+            raise ConflictError()
+
+    monkeypatch.setattr(plone, "_vectorize", lambda: Conflicting)
+    every_range_now(world, page=50)
+    ended = outbox(world).reconcile_ended_at
+    for _ in range(5):
+        world.worker().tick()
+    # The end of the pass was taken back with the request: it never ends.
+    assert outbox(world).reconcile_ended_at == ended
+
+
+def test_a_failed_pass_leaves_the_rest_of_the_tick(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.indexing import reconcile
+    from collective.lancedb.maintenance import requests
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("catalog unreadable")
+
+    monkeypatch.setattr(reconcile, "step", broken)
+    every_range_now(world, page=50)
+    transaction.begin()
+    requests.request(world.portal, "drop_unused", now=0.0)
+    transaction.commit()
+    world.worker().tick()
+    transaction.begin()
+    # The request of the tick was still carried out after its commit, and
+    # its result recorded.
+    assert "drop_unused" not in requests.pending(world.portal)
+    assert "drop_unused" in requests.results(world.portal)
+    assert world.worker().status().last_error == "RuntimeError"
