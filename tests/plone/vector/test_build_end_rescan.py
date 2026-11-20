@@ -52,9 +52,17 @@ def test_the_request_survives_a_lost_after_commit(flow: Flow) -> None:  # noqa: 
     flow.monkeypatch.setattr(vectorize, "tick", loses_once)
     whole_build(flow)
     assert lost
-    # The comparison was asked for, and runs on the next ticks.
-    seen = until_ready(flow)
-    assert seen[0] == "building" or "building" in seen
+    # The comparison was asked for, and runs on the next ticks while the
+    # table keeps answering.
+    state = flow.state()
+    assert state.missed or state.scanning
+    for _ in range(80):
+        flow.tick()
+        state = flow.state()
+        assert state.state == "ready"
+        if not (state.missed or state.scanning):
+            break
+    assert not (state.missed or state.scanning)
 
 
 def test_keyword_only_site_is_left_alone(

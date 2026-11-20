@@ -51,7 +51,6 @@ from collective.lancedb.embedding.provider import fastembed_available
 from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.vector.availability import ABSENT
-from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import embed_blocker
 from collective.lancedb.vector.chunker import split
 from collective.lancedb.vector.state import VectorState
@@ -313,7 +312,7 @@ def run_tick(
     started = clock()
     failed: dict[str, str] = {}
     documents, gone = _pending_documents(context, backend)
-    scan = _Scan.read(context, backend) if state.state == BUILDING else None
+    scan = _Scan.read(context, backend) if state.scanning else None
     if scan is not None:
         documents.extend(scan.documents(context, backend))
     taken = _select(_chunked(documents, provider, state, failed))
@@ -967,7 +966,7 @@ def request_rescan(site: Any) -> bool:
     have reached the chunks, and no more than that. The next tick that can
     embed starts the comparison: documents whose chunks are of another
     generation are embedded again, and chunks whose document is gone are
-    removed. Vector searches answer ``chunks_not_built`` until it is over.
+    removed. A table that answers goes on answering meanwhile.
 
     Only the site's record is written, so the request is committed, or
     undone, with the caller's transaction. False, and nothing is written,

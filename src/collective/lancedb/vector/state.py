@@ -47,6 +47,7 @@ def new_record() -> PersistentMapping[str, Any]:
             "after_apply_failures": 0,
             "last_error": None,
             "distrusted": False,
+            "scanning": False,
         }
     )
 
@@ -169,6 +170,13 @@ class VectorState:
         generation of a document's chunks proves nothing."""
         return bool(self._record.get("distrusted", False))
 
+    @property
+    def scanning(self) -> bool:
+        """Whether the scan of the documents is under way: while the table
+        is filled (``building``), or while a table that answers is compared
+        with the documents (``ready``)."""
+        return self.state == BUILDING or bool(self._record.get("scanning", False))
+
     # -- documents not embedded yet -----------------------------------------------
 
     @property
@@ -237,11 +245,13 @@ class VectorState:
         self._set("state", BUILDING)
         self._set("cursor_uid", "")
         self._set("epoch_seen", epoch)
+        self._set_scanning(False)
 
     def finish_building(self) -> None:
         """The scan reached the last document: the table may answer."""
         self._set("state", READY)
         self._set("cursor_uid", "")
+        self._set_scanning(False)
         if self.distrusted:
             # Every document was looked at without trusting its generation.
             self._record["distrusted"] = False
@@ -255,6 +265,7 @@ class VectorState:
         self._set("state", BUILDING)
         self._set("contract", None)
         self._set("cursor_uid", "")
+        self._set_scanning(False)
         self._set("reset_pending", True)
         self.missed = False
         for tree in (self.pending, self.failed):
@@ -290,14 +301,25 @@ class VectorState:
     def restart_if_missed(self) -> bool:
         """Start the scan over when a comparison is due; True when it did.
 
-        Pending and failed uids stay as they are: they are not embedded.
+        A table that answers keeps answering while it is compared: chunks
+        of an older body are told apart by their body version (spec 11).
+        While the pending set is not trusted, the table is filled again as
+        if from empty. Pending and failed uids stay as they are.
         """
         if not self.missed or self.state == ABSENT:
             return False
-        self._set("state", BUILDING)
+        if self.distrusted:
+            self._set("state", BUILDING)
+            self._set_scanning(False)
+        elif self.state == READY:
+            self._set_scanning(True)
         self._set("cursor_uid", "")
         self.missed = False
         return True
+
+    def _set_scanning(self, value: bool) -> None:
+        if bool(self._record.get("scanning", False)) != value:
+            self._record["scanning"] = value
 
     def chunk_write_failed(self, error: str) -> None:
         """A write to the chunks table failed beside a keyword write."""

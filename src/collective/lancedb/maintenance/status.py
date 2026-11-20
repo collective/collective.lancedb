@@ -578,6 +578,9 @@ def _vector_items(c: _Collector) -> None:
             "reset_pending": state.reset_pending,
             # Whether the first embedding is under way; the uid stays out.
             "cursor": bool(state.cursor_uid),
+            # Embedding or comparing every document; with state ready, the
+            # table answers meanwhile.
+            "scanning": state.scanning,
             "pending": pending,
             "failed": failed,
             "missed": state.missed,

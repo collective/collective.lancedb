@@ -124,11 +124,11 @@ def test_scan_reads_at_most_500_documents_per_tick(world: World) -> None:
     world.state.missed = True
     first = world.tick()
     assert (first.skipped, first.cursor_moved) == (500, True)
-    assert world.state.state == "building"
+    assert (world.state.state, world.state.scanning) == ("ready", True)
     assert world.state.cursor_uid == "d0499"
     second = world.tick()
     assert second.skipped == 20
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_must_take_documents_ignore_the_time_limit(world: World) -> None:

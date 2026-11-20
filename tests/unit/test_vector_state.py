@@ -164,7 +164,8 @@ def test_epoch_change_sets_missed_and_restarts_cursor() -> None:
     assert state.epoch_seen == 2
     # The rescan starts from the first document.
     assert state.restart_if_missed() is True
-    assert (state.state, state.cursor_uid, state.missed) == (BUILDING, "", False)
+    assert (state.state, state.cursor_uid, state.missed) == (READY, "", False)
+    assert state.scanning
     assert state.contract == CONTRACT
 
 
@@ -188,7 +189,8 @@ def test_missed_restarts_cursor() -> None:
     state.cursor_uid = "x"
     state.missed = True
     assert state.restart_if_missed() is True
-    assert (state.state, state.cursor_uid, state.missed) == (BUILDING, "", False)
+    assert (state.state, state.cursor_uid, state.missed) == (READY, "", False)
+    assert state.scanning
     # Pending and failed uids stay: they are still not embedded.
     state.add_pending("a")
     state.missed = True

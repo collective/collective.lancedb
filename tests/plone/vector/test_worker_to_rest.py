@@ -319,8 +319,13 @@ def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> No
     )
     transaction.commit()
     flow.tick()
-    assert flow.state().state == "building"  # the vectors are checked again
-    assert until_ready(flow)[-1] == "ready"
+    # The vectors are checked again, with the table answering.
+    assert (flow.state().state, flow.state().scanning) == ("ready", True)
+    for _ in range(80):
+        flow.tick()
+        if not flow.state().scanning:
+            break
+    assert (flow.state().state, flow.state().scanning) == ("ready", False)
     assert get_outbox(portal).rows_untrusted()
     code, found = flow.rest("doc03 harbor", "keyword")
     assert code == 200
