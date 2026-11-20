@@ -231,7 +231,7 @@ def opens(backend: Any, name: Any) -> bool:
 
 
 def test_unused_tables_go_and_the_tables_in_use_stay(site: Any, tmp_path: Path) -> None:
-    """The rule of the tables that may be deleted (spec 08 5.3 item 9), on
+    """The rule of the tables that may be deleted, on
     LanceDB: after a switch and in the middle of a rebuild, deleting the
     unused tables leaves the current, the previous and the building table
     able to open, and another site's tables alone."""

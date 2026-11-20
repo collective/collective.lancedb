@@ -1,4 +1,4 @@
-"""The documents reconciliation (spec 11 4.9.1, MUST 4).
+"""The documents reconciliation.
 
 A row can be left without the document's current version and no work
 queued to fix it (an undo, a restore, a rollback, a write lost with an

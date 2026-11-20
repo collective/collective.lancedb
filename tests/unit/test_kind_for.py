@@ -1,4 +1,4 @@
-"""Which reindex is body work: decided fail closed (spec 11 4.1, E0).
+"""Which reindex is body work: decided fail closed.
 
 Only names known to touch nothing but the filter columns, and the object's
 workflow variables, leave the body alone. A name that the standard text

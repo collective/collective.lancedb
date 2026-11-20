@@ -1,4 +1,4 @@
-"""Which documents a tick takes (09-F2): it always moves on, and a large
+"""Which documents a tick takes: it always moves on, and a large
 document neither blocks those behind it nor is written in part."""
 
 from __future__ import annotations

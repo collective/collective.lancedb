@@ -1,4 +1,4 @@
-"""Which rows a search may use (spec 11, R0).
+"""Which rows a search may use.
 
 A row is used only when it carries the document's current body version and
 the contract number the readers expect. A missing value on either side

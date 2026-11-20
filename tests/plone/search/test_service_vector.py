@@ -1,5 +1,5 @@
-"""The search service's branch for mode=vector and mode=hybrid (spec 09
-8.1): the ranking comes from vector.service.ranked_hits, stubbed here; the
+"""The search service's branch for mode=vector and mode=hybrid: the
+ranking comes from vector.service.ranked_hits, stubbed here; the
 service checks the request, opens the gate, pages the ranked hits and
 makes the snippets."""
 

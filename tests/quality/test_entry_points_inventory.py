@@ -1,8 +1,9 @@
 """Every file of Plone that mentions SearchableText is a known entry point.
 
-The table of spec 06b section 3 lists where the catalog gets SearchableText. When a
-Plone release adds a file that mentions it, this test fails: a new entry
-point could pass the text in a way the index has not been checked against.
+``KNOWN`` lists the files of Plone that pass SearchableText to the catalog,
+each checked against the index. When a Plone release adds a file that
+mentions it, this test fails: a new entry point could pass the text in a
+way the index has not been checked against.
 """
 
 from __future__ import annotations
@@ -88,7 +89,7 @@ def test_no_unlisted_file_mentions_searchabletext() -> None:
     unlisted = sorted(mentioning() - expected)
     assert not unlisted, (
         "These files mention SearchableText and are not in the list of entry "
-        "points: check them against the table of spec 06b section 3, then add "
+        "points: check how each passes the text to the catalog, then add "
         "them to this test (a new Plone release can add entry points): "
         f"{unlisted}"
     )

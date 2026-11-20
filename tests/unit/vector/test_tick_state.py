@@ -200,7 +200,7 @@ def test_epoch_is_noted_when_vector_search_is_enabled(world: World) -> None:
     assert not world.tick().progressed
 
 
-# -- a body written while nothing can be embedded (09-F1) ---------------------------
+# -- a body written while nothing can be embedded ---------------------------
 
 
 @pytest.mark.parametrize("blocker", BLOCKERS)

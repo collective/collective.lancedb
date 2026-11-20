@@ -1,5 +1,5 @@
 """Readers take up a table the writer publishes no version of: the chunks
-table of vector search (spec 09 6.5)."""
+table of vector search."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def test_missing_extra_table_is_not_created(backend: FakeBackend) -> None:
 
 def test_extra_table_is_taken_up_every_30_seconds_only(backend: FakeBackend) -> None:
     # The writer publishes no version of it: checking at every search would
-    # cost readers a version check each second (spec 09 6.5).
+    # cost readers a version check each second.
     chunks = chunks_table_name(SITE)
     calls = counting(backend)
     first = refresh_extra_table(handle_of(backend), chunks, now=100.0)

@@ -186,7 +186,7 @@ def test_pending_key_time_is_created_at_and_never_changes(conn: Any) -> None:
 def test_security_update_after_dead_upsert_stays_an_acl_update(conn: Any) -> None:
     # The row of a failed body write holds an older version than the
     # document's: no search uses it, so the ACL change need not carry the
-    # body (spec 11, X1).
+    # body.
     box(conn).add("u1", "upsert", now=NOW)
     commit(conn)
     (work,) = box(conn).claim(10, now=NOW)

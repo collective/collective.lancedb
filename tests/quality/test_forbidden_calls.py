@@ -75,7 +75,7 @@ RESTRICTED: dict[str, set[str]] = {
     "to_lance": _MAINTENANCE,
     # Searches reach LanceDB through the gate that checks the index's state.
     "open_for_search": {"collective.lancedb.site", "collective.lancedb.catalog.gate"},
-    # The chunks table's read handle (spec 09 11.2): vector search only.
+    # The chunks table's read handle: vector search only.
     "refresh_extra_table": {
         "collective.lancedb.site",
         "collective.lancedb.vector.service",
@@ -216,7 +216,7 @@ RESTRICTED["build_table"] = _MAINTENANCE_PACKAGE
 RESTRICTED["previous_table"] = _MAINTENANCE_PACKAGE | {
     # PloneSession.previous_table() returns manifest.previous_table(site);
     # the worker calls it once, to check that a reset never drops the
-    # previous table (spec 02 15). Neither reads, writes or drops it.
+    # previous table. Neither reads, writes or drops it.
     "collective.lancedb.indexing.plone",
     "collective.lancedb.indexing.worker",
 }

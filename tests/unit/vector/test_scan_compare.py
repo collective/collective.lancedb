@@ -1,5 +1,5 @@
 """What the comparison of the chunks with the documents takes as up to
-date, and how much one tick reads (spec 11, 4.9.2, M4-5, M4-8).
+date, and how much one tick reads.
 
 Chunks are up to date when they are of the row's generation, carry the
 row's body version and contract number, hold each index from 0 to
@@ -143,7 +143,7 @@ def test_a_set_that_disagrees_is_embedded_again(
 
 
 def test_an_empty_body_is_cut_and_not_embedded(world: World) -> None:  # noqa: F811
-    # M4-5: no chunks and an empty body: done, without a write.
+    # No chunks and an empty body: done, without a write.
     world.ready()
     world.write(versioned(world.doc("a", body=""), 5), tell=False)
     world.backend.replaces.clear()
@@ -168,7 +168,7 @@ def test_each_read_stops_at_its_limit_and_the_scan_reaches_the_end(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # M4-8: a uid with many rows in both tables, uids that are not hex.
+    # A uid with many rows in both tables, uids that are not hex.
     monkeypatch.setattr(vectorize, "CURSOR_SCAN", 4)
     monkeypatch.setattr(vectorize, "CHUNK_KEY_ROWS", 4)
     uids = ["a b", "dup", "zz-last", "\u00e4-umlaut"]

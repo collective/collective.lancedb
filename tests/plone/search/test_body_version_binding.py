@@ -1,4 +1,4 @@
-"""A snippet never shows a text version the reader could not read (07-F1).
+"""A snippet never shows a text version the reader could not read.
 
 The sequence: a private document is indexed with a secret in its text; the
 text is changed and its write fails (dead); a new reader is granted access.
@@ -323,7 +323,7 @@ def test_read_side_refuses_display_while_body_is_unsettled(world: World) -> None
     world.fetch_calls.clear()
     found = world.search(NEW)
     # The widened row holds an older body than the current version: no
-    # search uses it (spec 11, R0), so the document is not found at all.
+    # search uses it, so the document is not found at all.
     assert item_of(world, found) is None
     no_secret(world, found)
     assert all(world.uid not in (p.uids or ()) for p in world.fetch_calls)
@@ -372,7 +372,7 @@ def test_previous_reader_gets_no_snippet_while_unsettled(world: World) -> None:
     dead_after_edit(world)
     found = world.search(OLD)
     # Until its body write succeeds, the edited document is out of the
-    # search for every reader (spec 11, R0): its row holds an older body.
+    # search for every reader: its row holds an older body.
     assert item_of(world, found) is None
     no_secret(world, found)
 
@@ -414,7 +414,7 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
     world.worker().tick()
     transaction.begin()
     # The restored row holds an older body version than the document's: no
-    # search uses it, whatever ACL it was given (spec 11, R0).
+    # search uses it, whatever ACL it was given.
     for row in world.rows_for(NEW).values():
         assert SECRET not in row.body
     no_secret(world, world.search(OLD))

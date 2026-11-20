@@ -1,4 +1,4 @@
-"""The writer's state in the ZODB (spec 02)."""
+"""The writer's state in the ZODB."""
 
 from __future__ import annotations
 

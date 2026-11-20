@@ -1,4 +1,4 @@
-"""When the status page warns about fragments (spec 08 8.1), on LanceDB.
+"""When the status page warns about fragments, on LanceDB.
 
 Maintenance joins the small fragments only: a table built with one large
 batch keeps that fragment, and a few single writes leave [large, small]

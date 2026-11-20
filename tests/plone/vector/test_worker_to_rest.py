@@ -1,4 +1,4 @@
-"""Vector search from the worker to the REST answer (spec 09-F3).
+"""Vector search from the worker to the REST answer.
 
 A real site, the real LanceDB, the real worker and the real ranking, with
 a fake embedding model: the worker alone takes the site from absent to
@@ -247,7 +247,7 @@ def test_too_long_query_changes_no_state(flow: Flow) -> None:
 
 
 def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
-    """R1: right after a document's permissions are taken away, before the
+    """Right after a document's permissions are taken away, before the
     worker has updated its vectors (they still carry Anonymous), anonymous
     users do not find it in either vector mode: the catalog's final check
     drops it. Nor after the worker has updated them."""

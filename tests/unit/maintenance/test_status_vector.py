@@ -1,4 +1,4 @@
-"""The vector item of the status page (spec 09 9.2)."""
+"""The vector item of the status page."""
 
 from __future__ import annotations
 

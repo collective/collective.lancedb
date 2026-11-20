@@ -1,4 +1,4 @@
-"""The current body version changes in the edit's own transaction (spec 11, E0).
+"""The current body version changes in the edit's own transaction.
 
 The index queue processor gives a document a new random version whenever
 it records body work, and removes the version when it records a delete. An

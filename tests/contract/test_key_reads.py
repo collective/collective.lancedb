@@ -1,4 +1,4 @@
-"""Bounded reads of row keys for reconciliation (spec 11, 4.9.2).
+"""Bounded reads of row keys for reconciliation.
 
 The documents' keys are read in uid order after a cursor, and the chunks'
 keys of some uids in (uid, chunk_index) order, each stopped by the

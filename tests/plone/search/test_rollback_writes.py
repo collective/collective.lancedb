@@ -2,9 +2,9 @@
 
 A rollback takes back a table whose rows carry older generations than the
 writes the table taken over had. The merge refuses only a generation
-older than the stored row's (spec 01 4.3, rule 12), so writes after the
+older than the stored row's, so writes after the
 rollback go through; rows of a text older than the document's are used
-by no search (spec 11, R0) and a reconciliation pass writes them again.
+by no search and a reconciliation pass writes them again.
 Both on the fake backend and on LanceDB. The steps are those of the review's
 probe, unchanged.
 """
@@ -107,7 +107,7 @@ def test_a_grant_after_going_forward_again_writes_the_last_text(
     world.grant(NEW)
     world.drain()
     # The table taken back holds an older body than the document's: the
-    # granted user is never shown it (spec 11, R0) ...
+    # granted user is never shown it ...
     found: dict[str, Any] = world.rows_for(NEW)
     assert all("interim" in row.body for row in found.values())
     # ... and a reconciliation pass alone, with no trigger, writes the last

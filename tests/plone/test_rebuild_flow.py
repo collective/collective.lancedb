@@ -1,5 +1,5 @@
-"""A rebuild and a build from empty as searches see them (spec 08, 5 and
-8.3), through the catalog on a real LanceDB directory."""
+"""A rebuild and a build from empty as searches see them,
+through the catalog on a real LanceDB directory."""
 
 from __future__ import annotations
 

@@ -127,7 +127,7 @@ def test_security_reindex_enqueues_security_update(committed_portal: Any) -> Non
 
 
 def test_position_reindex_is_body_work(committed_portal: Any) -> None:
-    # Fail closed (spec 11, E0): a name not known to leave the text alone
+    # Fail closed: a name not known to leave the text alone
     # may change it.
     portal = committed_portal
     document = api.content.create(container=portal, type="Document", id="doc")

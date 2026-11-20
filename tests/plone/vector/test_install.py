@@ -1,4 +1,4 @@
-"""The vector state of a site is made at install (spec 09 6.2)."""
+"""The vector state of a site is made at install."""
 
 from __future__ import annotations
 

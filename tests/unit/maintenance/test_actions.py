@@ -9,7 +9,7 @@ import pytest
 from collective.lancedb.maintenance import actions
 from collective.lancedb.maintenance import requests
 
-#: Every action of spec 08 section 8.3 that this version offers.
+#: Every maintenance action that this version offers.
 EXPECTED = {
     "optimize": (False, "worker"),
     "scan_duplicates": (False, "worker"),

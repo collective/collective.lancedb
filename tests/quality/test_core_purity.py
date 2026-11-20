@@ -1,4 +1,4 @@
-"""The worker's core does not depend on Plone (spec 02, 2).
+"""The worker's core does not depend on Plone.
 
 These modules run in the worker's thread outside a request and are tested
 without a Plone site; only ZODB, zope.annotation and the standard library.

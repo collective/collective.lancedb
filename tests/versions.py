@@ -1,4 +1,4 @@
-"""Body versions for tests that write rows themselves (spec 11).
+"""Body versions for tests that write rows themselves.
 
 A search uses a row only when it carries the document's current body
 version and contract number. Tests that write rows without going through

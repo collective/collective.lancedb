@@ -1,5 +1,5 @@
 """A reader's handle and another process's writes, on a real LanceDB
-directory (spec 03, 4.2): the reader sees a write once the tracker refreshed
+directory: the reader sees a write once the tracker refreshed
 after the publish, not before, and a reader that is behind answers from one
 whole older version."""
 

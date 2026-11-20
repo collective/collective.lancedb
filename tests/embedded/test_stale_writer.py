@@ -4,8 +4,7 @@ Two independent connections to one directory, as two processes: the old
 writer plans its write, pauses before the merge (as a process stopped by
 the machine would), the new writer writes a newer generation, then the old
 writer goes on. The merge updates a row only with a generation at least as
-new as the stored one, and the old writer's item ends as skipped (spec 01
-4.4, spec 07 5.7).
+new as the stored one, and the old writer's item ends as skipped.
 """
 
 from __future__ import annotations

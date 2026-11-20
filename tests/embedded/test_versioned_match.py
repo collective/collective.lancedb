@@ -2,8 +2,8 @@
 
 Two rows can hold one uid: an older body with its old version beside the
 current one. A word only the older body has must not match, and in a
-query of several words each word is matched against the current row only
-(spec 11, R0; MUST 1 of the shared rule). Real LanceDB: the fake backend
+query of several words each word is matched against the current row only.
+Real LanceDB: the fake backend
 matches scripted uids, not rows.
 """
 

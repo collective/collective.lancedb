@@ -174,7 +174,7 @@ def test_active_table_without_manifest_is_the_first_table(integration: Any) -> N
     from collective.lancedb.maintenance.manifest import MANIFEST_KEY
 
     portal = integration["portal"]
-    IAnnotations(portal).pop(MANIFEST_KEY, None)  # a site from before spec 08
+    IAnnotations(portal).pop(MANIFEST_KEY, None)  # a site from before the manifest
     assert active_table(portal) == documents_table_name(site_id_of(portal))
     assert active_table(portal) == documents_table_name(site_id_of(portal), 1)
 

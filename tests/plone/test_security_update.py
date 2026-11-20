@@ -1,5 +1,5 @@
 """ACL-only changes are written as filter updates only when the row's text
-is known to be current (spec 03, spec 07 W1)."""
+is known to be current."""
 
 from __future__ import annotations
 
@@ -254,8 +254,7 @@ def test_security_update_after_dead_upsert_leaves_a_row_no_search_uses(
     worker.tick()
     transaction.begin()
     # The ACL change may reach the row of the older text, but that row
-    # holds an older body version than the document's: no search uses it
-    # (spec 11, R0).
+    # holds an older body version than the document's: no search uses it.
     row = row_of(backend, portal, uid)
     assert row["body_version"] != get_outbox(portal).body_versions[uid]
     assert body_unsettled(get_outbox(portal), [uid]) == frozenset({uid})

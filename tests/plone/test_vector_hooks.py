@@ -136,7 +136,7 @@ def test_held_site_still_ticks_vectorize(
     vectorize: StandIn,
 ) -> None:
     # Not held back on the worker's side: tick itself does nothing while
-    # writes are held (spec 02 r1.34 section 15).
+    # writes are held.
     rig.start()
     assert manifest.writes_held(rig.portal) == "rebuild"
     vectorize.ticks.clear()

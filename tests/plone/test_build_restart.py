@@ -1,5 +1,5 @@
-"""Building the index again from empty into a new table (spec 08, 4.4 and
-8.3): the new number is never one used before, a leftover table of that
+"""Building the index again from empty into a new table: the
+new number is never one used before, a leftover table of that
 name is made again from empty, and no table a rollback needs is dropped.
 
 Every test ends with the same checks: the new table holds every document

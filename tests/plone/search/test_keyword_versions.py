@@ -1,4 +1,4 @@
-"""The keyword search uses only rows of the current body (spec 11, R0).
+"""The keyword search uses only rows of the current body.
 
 An edit changes the document's version in its own transaction: from then
 until the worker writes the new text, the stored row holds an older body

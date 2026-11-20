@@ -1,9 +1,9 @@
 """An ACL-only write of an old writer never lets a search use an older body.
 
-The merge's generation condition (spec 01 4.3, rule 12) does not stop an
+The merge's generation condition does not stop an
 ACL-only write: it copies the body of the row it read and carries its own,
 newer generation. What keeps an old body out of searches is the body
-version (spec 11, R0): a row whose body version is not the document's is
+version: a row whose body version is not the document's is
 used by no search, whatever ACL it was given. For an ACL job ``ga``
 taken by an old writer X after a body edit ``g3`` (``g3 < ga``), with
 the new writer Y writing the body ``v2``, the cases are about the uid's
@@ -100,7 +100,7 @@ class BodySession(Session):
             None,
             doc["body"],
             filters,
-            # Read in the tick's snapshot, with the body (spec 11 W0).
+            # Read in the tick's snapshot, with the body.
             body_version=self.outbox.body_versions.setdefault(work.uid, TEST_VERSION),
             body_contract=BODY_CONTRACT,
         )
@@ -167,7 +167,7 @@ class Writers:
             kind = "upsert" if "body" in changes else "security_update"
             site["outbox"].add(UID, kind, now=int(self.clock() * 1e6))
             if kind == "upsert":
-                # A body edit gets a new version in its own transaction (E0).
+                # A body edit gets a new version in its own transaction.
                 site["outbox"].body_versions[UID] = new_body_version()
             manager.commit()
         finally:
@@ -191,7 +191,7 @@ class Writers:
 
     def usable_body(self) -> str | None:
         """The body a search may use now: the newest stored row that carries
-        the current version (spec 11 R0), or None."""
+        the current version, or None."""
         manager = transaction.TransactionManager()
         connection = self.db.open(transaction_manager=manager)
         try:
@@ -296,7 +296,7 @@ def test_a_pending_body_job_is_folded_into_the_acl_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
@@ -317,7 +317,7 @@ def test_a_body_job_waiting_for_a_retry_is_folded_into_the_acl_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
@@ -326,7 +326,7 @@ def test_a_dead_body_job_then_a_grant_never_shows_the_old_body(
 ) -> None:
     # (b) g3 dead, then a grant. Whether the ACL job writes the body or
     # only the filters, the stored row's body is not the current version's
-    # unless it is v2: a search never uses the older body (R0).
+    # unless it is v2: a search never uses the older body.
     writers.edit(body="v2 current public body")  # g3
 
     def kill(outbox: Outbox) -> None:
@@ -348,9 +348,9 @@ def test_a_body_job_being_completed_is_still_pending_for_the_acl_job(
     # (c) Y is completing g3 (stopped between its plan and its merge) when
     # ga is recorded and X takes it. Y commits the completion only after
     # its write, so X's snapshot has g3 pending; X reads the old row before
-    # Y's write lands, and still writes v2. The clock is moved past W3's
-    # window (two lease lifetimes after Y's takeover, kept in the site's
-    # state) first: W3 would make X's ACL job an upsert too, and this test
+    # Y's write lands, and still writes v2. The clock is moved past the
+    # takeover window (two lease lifetimes after Y's takeover, kept in the site's
+    # state) first: that window would make X's ACL job an upsert too, and this test
     # is about the order of Y's write and its completion.
     pauses = Pauses(monkeypatch)
     writers.edit(body="v2 current public body")  # g3
@@ -371,14 +371,14 @@ def test_a_body_job_being_completed_is_still_pending_for_the_acl_job(
     x.join(30)
     assert not x.is_alive() and not y.is_alive()
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_limit_a_dead_mark_removed_by_hand_lets_the_old_body_through(
     writers: Writers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A recorded limit (spec 07 5.7), not a guarantee: no action of the
+    """A recorded limit, not a guarantee: no action of the
     package removes a dead body job without queueing the body again
     (``requeue_dead`` adds a new job). If the dead mark is removed by hand,
     nothing tells X that the row's body is not the object's: X writes the
@@ -398,7 +398,7 @@ def test_limit_a_dead_mark_removed_by_hand_lets_the_old_body_through(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v1 old confidential body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
@@ -425,7 +425,7 @@ def test_a_body_job_finished_by_a_retry_keeps_its_duty_in_the_kept_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
@@ -445,7 +445,7 @@ def test_a_body_written_by_an_aborted_tick_is_still_pending(
     writers.x.tick()
     writers.x.sites.on_apply = None  # type: ignore[attr-defined]
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
     def pending(outbox: Outbox) -> None:
@@ -456,7 +456,7 @@ def test_a_body_written_by_an_aborted_tick_is_still_pending(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"
 
 
@@ -494,7 +494,7 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
     thread = threading.Thread(target=run, name="filter", daemon=True)
     thread.start()
     assert pauses.reached["filter"].wait(30)
-    # The edit to v2 gives the document a new version (E0).
+    # The edit to v2 gives the document a new version.
     v2 = new_body_version()
     writers.outbox(lambda outbox: outbox.body_versions.__setitem__(UID, v2))
     body = DocumentRecord(
@@ -517,5 +517,5 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
     # ... and the filter update at ga, planned on v1's row, puts v1 back.
     assert found["outcome"] is Outcome.WRITTEN
     assert writers.body() == "v1 old confidential body"
-    # Whatever is stored, a search never uses the older body (R0).
+    # Whatever is stored, a search never uses the older body.
     assert writers.usable_body() != "v1 old confidential body"

@@ -3,8 +3,8 @@
 The worker ticks the site through the Plone session: after_apply notes what
 was written, after_commit embeds with a fake model. Shown here: a table
 switch keeps the chunks, a rollback has them checked against the table
-taken back (spec 09 6.6), and the after_apply contract of spec 02
-section 15 (02-F2) with real chunk writes.
+taken back, and the after_apply contract
+with real chunk writes.
 """
 
 from __future__ import annotations
@@ -366,7 +366,7 @@ def test_vector_search_answers_while_the_rescan_runs(
     monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
     world.worker.tick()
     transaction.begin()
-    # Spec 11, M4-7: the comparison does not take the table away.
+    # The comparison does not take the table away.
     state = state_of(world.portal)
     assert (state.state, state.scanning) == ("ready", True)
     assert service.search_unavailable_reason(world.portal) is None
@@ -513,7 +513,7 @@ def test_chunks_table_is_maintained_without_another_chunk_write(
 ) -> None:
     # The chunks table is the site's like its documents table: its time
     # trigger, an administrator's optimize and a restart with many
-    # fragments reach it, also with no new write to it (spec 03 r1.11 5.1).
+    # fragments reach it, also with no new write to it.
     from collective.lancedb.indexing.plone import PloneSession
     from collective.lancedb.indexing.plone import PloneSiteSource
     from collective.lancedb.indexing.upkeep import UpkeepSettings

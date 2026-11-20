@@ -331,7 +331,7 @@ def test_requests_reach_the_worker_through_the_site(
     assert worker.status().last_duplicate_scan is not None
 
 
-# -- after_commit, drop_unused and the saved settings (spec 02 15, spec 08) ----
+# -- after_commit, drop_unused and the saved settings ----
 
 
 def plone_session(functional: Any, portal: Any) -> Any:
@@ -482,7 +482,7 @@ def test_saved_settings_reach_the_worker(functional: Any, portal: Any) -> None:
     assert (settings.optimize_rows, settings.retention_seconds) == (250, 1200)
 
 
-# -- the mark that a table exists (spec 02 3.6, spec 06a) ---------------------
+# -- the mark that a table exists ---------------------
 
 
 @contextmanager

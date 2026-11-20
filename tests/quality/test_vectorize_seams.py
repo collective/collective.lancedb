@@ -1,5 +1,5 @@
 """The worker's side calls the real vector/vectorize.py, in the shape the
-module defines (spec 02 section 15, spec 09 6.3).
+module defines.
 
 The Plone session looks the module up in one place; a stand-in there (as
 the tests of the seams use) must never be what the rest of the tests run.

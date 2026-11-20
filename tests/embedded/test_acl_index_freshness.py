@@ -3,7 +3,7 @@
 The write keeps merge_insert's default (use_index=True). Some lancedb
 versions have been seen elsewhere to leave the label-list index answering
 with a rewritten row's old roles; on the pinned version it does not, and
-this test fails if an upgrade brings that back (spec 01 13.1, spec 03 3).
+this test fails if an upgrade brings that back.
 """
 
 from __future__ import annotations

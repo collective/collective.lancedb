@@ -1,4 +1,4 @@
-"""What ``after_commit`` returns (spec 02 section 15, Phase 4).
+"""What ``after_commit`` returns.
 
 ``AfterCommitResult.did`` says whether the worker goes on without waiting;
 ``written`` counts the rows written per table (the chunks table), which the
@@ -109,7 +109,7 @@ def test_maintaining_the_chunks_table_keeps_the_published_documents_version(
     counting: CountingBackend,  # noqa: F811
 ) -> None:
     # WriterState holds the documents table's version that readers follow;
-    # the chunks table is refreshed by interval only (spec 09 6.5).
+    # the chunks table is refreshed by interval only.
     counting.ensure_chunks_table(CHUNKS, 4)
     upkeep = schedule(world)
     world.sites.after = writes_chunks(5)

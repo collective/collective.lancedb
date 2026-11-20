@@ -2,7 +2,7 @@
 
 The state is ``building`` only while the chunks table is filled from
 empty; a comparison of a table that answers runs with the state left at
-``ready`` (spec 11, 4.9.2, M4-7). Chunks of an older body that it finds
+``ready``. Chunks of an older body that it finds
 are not answered by the readers' check of the body version, not by taking
 the table away.
 """
@@ -63,7 +63,7 @@ def test_filling_an_empty_table_is_building(world: World) -> None:
 
 def test_orphans_go_while_the_table_answers(world: World) -> None:
     # A tombstone was written and the process stopped before the chunks
-    # hook (M4-12): only the comparison finds the chunks left behind.
+    # hook: only the comparison finds the chunks left behind.
     world.ready(world.doc("a"), world.doc("b"))
     world.write(world.gone("a", 2), tell=False)
     assert world.chunk_counts() == {"a": 1, "b": 1}

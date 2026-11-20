@@ -4,7 +4,7 @@ A document row carries the version of the body it holds and the contract
 number of the code that extracted it; a chunk row carries the same pair,
 copied from the document row it was made from, and the size of its set.
 The pair must survive every write and every read back, and a filter-only
-write must leave it as it was (spec 11, W0).
+write must leave it as it was.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def test_a_vector_hit_carries_the_chunk_version(harness: Any) -> None:
 
 
 def test_the_duplicate_repair_keeps_each_body_with_its_version(harness: Any) -> None:
-    # Two rows for one uid, each with its own body and version (W-7).
+    # Two rows for one uid, each with its own body and version.
     harness.write(versioned(harness, "u1", 2, body="older body"))
     harness.add_raw_duplicate(
         dataclasses.replace(
