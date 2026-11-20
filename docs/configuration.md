@@ -10,15 +10,11 @@ runs.
 | `COLLECTIVE_LANCEDB_ROLE` | environment | `writer`, `reader` or `none` | `writer` | every Zope process |
 | `COLLECTIVE_LANCEDB_URI` | environment | absolute local path | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
 | `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment | whole number, 1 or more | not set: nothing is embedded | the writer and every process that answers vector or hybrid searches |
-| `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer (see the note below) |
-| `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer (see the note below) |
+| `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer |
+| `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer |
 | `collective.lancedb.vector_enabled` | registry | on or off | off | the writer and every process that searches |
 | `collective.lancedb.vector_model` | registry | the id of an embedding model | `intfloat/multilingual-e5-small` | the same processes |
 | `FASTEMBED_CACHE_PATH` | environment | absolute local path | not set: a temporary directory | the writer and every process that answers vector or hybrid searches (read by the embedding library) |
-
-The two registry records are stored and checked, but in this version the
-indexing worker still uses its built-in values, which are the same as the
-defaults. A later version passes the saved values to the worker.
 
 ## `COLLECTIVE_LANCEDB_ROLE`
 
