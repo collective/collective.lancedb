@@ -16,6 +16,7 @@ import pytest
 import transaction
 from persistent.mapping import PersistentMapping
 from tests.versions import ANY_ROW
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.fake import FakeBackend
@@ -36,6 +37,7 @@ from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 from collective.lancedb.store import STORE_KEY
@@ -72,7 +74,15 @@ class Session:
         if work.kind == "security_update":
             return FilterUpdate(self.site_id, work.uid, work.generation, filters)
         return DocumentRecord(
-            self.site_id, work.uid, work.generation, doc["title"], None, "B", filters
+            self.site_id,
+            work.uid,
+            work.generation,
+            doc["title"],
+            None,
+            "B",
+            filters,
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     calls: list[str] = field(default_factory=list)

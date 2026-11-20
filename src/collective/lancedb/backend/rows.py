@@ -54,6 +54,11 @@ def _filters(filters: FilterColumns) -> Row:
 
 
 def document_row(record: DocumentRecord, indexed_at: datetime) -> Row:
+    # A new row always carries the version of its body and the contract it
+    # was extracted by (spec 11, W0); a row without them would be written
+    # but used by no search.
+    if record.body_version is None or record.body_contract is None:
+        raise ValueError("a document is written with its body version and contract")
     return _with_derived(
         {
             "site_id": record.site_id,

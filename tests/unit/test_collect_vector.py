@@ -107,7 +107,17 @@ def backend_with(documents: dict[str, list[tuple[float, float]]]) -> Recording:
         DOCUMENTS,
         WriteBatch(
             upserts=tuple(
-                DocumentRecord(SITE, uid, GEN, "t", None, "b", PUBLIC)
+                DocumentRecord(
+                    SITE,
+                    uid,
+                    GEN,
+                    "t",
+                    None,
+                    "b",
+                    PUBLIC,
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
+                )
                 for uid in documents
             ),
             indexed_at=datetime(2026, 4, 11, tzinfo=UTC),

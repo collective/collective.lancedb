@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -33,6 +34,7 @@ from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -52,7 +54,15 @@ def gen(number: int) -> str:
 
 def document(generation: int, acl: tuple[str, ...] = PUBLIC) -> DocumentRecord:
     return DocumentRecord(
-        SITE, "a", gen(generation), "t", None, "body", FilterColumns(acl, None, None)
+        SITE,
+        "a",
+        gen(generation),
+        "t",
+        None,
+        "body",
+        FilterColumns(acl, None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
 
 
@@ -242,7 +252,15 @@ def test_other_documents_of_the_same_write_are_written(pair: Pair) -> None:
         WriteBatch(
             upserts=(
                 DocumentRecord(
-                    SITE, "b", gen(2), "t", None, "b", FilterColumns(PUBLIC, None, None)
+                    SITE,
+                    "b",
+                    gen(2),
+                    "t",
+                    None,
+                    "b",
+                    FilterColumns(PUBLIC, None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 ),
             ),
             indexed_at=NOW,
@@ -508,7 +526,15 @@ def test_doubled_chunks_of_another_document_are_left_alone(pair: Pair) -> None:
         WriteBatch(
             upserts=(
                 DocumentRecord(
-                    SITE, "b", gen(1), "t", None, "b", FilterColumns(PUBLIC, None, None)
+                    SITE,
+                    "b",
+                    gen(1),
+                    "t",
+                    None,
+                    "b",
+                    FilterColumns(PUBLIC, None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 ),
             ),
             indexed_at=NOW,

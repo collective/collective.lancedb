@@ -25,6 +25,7 @@ import lancedb
 import pyarrow as pa
 import pytest
 from tests.versions import ANY_ROW
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -40,6 +41,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.rows import document_row
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 SITE = "/site"
 TABLE = documents_table_name(SITE)
@@ -52,7 +54,17 @@ def gen(number: int) -> str:
 
 
 def record(number: int, body: str) -> DocumentRecord:
-    return DocumentRecord(SITE, "doc", gen(number), "Research", None, body, ACL)
+    return DocumentRecord(
+        SITE,
+        "doc",
+        gen(number),
+        "Research",
+        None,
+        body,
+        ACL,
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
+    )
 
 
 def upsert(number: int, body: str, when: datetime = NOW) -> WriteBatch:

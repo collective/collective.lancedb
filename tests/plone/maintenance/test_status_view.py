@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import shared
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.maintenance import status
 
 from .conftest import Site
@@ -249,6 +251,8 @@ def test_fragments_of_the_tables_are_shown(
                         None,
                         "b",
                         FilterColumns(("Anonymous",), None, None),
+                        body_version=TEST_VERSION,
+                        body_contract=BODY_CONTRACT,
                     ),
                 ),
                 indexed_at=datetime.now(UTC),

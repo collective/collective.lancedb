@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.records import DocumentRecord
@@ -16,6 +17,7 @@ from collective.lancedb.backend.rows import SOURCE_COLUMNS
 from collective.lancedb.backend.rows import STATE_ONLY_COLUMNS
 from collective.lancedb.backend.rows import TEXT_COLUMNS
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 SITE = "/site"
 TABLE = documents_table_name(SITE)
@@ -54,6 +56,8 @@ def test_fake_does_not_read_text_without_body() -> None:
                     "about",
                     "body",
                     FilterColumns(("Anonymous",), None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 )
                 for uid in ("a", "b")
             ),

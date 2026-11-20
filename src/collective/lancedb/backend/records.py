@@ -146,6 +146,12 @@ def validate_batch(batch: WriteBatch) -> None:
         if item.uid in seen:
             raise ValueError("a uid appears more than once in the batch")
         seen.add(item.uid)
+        # A new document row carries its body version and contract (spec 11,
+        # W0): checked here, before anything is read or written.
+        if isinstance(item, DocumentRecord) and (
+            item.body_version is None or item.body_contract is None
+        ):
+            raise ValueError("a document is written with its body version and contract")
 
 
 class Outcome(enum.Enum):
