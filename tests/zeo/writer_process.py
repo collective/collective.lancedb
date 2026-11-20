@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import Any
 
 import ZEO
-from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.records import DocumentRecord
@@ -43,6 +42,11 @@ from collective.lancedb.indexing.signals import install_sigterm
 from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
+
+#: The body version the tests give rows they write themselves
+#: (``tests/versions.py``). This script runs on its own, without the tests
+#: package on its path, so the value is repeated here.
+TEST_VERSION = 1
 
 
 @dataclass
