@@ -119,7 +119,7 @@ def collect_vector(
         read += len(page.hits)
         # A chunk of another body than the current one is no candidate,
         # dropped before the chunks of a document are put together
-        # (spec 11, R0): a stale nearest chunk never ranks its document.
+        # (see ``security.current``): a stale nearest chunk never ranks its document.
         chunks.extend(
             hit
             for hit in page.hits

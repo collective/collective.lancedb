@@ -44,7 +44,7 @@ DOCUMENTS_SCHEMA = pa.schema(
         pa.field("is_deleted", pa.bool_(), nullable=False),
         pa.field("indexed_at", TIMESTAMP, nullable=False),
         #: The version of the body this row holds, and the contract number
-        #: of the code that extracted it (spec 11). Null on a tombstone and
+        #: of the code that extracted it. Null on a tombstone and
         #: on rows written before the columns existed.
         pa.field("body_version", pa.int64(), nullable=True),
         pa.field("body_contract", pa.int32(), nullable=True),

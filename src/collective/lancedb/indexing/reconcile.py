@@ -1,4 +1,4 @@
-"""Reconciliation of the documents table with the current versions (spec 11 4.9.1).
+"""Reconciliation of the documents table with the current versions.
 
 A row a search may use carries the document's current body version. A
 row can be left without it with no work queued to fix it: an undo, a

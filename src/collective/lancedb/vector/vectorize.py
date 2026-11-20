@@ -791,7 +791,7 @@ def _chunk_set(document: _Document) -> ChunkSet:
 
     The body version and contract number are those of the row that was
     read and cut, so that a reader can tell chunks of an older body from
-    those of the current one (spec 11, 4.7).
+    those of the current one.
     """
     record = document.record
     assert document.vectors is not None
@@ -1011,7 +1011,7 @@ def mark_missed(
     Without them, which bodies were written is unknown: the chunks are
     compared with the documents. The chunks of a body written meanwhile
     carry an older body version: no search uses them, and the comparison
-    embeds the document's present body (spec 11).
+    embeds the document's present body.
 
     Should this raise, nothing has taken over what the batch owes: the
     caller must not commit the batch as done.

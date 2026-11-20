@@ -77,7 +77,7 @@ class DocumentRecord:
     body: str
     filters: FilterColumns
     #: The version of the body and the contract number of the code that
-    #: extracted it (spec 11). None only on records read back from rows
+    #: extracted it. None only on records read back from rows
     #: written before the columns existed.
     body_version: int | None = None
     body_contract: int | None = None
@@ -146,8 +146,8 @@ def validate_batch(batch: WriteBatch) -> None:
         if item.uid in seen:
             raise ValueError("a uid appears more than once in the batch")
         seen.add(item.uid)
-        # A new document row carries its body version and contract (spec 11,
-        # W0): checked here, before anything is read or written.
+        # A new document row carries its body version and contract:
+        # checked here, before anything is read or written.
         if isinstance(item, DocumentRecord) and (
             item.body_version is None or item.body_contract is None
         ):
@@ -235,7 +235,7 @@ class ChunkRow:
     #: The filter columns of the document row that was embedded.
     filters: FilterColumns
     #: The body version and contract number of that document row, and the
-    #: number of rows of the set (spec 11).
+    #: number of rows of the set.
     body_version: int | None = None
     body_contract: int | None = None
     chunk_total: int | None = None
@@ -306,7 +306,7 @@ class VectorHit:
     distance: float
     source_start: int
     source_end: int
-    #: The body version and contract number of the chunk row (spec 11).
+    #: The body version and contract number of the chunk row.
     body_version: int | None = None
     body_contract: int | None = None
 

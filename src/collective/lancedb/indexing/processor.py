@@ -70,7 +70,7 @@ def kind_for(
 ) -> JobKind | None:
     """The kind of work for a (re)index of ``attributes``; None: no work.
 
-    Decided fail closed (spec 11, E0): a reindex leaves the body alone only
+    Fail closed: a reindex leaves the body alone only
     when every name is a filter name or one of the object's workflow
     variables (which the standard text indexers do not read). Any other
     name may change the text. ``workflow_names`` is called only when the
@@ -170,7 +170,7 @@ class LanceQueueProcessor:
         if job_id is None or not outbox.absorb(job_id, kind):
             seen[key] = outbox.add(uid, kind, now=_now())
         # The current body version changes in the same transaction as the
-        # edit (spec 11, E0). An outbox made before the versions existed
+        # edit. An outbox made before the versions existed
         # has none: searches refuse every row until it is made again.
         versions = outbox.body_versions
         if versions is not None:

@@ -1,4 +1,4 @@
-"""The body version and the extraction contract number (spec 11).
+"""The body version and the extraction contract number.
 
 A document's current body version is a random number that changes in the
 transaction of every edit that may change its text. A row is used by a

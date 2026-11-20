@@ -109,7 +109,7 @@ _T = TypeVar("_T")
 #: retries a merge after a concurrent commit.
 NOT_OLDER = "target.generation <= source.generation"
 
-#: The capacities of the connection's caches (spec 01 4.7), passed
+#: The capacities of the connection's caches, passed
 #: explicitly. lancedb's default session allows far larger caches (6 GiB of
 #: index details and 1 GiB of metadata in 0.41), which a writer that keeps
 #: writing one row at a time grows towards, and maintenance does not give
@@ -467,7 +467,7 @@ class EmbeddedBackend:
                 # (a process that lost the lease, or took it) may store a
                 # newer generation before this write lands: the stores below
                 # leave such a row alone, and the items it overtook end as
-                # skipped (spec 01 4.3).
+                # skipped.
                 check: set[str] = set()
                 if plan.repaired:
                     schema = table_schema()
@@ -754,7 +754,7 @@ class EmbeddedBackend:
         matching: dict[str, list[Row]] = {}
         for row in rows:
             # Each row is checked before the newest of a uid is chosen: an
-            # older body never stands in for the current one (spec 11, R0).
+            # older body never stands in for the current one (see ``security.current``).
             if current.accepts(row["uid"], row["body_version"], row["body_contract"]):
                 matching.setdefault(row["uid"], []).append(row)
         return {

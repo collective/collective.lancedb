@@ -52,7 +52,7 @@ WARNINGS: frozenset[str] = frozenset(
         "composite_index_hides_acl",
         "index_not_replaced",
         "role_none",
-        # Vector search (spec 09 9.2).
+        # Vector search.
         "vector_not_installed",
         "embedding_threads_not_set",
         "model_mismatch",
@@ -63,7 +63,7 @@ WARNINGS: frozenset[str] = frozenset(
         "vector_backlog_stalled",
     }
 )
-#: What the status shows of a rebuild (spec 08 8.1).
+#: What the status shows of a rebuild.
 REBUILD_SHOWN = ("seq", "started_at", "copied", "failed_reason")
 #: Seconds after which an action asked for and not taken is a warning.
 REQUEST_WAIT = 60
@@ -208,9 +208,9 @@ def _zodb_items(c: _Collector) -> None:
         progress = outbox.build_progress()
         stats["build"] = None if progress is None else plain(progress)
         # The site requires a newer extraction contract than this code's:
-        # workers of this code leave it alone (spec 11 4.8).
+        # workers of this code leave it alone.
         stats["required_body_contract"] = int(outbox.required_body_contract)
-        # The documents reconciliation (spec 11 4.9.1): the pass under way
+        # The documents reconciliation: the pass under way
         # and the figures of the last one.
         stats["reconcile"] = {
             "cursor": outbox.reconcile_cursor,
@@ -241,7 +241,7 @@ def _zodb_items(c: _Collector) -> None:
 
     def read_pair() -> object:
         # Hosts with different lancedb and pylance pairs open the same
-        # tables (spec 03 4.5): logged once by the search, shown here for as
+        # tables: logged once by the search, shown here for as
         # long as it lasts.
         from collective.lancedb.compat import check_installed
         from collective.lancedb.store import read_binding
@@ -450,7 +450,7 @@ def fragments_high(
 
 def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
     """The fragments of the active table and, for a site with a vector
-    record, of its chunks table (spec 08 8.1). ``fragments_high`` when
+    record, of its chunks table. ``fragments_high`` when
     maintenance was missed (see ``fragments_high``)."""
     from collective.lancedb.backend.errors import TableMissing
     from collective.lancedb.backend.records import MaintenancePolicy
@@ -483,7 +483,7 @@ def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
 
 
 def _vector_items(c: _Collector) -> None:
-    """Vector search (spec 09 9.2), read without loading the model.
+    """Vector search, read without loading the model.
 
     The warnings about this host (no extra, no thread count, no model
     directory, a model that failed to load) are shown only while vector

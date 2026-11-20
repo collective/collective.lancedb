@@ -1,4 +1,4 @@
-"""Which rows a search may use: the current body versions (spec 11, R0).
+"""Which rows a search may use: the current body versions.
 
 A row of the documents or the chunks table holds a body together with the
 version that body had, and the contract number of the code that extracted

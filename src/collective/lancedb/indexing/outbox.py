@@ -202,12 +202,12 @@ class OutboxStats:
 class Outbox(Persistent):
     """The work of one site."""
 
-    #: uid -> the current body version (spec 11). None on an outbox made
+    #: uid -> the current body version. None on an outbox made
     #: before the versions existed.
     body_versions: OLBTree | None = None
     #: The site's extraction contract number; raised by upgrade steps only.
     required_body_contract: int = BODY_CONTRACT
-    #: Reconciliation (spec 11 4.9.1): the last catalog uid of the pass
+    #: Reconciliation: the last catalog uid of the pass
     #: under way (None between passes), and the pass's figures.
     reconcile_cursor: str | None = None
     reconcile_started_at: float | None = None
@@ -469,7 +469,8 @@ class Outbox(Persistent):
         of its own; when it collides, abort and try later.
 
         Done jobs lose their keys and their record; dead jobs lose their keys
-        only (their record stays for the status and the W1 rule). Each
+        only (their record stays for the status, until a later write of the
+        uid's body settles it). Each
         record's state is read again here: pending work is never touched.
 
         With ``keys`` (right after a tick), only the jobs of those keys.

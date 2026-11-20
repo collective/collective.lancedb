@@ -53,7 +53,7 @@ MAX_TEXT_LENGTH = 1_000
 #: The leading characters of the body searched for a snippet.
 SNIPPET_BODY_LIMIT = 200_000
 MODES = ("keyword", "vector", "hybrid")
-#: Modes ranked by vector search (spec 09 8.1).
+#: Modes ranked by vector search.
 VECTOR_MODES = ("vector", "hybrid")
 #: The mode whose search text is a sentence to embed as it is: no syntax.
 PLAIN_TEXT_MODE = "vector"
