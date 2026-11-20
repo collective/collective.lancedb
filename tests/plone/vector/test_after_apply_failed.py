@@ -127,6 +127,36 @@ class Flow:
             )
         return found
 
+    def edit(self, generation: int, body: str) -> DocumentRecord:
+        """Document "a" edited: a new body version first, as the edit's own
+        transaction gives it (spec 11, E0), then its row."""
+        from collective.lancedb.indexing.outbox import get_outbox
+        from collective.lancedb.indexing.versions import new_body_version
+
+        get_outbox(self.site.portal).body_versions["a"] = new_body_version()
+        record: DocumentRecord = self.site.doc("a", generation, body)
+        return record
+
+    def usable(self, *tokens: str) -> dict[str, list[tuple[str, int, int]]]:
+        """The chunks a vector search may use: those of the current body."""
+        from collective.lancedb.security.current import current_versions
+
+        site = self.site
+        current = current_versions(site.portal)
+        page = site.backend.search_vector(
+            site.chunks,
+            Predicate(site.site_id, Tokens(tokens), ANY_TIME),
+            [1.0] + [0.0] * 383,
+            limit=1000,
+        )
+        found: dict[str, list[tuple[str, int, int]]] = {}
+        for hit in page.hits:
+            if current.accepts(hit.uid, hit.body_version, hit.body_contract):
+                found.setdefault(hit.uid, []).append(
+                    (hit.generation, hit.source_start, hit.source_end)
+                )
+        return found
+
     def passages(self) -> list[str]:
         return [
             text
@@ -158,7 +188,7 @@ def assert_b_is_embedded(flow: Flow) -> None:
 def test_failed_hook_keeps_the_body_to_embed(flow: Flow, how: str, when: str) -> None:
     site = flow.site
     flow.block(how)
-    flow.write_with_failing_hook(when, "full", site.doc("a", 2, BODY_B))
+    flow.write_with_failing_hook(when, "full", flow.edit(2, BODY_B))
     # What the hook should have noted is on record, though the hook's own
     # writes were undone.
     assert dict(flow.state.pending) == {"a": 0}
@@ -187,53 +217,53 @@ def test_error_alone_still_gets_the_body_embedded(
     # only the error is reported. Which bodies were written is not known.
     site = flow.site
     flow.block(how)
-    flow.write_with_failing_hook(when, "coarse", site.doc("a", 2, BODY_B))
+    flow.write_with_failing_hook(when, "coarse", flow.edit(2, BODY_B))
     assert len(flow.state.pending) == 0
-    assert flow.state.distrusted and flow.state.missed
-    # An ACL update now: the chunks may stand for an older body, so they
-    # go instead of getting the new ACL and generation.
+    assert flow.state.missed
+    # An ACL update now: whatever happens to the chunks of the older body,
+    # a search uses none of them.
     site.write(FilterUpdate(site.site_id, "a", gen(3), EDITORS))
-    assert "a" not in flow.chunks("Editor")
-    assert "a" not in flow.chunks("Anonymous")
+    assert "a" not in flow.usable("Editor")
+    assert "a" not in flow.usable("Anonymous")
     flow.unblock(how)
     flow.settle()
     assert_b_is_embedded(flow)
-    assert not flow.state.distrusted
+    assert flow.usable("Editor")["a"] == [(gen(3), 0, len(BODY_B))]
 
 
-def test_error_alone_reembeds_even_with_matching_generations(flow: Flow) -> None:
+def test_error_alone_gets_the_lost_body_embedded(flow: Flow) -> None:
     # The probe's very case, without a later ACL update on the document
-    # that was lost: another document's chunks got a new generation while
-    # its body was not embedded. Generations prove nothing after the error.
-    site = flow.site
+    # that was lost: its body was not noted, and nothing else is told.
     flow.block("off")
-    flow.write_with_failing_hook("after", "coarse", site.doc("a", 2, BODY_B))
+    flow.write_with_failing_hook("after", "coarse", flow.edit(2, BODY_B))
+    # Until it is embedded, the older body's chunks are not used.
+    assert "a" not in flow.usable("Anonymous")
     flow.unblock("off")
-    reports = flow.settle()
-    # Everything is embedded again, nothing is skipped as up to date.
-    assert sum(report.done for report in reports) == 2
-    assert sum(report.skipped for report in reports) == 0
+    flow.settle()
     assert BODY_B in flow.passages()
-    assert flow.chunks("Anonymous")["a"] == [(gen(2), 0, len(BODY_B))]
-    assert not flow.state.distrusted
+    assert flow.usable("Anonymous")["a"] == [(gen(2), 0, len(BODY_B))]
     # Trust is back: the next rescan skips what is up to date.
     flow.state.missed = True
     reports = flow.settle()
     assert sum(report.skipped for report in reports) == 2
 
 
-def test_without_any_handler_the_body_is_lost(flow: Flow) -> None:
-    # The defect itself, kept as a control: with neither handler called,
-    # the old chunks pass for the new body's after an ACL update.
+def test_without_any_handler_the_older_body_is_not_used(flow: Flow) -> None:
+    # Neither handler called: the body is not noted, and an ACL update gives
+    # the older body's chunks the new generation. They carry the older
+    # body's version: no search uses them, and the comparison of the chunks
+    # with the documents embeds the present body (spec 11).
     site = flow.site
     flow.block("off")
-    flow.write_with_failing_hook("after", "none", site.doc("a", 2, BODY_B))
+    flow.write_with_failing_hook("after", "none", flow.edit(2, BODY_B))
     site.write(FilterUpdate(site.site_id, "a", gen(3), EDITORS))
+    assert flow.chunks("Editor")["a"] == [(gen(3), 0, len(BODY_A))]
+    assert "a" not in flow.usable("Editor")
     flow.unblock("off")
     flow.state.missed = True
     flow.settle()
-    assert BODY_B not in flow.passages()
-    assert flow.chunks("Editor")["a"] == [(gen(3), 0, len(BODY_A))]
+    assert BODY_B in flow.passages()
+    assert flow.usable("Editor")["a"] == [(gen(3), 0, len(BODY_B))]
 
 
 @pytest.mark.parametrize("when", WHEN)
@@ -257,7 +287,7 @@ def test_failed_hook_with_a_delete_and_an_acl_update(flow: Flow, when: str) -> N
 
 def test_failed_hook_notes_only_what_was_written(flow: Flow) -> None:
     site = flow.site
-    site.write(site.doc("a", 5, BODY_B))
+    site.write(flow.edit(5, BODY_B))
     flow.settle()
     assert len(flow.state.pending) == 0
     # An older write that lost against the row is not a new body, nor is an
@@ -317,7 +347,7 @@ def test_error_alone_restarts_a_scan_that_is_under_way(flow: Flow) -> None:
     site.tick()
     assert (flow.state.state, flow.state.cursor_uid) == ("ready", "a")
     assert flow.state.scanning
-    flow.write_with_failing_hook("after", "coarse", site.doc("a", 2, BODY_B))
+    flow.write_with_failing_hook("after", "coarse", flow.edit(2, BODY_B))
     assert flow.state.missed
     # The scan starts over instead of going on behind "a".
     flow.settle()
