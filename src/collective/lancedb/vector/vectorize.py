@@ -163,9 +163,8 @@ def after_apply_changes(
     for update in batch.filter_updates:
         if update.uid not in written:
             continue
-        if state.is_unreflected(update.uid) or state.distrusted:
-            # Its chunks are vectors of an older body, or may be: after a
-            # lost note nobody knows which bodies were written. They get neither the
+        if state.is_unreflected(update.uid):
+            # Its chunks are vectors of an older body. They get neither the
             # new ACL nor keep the old one: they go, and come back with the
             # document's filters when its body is embedded.
             removed.append(update.uid)
@@ -551,7 +550,7 @@ class _Scan:
             for uid in order
             if uid in single
             and uid not in passed
-            and (state.distrusted or not _whole(single[uid], chunks.get(uid, [])))
+            and not _whole(single[uid], chunks.get(uid, []))
         ]
         keys = [
             (
@@ -1009,8 +1008,10 @@ def mark_missed(
     failed. The tick removes the chunks of a document that is gone and
     writes the others anew with the document's present filters.
 
-    Without them, which bodies were written is unknown: the pending set is
-    marked as incomplete, and every document is embedded again.
+    Without them, which bodies were written is unknown: the chunks are
+    compared with the documents. The chunks of a body written meanwhile
+    carry an older body version: no search uses them, and the comparison
+    embeds the document's present body (spec 11).
 
     Should this raise, nothing has taken over what the batch owes: the
     caller must not commit the batch as done.
@@ -1021,7 +1022,8 @@ def mark_missed(
     name = error if isinstance(error, str) else type(error).__name__
     if batch is None or result is None:
         state.count_failure(name)
-        state.distrust()
+        if state.state != ABSENT:
+            state.missed = True
         return
     mark_missed_changes(state, batch, result, name)
 

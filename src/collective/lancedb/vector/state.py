@@ -46,7 +46,6 @@ def new_record() -> PersistentMapping[str, Any]:
             "truncated_docs": 0,
             "after_apply_failures": 0,
             "last_error": None,
-            "distrusted": False,
             "scanning": False,
         }
     )
@@ -164,13 +163,6 @@ class VectorState:
         return None if value is None else str(value)
 
     @property
-    def distrusted(self) -> bool:
-        """The pending set may be incomplete: bodies were written that
-        nobody could note. Until every document was embedded again, the
-        generation of a document's chunks proves nothing."""
-        return bool(self._record.get("distrusted", False))
-
-    @property
     def scanning(self) -> bool:
         """Whether the scan of the documents is under way: while the table
         is filled (``building``), or while a table that answers is compared
@@ -274,9 +266,6 @@ class VectorState:
         self._set("state", READY)
         self._set("cursor_uid", "")
         self._set_scanning(False)
-        if self.distrusted:
-            # Every document was looked at without trusting its generation.
-            self._record["distrusted"] = False
 
     def schedule_reset(self) -> None:
         """A rebuild was accepted: the table is to be emptied and filled again.
@@ -325,15 +314,11 @@ class VectorState:
 
         A table that answers keeps answering while it is compared: chunks
         of an older body are told apart by their body version (spec 11).
-        While the pending set is not trusted, the table is filled again as
-        if from empty. Pending and failed uids stay as they are.
+        Pending and failed uids stay as they are.
         """
         if not self.missed or self.state == ABSENT:
             return False
-        if self.distrusted:
-            self._set("state", BUILDING)
-            self._set_scanning(False)
-        elif self.state == READY:
+        if self.state == READY:
             self._set_scanning(True)
         self._set("cursor_uid", "")
         self.missed = False
@@ -351,16 +336,3 @@ class VectorState:
     def count_failure(self, error: str) -> None:
         self._record["after_apply_failures"] = self.after_apply_failures + 1
         self._set("last_error", error)
-
-    def distrust(self) -> None:
-        """Bodies were written that nobody could note as pending.
-
-        Nothing happens for a site without chunks. Otherwise every document
-        is embedded again, from the first: a scan that is under way does
-        not count, it trusted the generations so far.
-        """
-        if self.state == ABSENT:
-            return
-        if not self.distrusted:
-            self._record["distrusted"] = True
-        self.missed = True

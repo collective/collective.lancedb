@@ -25,7 +25,6 @@ VECTOR_WARNINGS = {
     "vectorize_failed",
     "vector_missed",
     "vector_backlog_stalled",
-    "vector_reembedding",
 }
 
 
@@ -254,18 +253,3 @@ def test_search_reason_never_loads_the_model(
     ensure_record(site)
     collect(site)
     assert seen and all(not kwargs.get("load") for kwargs in seen)
-
-
-def test_distrusted_record_says_every_document_is_embedded_again(
-    site: Any, host: dict[str, Any]
-) -> None:
-    record = ensure_record(site)
-    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
-    collector = collect(site)
-    assert collector.values["vector"]["distrusted"] is False
-    assert "vector_reembedding" not in collector.warnings
-    record.distrust()
-    collector = collect(site)
-    assert collector.values["vector"]["distrusted"] is True
-    # Shown whatever the setting: it is what the record says.
-    assert "vector_reembedding" in collector.warnings
