@@ -22,6 +22,7 @@ from typing import Any
 
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.indexing.versions import contract_behind
 from collective.lancedb.maintenance import manifest
 from collective.lancedb.maintenance import requests
 
@@ -33,6 +34,7 @@ WARNINGS: frozenset[str] = frozenset(
         "rebuild_needed",
         "schema_mismatch",
         "writes_held",
+        "contract_behind",
         "rebuild_failed",
         "orphan_tables",
         "unverified_pair",
@@ -211,6 +213,11 @@ def _zodb_items(c: _Collector) -> None:
         stats["rows_distrusted"] = outbox.rows_distrusted_at is not None
         if stats["rows_distrusted"]:
             c.warn("rows_distrusted")
+        # The site requires a newer extraction contract than this code's:
+        # workers of this code leave it alone (spec 11 4.8).
+        stats["required_body_contract"] = int(outbox.required_body_contract)
+        if contract_behind(outbox):
+            c.warn("contract_behind")
         return stats
 
     def read_index_type() -> object:

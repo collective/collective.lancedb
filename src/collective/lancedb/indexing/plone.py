@@ -9,6 +9,7 @@ on who triggered the work.
 from __future__ import annotations
 
 import importlib
+import logging
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -28,6 +29,7 @@ from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.indexing import versions
 from collective.lancedb.indexing.lease import KeepAlive
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
@@ -35,13 +37,15 @@ from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.indexing.upkeep import UpkeepSettings
-from collective.lancedb.indexing.versions import BODY_CONTRACT
+from collective.lancedb.indexing.versions import contract_behind
 from collective.lancedb.indexing.versions import new_body_version
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
 if TYPE_CHECKING:
     from collective.lancedb.indexing.worker import AfterCommitResult
+
+logger = logging.getLogger(__name__)
 
 #: Raise when extract_document reads other fields or builds values in
 #: another way; the manifest records it.
@@ -178,7 +182,7 @@ def extract_document(
         body=_text(_value(wrapper, "SearchableText")),
         filters=extract_filter_columns(obj, catalog),
         body_version=body_version,
-        body_contract=BODY_CONTRACT,
+        body_contract=versions.BODY_CONTRACT,
     )
 
 
@@ -453,16 +457,42 @@ class PloneSiteSource:
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
+        #: Sites left out for a newer contract, logged once each.
+        self._behind: set[str] = set()
 
     def site_ids(self, connection: Any) -> list[str]:
+        """The sites this worker works on.
+
+        A site whose extraction contract is newer than this code's is left
+        out altogether: no write, no reset, no request and no upkeep there,
+        so that this code never extracts by a contract the site has left
+        (spec 11 4.8). A worker with the current code does the work.
+        """
         from Products.CMFCore.interfaces import ISiteRoot
 
         app = connection.root()["Application"]
-        return sorted(
-            site_id_of(obj)
-            for obj in app.objectValues()
-            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None
-        )
+        found = []
+        for obj in app.objectValues():
+            if not ISiteRoot.providedBy(obj):
+                continue
+            outbox = get_outbox(obj)
+            if outbox is None:
+                continue
+            site_id = site_id_of(obj)
+            if contract_behind(outbox):
+                if site_id not in self._behind:
+                    self._behind.add(site_id)
+                    logger.warning(
+                        "the site %s requires extraction contract %s; this "
+                        "code has %s: the site is left to a newer worker",
+                        site_id,
+                        outbox.required_body_contract,
+                        versions.BODY_CONTRACT,
+                    )
+                continue
+            self._behind.discard(site_id)
+            found.append(site_id)
+        return sorted(found)
 
     @contextmanager
     def open(self, connection: Any, site_id: str) -> Iterator[PloneSession]:
