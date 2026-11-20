@@ -208,10 +208,11 @@ is never loaded by the page):
 | `search_reason` | What a vector search would answer, if it cannot answer. A model that this process has not loaded yet shows as `embedding_unavailable` here; a search loads it. |
 | `model_id` | The configured model. |
 | `record` | Whether the site has its record of the vectors (made at install). |
-| `state` | `absent` (never turned on), `building` (embedding or comparing every document), `ready`. |
+| `state` | `absent` (never turned on), `building` (embedding every document into an empty table), `ready`. |
 | `contract`, `contract_check` | The record of the vectors in the table (model, dimension), and `model_mismatch` when they do not fit the configured model. |
 | `reset_pending` | Building the vectors again was asked and the table is not emptied yet. |
 | `cursor` | Whether a pass over every document is under way. |
+| `scanning` | Whether the vectors are being embedded or compared with every document. While `state` is `ready`, vector and hybrid searches answer meanwhile. |
 | `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
@@ -252,10 +253,10 @@ failure there does not stop the keyword index; it is counted in
   differ are embedded again. The same pass removes the vectors of
   documents that are gone, so those of a deleted document do not stay.
   Until then they are never shown, since the document is gone.
-  Should removing them keep failing, the pass does not end: `vector.state`
-  stays `building`, `vector.after_apply_failures` keeps growing, and vector
-  and hybrid searches answer `chunks_not_built`. `vector.last_error` names
-  the error; if it does not go away, **Build the vectors again**.
+  Should removing them keep failing, the pass does not end:
+  `vector.scanning` stays true and `vector.after_apply_failures` keeps
+  growing; vector and hybrid searches go on answering. `vector.last_error`
+  names the error; if it does not go away, **Build the vectors again**.
 - **The step itself failed.** Its notes are undone, and the documents of
   that write wait to be embedded instead (`vector.pending`), the deleted
   and the re-permitted ones included: the worker removes the vectors of
@@ -297,8 +298,8 @@ again, it embeds the documents that waited, without starting over.
   documents again: the build's end deletes the rows of documents the
   catalog no longer has, and the comparison removes their vectors, also
   when the write that deleted them was interrupted. Vector and hybrid
-  searches answer `chunks_not_built` (`503`) until it is over; documents
-  whose vectors match are not embedded again. For 60,000 documents that is
+  searches go on answering meanwhile; documents whose vectors match are
+  not embedded again. For 60,000 documents that is
   about 120 rounds of the worker (500 documents each). How long a round
   takes was not measured; measure it when vector search is first set up.
 - **A rebuild of the documents table** (see
@@ -307,29 +308,26 @@ again, it embeds the documents that waited, without starting over.
   document is embedded again.
 - **Going back to the previous table** gives the site rows older than the
   vectors. The chunks are then compared with every document again
-  (`vector.missed`, then `vector.state` is `building`):
-  - **vector and hybrid searches answer `503` with `chunks_not_built` until
-    the comparison is done.** Keyword search is not paused.
-  - The pause does not begin with going back itself. It begins when a
-    worker that can embed (extra installed, vector search on, thread count
-    set, model loaded) has noticed the change and recorded the start of
-    the comparison. Until then, and for as long as no such worker runs,
-    vector and hybrid searches go on answering from the vectors as they
-    are.
+  (`vector.missed`, then `vector.scanning`):
+  - Vector and hybrid searches go on answering meanwhile
+    (`vector.state` stays `ready`). Vectors made from a body other than
+    the document's present one are not used.
+  - The comparison begins when a worker that can embed (extra installed,
+    vector search on, thread count set, model loaded) has noticed the
+    change.
   - How long: the worker compares 500 documents per round, and embeds
     again only the documents whose rows differ from their chunks (at most
-    8 per round, fewer when they are long). The pause is therefore about
-    the number of documents divided by 500 rounds, plus the rounds needed
-    to embed the documents edited since the switch. Seconds per round
-    were not measured.
+    8 per round, fewer when they are long). The comparison therefore
+    takes about the number of documents divided by 500 rounds, plus the
+    rounds needed to embed the documents edited since the switch. Seconds
+    per round were not measured.
   - No snippet is shown until **Index every document again** has ended
     (the warning `rows_distrusted`; the vectors being compared again do
     not end it).
-  - **Run Index every document again only after `vector.state` is `ready`
-    again.** It writes every document, and each written document waits to
-    be embedded; started during the comparison, it makes every document
-    be embedded again before vector search answers, and the pause lasts
-    much longer. Until it has run, keyword search answers from the table
+  - **Run Index every document again only after `vector.scanning` is
+    false again.** It writes every document, and each written document
+    waits to be embedded; started during the comparison, it makes every
+    document be embedded again, and the comparison lasts much longer. Until it has run, keyword search answers from the table
     taken back, without the edits made since the switch.
 - **A writer host that stopped abruptly** may lose its last writes; the
   same comparison runs then.

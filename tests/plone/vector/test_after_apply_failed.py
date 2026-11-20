@@ -315,14 +315,15 @@ def test_error_alone_restarts_a_scan_that_is_under_way(flow: Flow) -> None:
     site.monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
     flow.state.missed = True
     site.tick()
-    assert (flow.state.state, flow.state.cursor_uid) == ("building", "a")
+    assert (flow.state.state, flow.state.cursor_uid) == ("ready", "a")
+    assert flow.state.scanning
     flow.write_with_failing_hook("after", "coarse", site.doc("a", 2, BODY_B))
     assert flow.state.missed
     # The scan starts over instead of going on behind "a".
     flow.settle()
     assert BODY_B in flow.passages()
     assert flow.chunks("Anonymous")["a"] == [(gen(2), 0, len(BODY_B))]
-    assert flow.state.state == "ready"
+    assert (flow.state.state, flow.state.scanning) == ("ready", False)
     assert not flow.state.distrusted
 
 

@@ -70,7 +70,7 @@ def test_orphans_before_between_and_after_the_documents_go(
     orphan(world, "a", "d", "f", "h", "z")
     reports = rescan(world)
     assert world.chunk_counts() == {"c": 1, "e": 1, "g": 1, "i": 1}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
     # Nothing was embedded for it, and the removed rows are reported.
     assert world.embedded_texts() == []
     assert sum(sum(r.written.values()) for r in reports) == 5
@@ -81,7 +81,7 @@ def test_orphans_go_when_no_document_is_left(world: World) -> None:
     world.backend.delete_rows(world.documents, ["a", "b"])
     rescan(world)
     assert world.chunk_counts() == {}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_rescan_without_orphans_writes_nothing(world: World) -> None:
@@ -123,12 +123,12 @@ def test_orphans_are_not_removed_without_the_lease(world: World) -> None:
     report = world.tick()
     assert world.chunk_counts() == {"a": 1, "b": 1, "x": 1}
     # The scan did not pass them: it is not over.
-    assert world.state.state == "building"
+    assert (world.state.state, world.state.scanning) == ("ready", True)
     assert not report.cursor_moved and not report.written
     world.lease = True
     world.run()
     assert world.chunk_counts() == {"a": 1, "b": 1}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_orphans_are_not_removed_when_the_keepalive_is_lost(world: World) -> None:
@@ -138,7 +138,7 @@ def test_orphans_are_not_removed_when_the_keepalive_is_lost(world: World) -> Non
     world.state.missed = True
     world.tick()
     assert world.chunk_counts() == {"a": 1, "x": 1}
-    assert world.state.state == "building"
+    assert (world.state.state, world.state.scanning) == ("ready", True)
     assert world.keepalives == 1
 
 
@@ -154,7 +154,7 @@ def test_failed_removal_keeps_the_scan_open(world: World) -> None:
     world.state.missed = True
     failures = world.state.after_apply_failures
     world.tick()
-    assert world.state.state == "building"
+    assert (world.state.state, world.state.scanning) == ("ready", True)
     assert world.state.last_error == "RuntimeError"
     assert world.state.after_apply_failures == failures + 1
     # A tick that only failed again is no progress: the worker waits.
@@ -166,7 +166,7 @@ def test_failed_removal_keeps_the_scan_open(world: World) -> None:
     world.backend.delete_chunks = real  # type: ignore[method-assign]
     world.run()
     assert world.chunk_counts() == {"a": 1, "b": 1}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_many_orphans_are_removed_over_several_ticks(
@@ -187,11 +187,11 @@ def test_many_orphans_are_removed_over_several_ticks(
     first = world.tick()
     # One write of a bounded size per tick; the worker goes on at once.
     assert deletes == [["v", "w"]]
-    assert first.progressed and world.state.state == "building"
+    assert first.progressed and world.state.scanning
     world.run()
     assert deletes == [["v", "w"], ["x", "y"], ["z"]]
     assert world.chunk_counts() == {"a": 1}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_orphan_that_was_waiting_is_forgotten(world: World) -> None:
@@ -225,7 +225,7 @@ def test_reading_for_orphans_is_bounded_and_still_finds_all(
     world.run()
     assert set(limits) == {2}
     assert world.chunk_counts() == {"a": 1}
-    assert world.state.state == "ready"
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_cursor_waits_until_a_read_finds_no_orphan(world: World) -> None:
@@ -237,6 +237,6 @@ def test_cursor_waits_until_a_read_finds_no_orphan(world: World) -> None:
     # same stretch is read once more before the scan is over.
     assert world.chunk_counts() == {"a": 1, "b": 1}
     assert first.progressed and not first.cursor_moved
-    assert world.state.state == "building"
+    assert (world.state.state, world.state.scanning) == ("ready", True)
     second = world.tick()
-    assert second.cursor_moved and world.state.state == "ready"
+    assert second.cursor_moved and not world.state.scanning

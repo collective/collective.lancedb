@@ -322,11 +322,10 @@ def test_real_conflict_on_the_vector_record_aborts_the_tick_and_is_redone(
 
 
 @pytest.mark.lancedb
-def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
+def test_vector_search_answers_while_the_rescan_runs(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from collective.lancedb import reasons
     from collective.lancedb.vector import service
 
     model = FakeEmbeddingProvider(
@@ -367,14 +366,17 @@ def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
     monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
     world.worker.tick()
     transaction.begin()
-    assert state_of(world.portal).state == "building"
-    assert service.search_unavailable_reason(world.portal) == reasons.CHUNKS_NOT_BUILT
+    # Spec 11, M4-7: the comparison does not take the table away.
+    state = state_of(world.portal)
+    assert (state.state, state.scanning) == ("ready", True)
+    assert service.search_unavailable_reason(world.portal) is None
     assert world.search("charlie") == ["charlie"]  # keyword search answers
     for _ in range(40):
         if not world.worker.tick():
             break
     transaction.begin()
-    assert state_of(world.portal).state == "ready"
+    state = state_of(world.portal)
+    assert (state.state, state.scanning) == ("ready", False)
     assert service.search_unavailable_reason(world.portal) is None
 
 

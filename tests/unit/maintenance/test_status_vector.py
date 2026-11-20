@@ -191,6 +191,7 @@ def test_counts_and_flags_of_the_record(site: Any, host: dict[str, Any]) -> None
     assert shown["pending"] == 2
     assert shown["failed"] == 1
     assert shown["cursor"] is True
+    assert shown["scanning"] is True
     assert shown["missed"] is True
     assert shown["contract_check"] is None
     assert {"vectorize_failed", "vector_missed"} <= vector_warnings(collector)

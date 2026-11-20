@@ -169,13 +169,30 @@ def test_vector_mode_takes_a_text_with_negation_as_a_sentence(
 
 
 def test_building_table_gives_chunks_not_built(searching: Searching) -> None:
+    # A table filled again from empty does not answer (here: the pending
+    # set is not trusted).
     state = state_of(searching.site.portal)
     assert state is not None
-    state.missed = True
+    state.distrust()
     state.restart_if_missed()
     with pytest.raises(SearchUnavailable) as refused:
         searching.search("search", "vector")
     assert refused.value.reason == reasons.CHUNKS_NOT_BUILT
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_a_table_being_compared_keeps_answering(
+    searching: Searching, mode: str
+) -> None:
+    # Spec 11, M4-7: comparing the chunks with the documents does not take
+    # the table away.
+    state = state_of(searching.site.portal)
+    assert state is not None
+    state.missed = True
+    assert state.restart_if_missed()
+    assert state.scanning
+    ranked = searching.search("search", mode)
+    assert set(searching.found(ranked)) == set(BODIES)
 
 
 def test_missing_chunks_table_is_a_reason_not_an_empty_answer(
