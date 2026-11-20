@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import gettempdir
 
 import pytest
+from tests.versions import EVERY_UID
 
 from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
@@ -154,7 +155,7 @@ def test_private_document_is_stopped_by_the_prefilter(site: Site, entry: Entry) 
     (table, predicate, node) = site.backend.match_calls[-1]
     assert predicate.acl == Tokens(("Anonymous",))
     # Stage one itself dropped it: the backend's answer to that call.
-    answer = site.backend.match_uids(table, predicate, node)
+    answer = site.backend.match_uids(table, predicate, node, current=EVERY_UID)
     assert site.uids["private"] not in answer.ranks
 
 

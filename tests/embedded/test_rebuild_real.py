@@ -14,6 +14,8 @@ import lancedb
 import pyarrow as pa
 import pytest
 from OFS.Folder import Folder
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 from zope.annotation.attribute import AttributeAnnotations
 from zope.annotation.interfaces import IAttributeAnnotatable
 from zope.component import provideAdapter
@@ -39,6 +41,7 @@ from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
 from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.maintenance import manifest
 from collective.lancedb.maintenance import rebuild
 from collective.lancedb.site import site_id_of
@@ -84,6 +87,8 @@ def record(site: Any, uid: str, body: str) -> DocumentRecord:
         description=None,
         body=body,
         filters=FilterColumns(("Anonymous",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
 
 
@@ -101,7 +106,7 @@ def run_rebuild(site: Any, backend: Any, state: Any) -> rebuild.RebuildProgress:
 def matches(backend: Any, site: Any, name: Any, text: str) -> set[str]:
     node = parse_catalog_text(text).node
     predicate = Predicate(site_id=site_id_of(site), acl=UNRESTRICTED, dates=ANY_TIME)
-    return set(backend.match_uids(name, predicate, node).ranks)
+    return set(backend.match_uids(name, predicate, node, current=EVERY_UID).ranks)
 
 
 def stemming_plan() -> tuple[Any, ...]:

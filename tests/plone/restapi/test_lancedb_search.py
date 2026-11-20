@@ -9,6 +9,7 @@ from urllib.parse import quote
 import pytest
 import transaction
 from DateTime import DateTime
+from tests.versions import stamped
 
 from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
@@ -121,6 +122,9 @@ def test_expired_document(site: Site) -> None:
     doc = site.portal["pub2"]
     doc.setExpirationDate(DateTime() - 1)
     doc.reindexObject()
+    transaction.commit()
+    # The reindex gave a new body version: the row is written again.
+    site.write_row("pub2")
     transaction.commit()
     site.match("pub2")
     assert ids(get(site, "q=kumquat")) == []
@@ -389,6 +393,7 @@ def test_xss_text_stays_plain(site: Site) -> None:
         '<script>alert("x")</script> kumquat',
         FilterColumns(site.acl_of("pub2"), None, None),
     )
+    record = stamped(site.portal, record)
     site.backend.apply(
         site.table, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
     )

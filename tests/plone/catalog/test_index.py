@@ -312,6 +312,10 @@ def test_two_sites_read_their_own_tables(lance: Lance, integration: Any) -> None
     catalog.delIndex("SearchableText")
     catalog.addIndex("SearchableText", LanceTextIndex("SearchableText"))
     set_marker(other, READY, table_created=True)
+    # The site's body versions: without them no row could be used.
+    from collective.lancedb.indexing.outbox import ensure_outbox
+
+    ensure_outbox(other)
     lance.entrance.backend.ensure_table(active_table(other))
     lance.portal.portal_catalog.searchResults(SearchableText="kumquat")
     catalog.searchResults(SearchableText="kumquat")

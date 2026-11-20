@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -24,6 +26,7 @@ from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.text.syntax import parse_catalog_text
 
 SITE = "/site"
@@ -38,7 +41,9 @@ def roles(*names: str) -> FilterColumns:
 
 def matches(backend: EmbeddedBackend, *tokens: str) -> set[str]:
     predicate = Predicate(SITE, Tokens(tokens), ANY_TIME)
-    found = backend.match_uids(TABLE, predicate, parse_catalog_text("research").node)
+    found = backend.match_uids(
+        TABLE, predicate, parse_catalog_text("research").node, current=EVERY_UID
+    )
     return set(found.ranks)
 
 
@@ -60,6 +65,8 @@ def backend(tmp_path: Path) -> EmbeddedBackend:
             None,
             "research notes",
             roles("Anonymous"),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
         for uid in UIDS
     )

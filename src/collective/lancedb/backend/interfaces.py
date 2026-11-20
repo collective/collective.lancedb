@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from collective.lancedb.backend.records import UidPage
     from collective.lancedb.backend.records import VectorPage
     from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.security.current import CurrentVersions
     from collective.lancedb.text.ast import TextQuery
     from collective.lancedb.text.fulltext import FullTextResult
 
@@ -102,9 +103,13 @@ class LanceBackend(Protocol):
         predicate: Predicate,
         node: TextQuery,
         *,
+        current: CurrentVersions,
         deadline: float | None = None,
     ) -> FullTextResult:
         """Every row that matches ``node`` and ``predicate``, with its rank.
+
+        Only rows that ``current`` accepts are matched, each checked before
+        the rows of one uid are merged (spec 11, R0).
 
         The result is complete, or says why not (``incomplete``,
         ``lance_timeout``); a partial set is never returned. ``deadline`` is

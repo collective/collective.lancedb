@@ -146,6 +146,9 @@ def test_weighted_intersection_with_other_scored_index(lance: Lance) -> None:
     lance.portal["d1"].reindexObject()
     lance.portal["d2"].title = "zebra"
     lance.portal["d2"].reindexObject()
+    # The edits gave new body versions: the rows are written again.
+    for uid in uids[1:]:
+        lance.write_row(uid)
     lance.match(uids[0], uids[1])
     assert lance.search(SearchableText="kumquat", Title="zebra") == ["d1"]
 

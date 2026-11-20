@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.versions import EVERY_UID
 
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -36,7 +37,9 @@ def predicate(
 
 
 def matched(harness: Any, predicate: Predicate) -> set[str]:
-    result = harness.backend.match_uids(harness.table, predicate, NODE)
+    result = harness.backend.match_uids(
+        harness.table, predicate, NODE, current=EVERY_UID
+    )
     assert result.complete
     return set(result.ranks)
 
@@ -98,9 +101,11 @@ def test_match_uids_sees_acl_change_before_maintain(harness: Any) -> None:
 def test_match_uids_on_missing_table_raises_table_missing(harness: Any) -> None:
     missing = documents_table_name("/sites/Missing-Site")
     with pytest.raises(TableMissing):
-        harness.backend.match_uids(missing, predicate(harness), NODE)
+        harness.backend.match_uids(missing, predicate(harness), NODE, current=EVERY_UID)
     # An existing table without matches is an empty, complete result.
-    result = harness.backend.match_uids(harness.table, predicate(harness), NODE)
+    result = harness.backend.match_uids(
+        harness.table, predicate(harness), NODE, current=EVERY_UID
+    )
     assert result.complete
     assert result.ranks == {}
 
@@ -108,7 +113,9 @@ def test_match_uids_on_missing_table_raises_table_missing(harness: Any) -> None:
 def test_match_uids_returns_ranks_from_one(harness: Any) -> None:
     harness.write(*(harness.record(f"u{i}", body=body(i)) for i in range(5)))
     harness.script_matches(*(f"u{i}" for i in range(5)))
-    result = harness.backend.match_uids(harness.table, predicate(harness), NODE)
+    result = harness.backend.match_uids(
+        harness.table, predicate(harness), NODE, current=EVERY_UID
+    )
     assert result.complete
     assert sorted(result.ranks) == [f"u{i}" for i in range(5)]
     assert sorted(result.ranks.values()) == [1, 2, 3, 4, 5]
@@ -118,7 +125,9 @@ def test_match_uids_returns_a_duplicated_uid_once(harness: Any) -> None:
     harness.write(harness.record("u1", body=body()))
     harness.add_raw_duplicate(harness.record("u1", body=body()))
     harness.script_matches("u1")
-    result = harness.backend.match_uids(harness.table, predicate(harness), NODE)
+    result = harness.backend.match_uids(
+        harness.table, predicate(harness), NODE, current=EVERY_UID
+    )
     assert result.ranks == {"u1": 1}
 
 
@@ -126,7 +135,11 @@ def test_match_uids_on_the_reader_matches_the_writer(harness: Any) -> None:
     harness.write(harness.record("u1", body=body()), harness.record("u2", body=body()))
     harness.script_matches("u1", "u2")
     reader = harness.reader()
-    assert set(reader.match_uids(harness.table, predicate(harness), NODE).ranks) == {
+    assert set(
+        reader.match_uids(
+            harness.table, predicate(harness), NODE, current=EVERY_UID
+        ).ranks
+    ) == {
         "u1",
         "u2",
     }

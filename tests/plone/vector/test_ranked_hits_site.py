@@ -48,6 +48,11 @@ class Searching:
             for name in BODIES
         }
         self.names = {uid: name for name, uid in self.uids.items()}
+        # The creations' body versions are set when the index queue is
+        # processed: before the rows that carry them are written.
+        from Products.CMFCore.indexing import processQueue
+
+        processQueue()
         site.setting("vector_enabled", True)
         site.write(
             *(site.doc(self.uids[name], 1, body) for name, body in BODIES.items())

@@ -40,6 +40,11 @@ def related(site: Site) -> Site:
         source=portal["pub3"], target=portal["pub4"], relationship="relatedItems"
     )
     transaction.commit()
+    # A relation reindexes its source, which gives it a new body version:
+    # its row is written again, as the worker would.
+    for name in ("pub0", "pub3"):
+        site.write_row(name)
+    transaction.commit()
     return site
 
 

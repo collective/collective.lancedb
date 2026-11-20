@@ -82,6 +82,7 @@ from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -561,6 +562,7 @@ class EmbeddedBackend:
         predicate: Predicate,
         node: TextQuery,
         *,
+        current: CurrentVersions,
         deadline: float | None = None,
     ) -> FullTextResult:
         if not isinstance(node, Term | Phrase | Not | All | AnyOf):
@@ -572,7 +574,9 @@ class EmbeddedBackend:
         return self._read(
             table,
             lambda handle: enumerate_full_text(
-                node, source=LanceFullTextSource(handle, predicate), deadline=deadline
+                node,
+                source=LanceFullTextSource(handle, predicate, current),
+                deadline=deadline,
             ),
         )
 

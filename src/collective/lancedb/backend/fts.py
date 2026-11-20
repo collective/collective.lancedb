@@ -17,6 +17,7 @@ from typing import Any
 
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import compile_predicate
+from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import Leaf
 from collective.lancedb.text.ast import Phrase
 from collective.lancedb.text.fulltext import LeafCall
@@ -41,9 +42,16 @@ NGRAM_COLUMNS: tuple[str, ...] = ("title_ng", "description_ng")
 #: The ICU columns share their tokenizer settings; any of them tokenizes.
 TOKENIZE_COLUMN = "body_icu"
 #: What the row stage reads: never the body.
-ROW_STAGE_COLUMNS: tuple[str, ...] = ("uid", "title_ng", "description_ng")
-#: What a full-text call reads (LanceDB adds ``_score``).
-MATCH_COLUMNS: tuple[str, ...] = ("uid",)
+ROW_STAGE_COLUMNS: tuple[str, ...] = (
+    "uid",
+    "title_ng",
+    "description_ng",
+    "body_version",
+    "body_contract",
+)
+#: What a full-text call reads (LanceDB adds ``_score``). The version
+#: columns are checked row by row, before rows of one uid are merged.
+MATCH_COLUMNS: tuple[str, ...] = ("uid", "body_version", "body_contract")
 
 
 def icu_query(leaf: Leaf, tokens: int) -> Any:
@@ -101,9 +109,12 @@ def ngram_query(leaf: Leaf) -> Any:
 class LanceFullTextSource:
     """``FullTextSource`` on one table handle, for one predicate."""
 
-    def __init__(self, handle: Any, predicate: Predicate) -> None:
+    def __init__(
+        self, handle: Any, predicate: Predicate, current: CurrentVersions
+    ) -> None:
         self._handle = handle
         self._predicate = predicate
+        self._current = current
         self._where = compile_predicate(predicate)
         self.limit = int(handle.count_rows()) + 1
 
@@ -117,9 +128,18 @@ class LanceFullTextSource:
                 .to_arrow()
             )
             scores: dict[str, float] = {}
-            for uid, score in zip(
-                result["uid"].to_pylist(), result["_score"].to_pylist(), strict=True
+            accepts = self._current.accepts
+            for uid, score, version, contract in zip(
+                result["uid"].to_pylist(),
+                result["_score"].to_pylist(),
+                result["body_version"].to_pylist(),
+                result["body_contract"].to_pylist(),
+                strict=True,
             ):
+                # A row of another body than the current one is no match
+                # (spec 11, R0), checked before the rows of a uid merge.
+                if not accepts(uid, version, contract):
+                    continue
                 # A duplicated uid is returned once, with its best score.
                 if uid not in scores or score > scores[uid]:
                     scores[uid] = float(score)
@@ -149,7 +169,9 @@ class LanceFullTextSource:
             .limit(None)
             .to_list()
         )
+        accepts = self._current.accepts
         return [
             (row["uid"], (row["title_ng"] or "", row["description_ng"] or ""))
             for row in rows
+            if accepts(row["uid"], row["body_version"], row["body_contract"])
         ]
