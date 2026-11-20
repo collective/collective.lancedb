@@ -13,7 +13,7 @@ It lists, for the process that served the page:
 |---|---|
 | `worker` | This process's role and, in a writer, its worker: whether it runs and holds the lease, why it does not write (`blocked_reason`), the check of the LanceDB directory (`store`), the lancedb and pylance versions (`compat`), counters of conflicts, slow writes and skipped jobs, the last duplicate scan. `writer_id` holds the host name. |
 | `lease` | Who holds the lease, and until when. |
-| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. |
+| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. `required_body_contract` is the site's extraction contract (see [After upgrading the add-on](#after-upgrading-the-add-on)). `reconcile` is the periodic reconciliation: where the pass under way stands, and the figures of the last pass (`documents` looked at, `queued` for writing again, `cut_ranges` written again whole, and rough counts of rows and versions beyond the catalog). |
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
@@ -76,6 +76,22 @@ Open the status page and look at the warnings `rebuild_needed`,
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
 `CHANGES.md` says which versions need the table to be built again.
+
+Some upgrades change what the extracted text may hold (a field no longer
+indexed, a stricter masking): the text extracted by the older code must
+not be used any more. Such an upgrade raises the extraction contract, in
+an upgrade step. Deploy it in this order:
+
+1. Install the new code in **every** process (writers and readers).
+2. Run the upgrade step and commit it. From then on, searches use no row
+   extracted under the older contract, and the worker writes the
+   documents again; until it has, they are out of the search.
+3. Let users back in.
+
+The site's contract is never lowered. After step 2, a process still
+running the older code writes nothing for the site, uses only rows of the
+newer contract, and shows the warning `contract_behind`. Going back to
+the older code before step 2 brings the older rows back into the search.
 
 ## Maintenance actions
 
@@ -503,6 +519,16 @@ directory, therefore needs the directory to be bound again: the status
 page's action **Bind a new store** (every index is built again) or, when
 the directory's tables are the right ones, **Adopt the directory** (see
 [zeo.md](zeo.md) for which one and when).
+
+## Periodic reconciliation
+
+The worker compares, by itself, the rows of the table with the catalog and
+with the documents' body versions: a range of 200 catalog entries per
+tick, one pass after another, an hour apart. A document whose row is
+missing or carries another body version is queued to be written again;
+documents with work waiting or a failed job are left alone. A pass over
+100,000 documents takes about 500 ticks. It needs no action; the figures
+of the last pass are on the status page (`outbox.reconcile`).
 
 ## Duplicated rows
 
