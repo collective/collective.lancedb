@@ -179,9 +179,11 @@ and the others of [reasons.md](reasons.md)).
 
 
 A saved document reaches keyword search first. It is found by vector
-search once the worker has embedded it; until then, vector search finds
-it by its previous text, or not at all for a new document. Permission
-changes and deletions reach the vectors without embedding.
+search once the worker has embedded it; until then, vector search does
+not find it: the vectors of its previous text carry an older body
+version, and no search uses them. Permission changes, workflow changes
+and deletions reach the vectors without embedding, and keep the document
+in vector search.
 
 Documents saved while vectors cannot be made (the setting is off, the
 extra is missing, the number of threads is not set) wait. They are
@@ -240,7 +242,7 @@ Warnings about the record are shown whenever the site has one:
 | Warning | Meaning |
 |---|---|
 | `vectorize_failed` | Some documents were set aside after failed embeddings: **Retry failed embeddings**. |
-| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again, or all embedded again. |
+| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again. |
 | `vector_backlog_stalled` | Documents wait, but this process cannot embed (vector search is off, or the extra or the thread count is missing). |
 
 ## When keeping the vectors in line fails
@@ -347,12 +349,12 @@ again, it embeds the documents that waited, without starting over.
     replace a document's newer vectors by those of the older text, and
     takes that for a proper write.
 
-  Nothing starts a comparison by itself then: such a document gets its
-  vectors again with its next edit. After an unusual takeover, make sure
-  the earlier writer has stopped, and if in doubt about the vector
-  results, **Build the vectors again**. Texts are never shown from the
-  vectors; a document whose vectors are of an older text may still be
-  found by that text until then.
+  Vectors of an older text carry an older body version: no search uses
+  them, so such a document is out of vector search, never found by the
+  older text. It gets its vectors again with its next edit, or when the
+  periodic reconciliation asks for a comparison at the end of its pass.
+  After an unusual takeover, make sure the earlier writer has stopped;
+  **Build the vectors again** brings every document back at once.
 
 ## Memory and threads
 

@@ -543,8 +543,8 @@ class _Scan:
         # Such a uid is passed over; the pending set, a retry or its next
         # edit takes care of it.
         passed = {uid for uid in order if state.is_unreflected(uid)}
-        # While the pending set is not trusted, the chunks are not either:
-        # every document is embedded again.
+        # The others are embedded again when their chunks do not form the
+        # whole set of their row (body version, contract, generation).
         candidates = [
             uid
             for uid in order
