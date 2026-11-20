@@ -6,7 +6,7 @@ leaves the ZODB; Plone's search entry points (the search page, live search,
 collections, the REST `@search` service, add-ons calling the catalog) keep
 working through the index.
 
-**Alpha.** Read the notes below before trying it on a real site.
+**Beta.** Read the notes below before trying it on a real site.
 
 ## What it replaces, and what it does not
 
@@ -39,20 +39,20 @@ lancedb and pylance versions checked together (see
 ## Install
 
 ```
-pip install collective.lancedb==1.0.0a1 -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install collective.lancedb==1.0.0b1 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 Then activate the add-on in Site Setup. **Right after the install, every
 full-text search returns no results until the first build has finished**; the
 search says why (`not_built`). See [docs/install.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/install.md).
 
-## Alpha notes
+## Beta notes
 
-- A new alpha version may need the table to be built again. `CHANGES.md`
+- A new beta version may need the table to be built again. `CHANGES.md`
   says so when it does, and the status page shows `rebuild_needed` or
   `schema_mismatch`.
 - Reasons, the shape of REST responses and the names of settings may change
-  during the alpha versions.
+  during the beta versions.
 - Before trying it on a production site, back up the ZODB and read
   [docs/uninstall.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/uninstall.md).
 
