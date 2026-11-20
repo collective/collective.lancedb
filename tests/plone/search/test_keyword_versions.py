@@ -90,3 +90,28 @@ def test_unreadable_versions_show_no_snippet(
     # The match comes from the index; only the text is not shown.
     assert item is not None
     assert item["snippet"] is None
+
+
+def test_a_conflict_in_the_versions_goes_to_the_retry(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ZODB.POSException import ConflictError
+
+    from collective.lancedb.catalog import index
+    from collective.lancedb.security.current import CurrentVersions
+
+    class Conflicting(dict[str, int]):
+        def get(self, key: str, default: Any = None) -> Any:
+            raise ConflictError()
+
+    real = index.current_versions
+
+    def conflicting(site: Any) -> CurrentVersions:
+        return CurrentVersions(versions=Conflicting(), contract=real(site).contract)
+
+    monkeypatch.setattr(index, "current_versions", conflicting)
+    world.script()
+    transaction.begin()
+    with pytest.raises(ConflictError):
+        world.portal.portal_catalog.unrestrictedSearchResults(SearchableText="zebra")

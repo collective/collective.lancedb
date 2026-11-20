@@ -24,6 +24,7 @@ from typing import Any
 from typing import TypeVar
 
 import pyarrow as pa
+from ZODB.POSException import ConflictError
 
 from collective.lancedb.backend.chunks import CHUNK_HIT_COLUMNS
 from collective.lancedb.backend.chunks import CHUNK_KEY
@@ -337,7 +338,9 @@ class EmbeddedBackend:
         handle = self._handle(table)
         try:
             return read(handle)
-        except BackendError:
+        except (BackendError, ConflictError):
+            # A conflict of the ZODB read inside (the current versions of a
+            # search) is the transaction's to retry, not a backend error.
             raise
         except Exception as exc:
             if not is_file_vanished(exc):
@@ -346,6 +349,8 @@ class EmbeddedBackend:
                 ) from exc
         try:
             return read(self._swap(table))
+        except ConflictError:
+            raise
         except Exception as exc:
             raise BackendReadError(
                 f"read of {table} failed after a refresh ({type(exc).__name__})"
