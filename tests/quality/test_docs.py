@@ -51,6 +51,19 @@ def test_local_links_resolve(page: Path) -> None:
         assert (page.parent / target.split("#")[0]).exists(), target
 
 
+def test_readme_links_work_on_pypi() -> None:
+    """PyPI shows the README without the repository: its links are
+    absolute, and those into the repository name files that exist."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    blob = project["project"]["urls"]["Source"] + "/blob/main/"
+    links = LINK.findall((ROOT / "README.md").read_text(encoding="utf-8"))
+    assert links
+    for target in links:
+        assert "://" in target, target
+        if target.startswith(blob):
+            assert (ROOT / target[len(blob) :].split("#")[0]).exists(), target
+
+
 def documented_reasons() -> set[str]:
     return table_names(DOCS / "reasons.md")
 
