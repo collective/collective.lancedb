@@ -74,3 +74,16 @@ class _AnyRow(CurrentVersions):
 
 #: Accepts every row (tests that read what is stored).
 ANY_ROW = _AnyRow(versions={}, contract=BODY_CONTRACT)
+
+
+def body_unsettled(outbox: Any, uids: Iterator[str] | list[str]) -> frozenset[str]:
+    """The uids whose body work has not succeeded: dead body work, or
+    pending upserts or deletes (also those waiting to be retried)."""
+    from collective.lancedb.indexing.outbox import BODY_KINDS
+
+    return frozenset(
+        uid
+        for uid in uids
+        if uid in outbox.dead_by_uid
+        or any(record["kind"] in BODY_KINDS for _, record in outbox._records_of(uid))
+    )

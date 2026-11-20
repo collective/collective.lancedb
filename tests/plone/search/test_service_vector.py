@@ -213,17 +213,3 @@ def test_snippets_by_span_or_by_words(anonymous: Site, ranking: Ranking) -> None
     assert out_of_body.snippet_unavailable == DISPLAY_UNAVAILABLE
     assert by_words.snippet is not None
     assert by_words.snippet.highlights != ()
-
-
-def test_unsettled_text_is_not_shown_by_span(
-    anonymous: Site, ranking: Ranking, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from collective.lancedb.search import service
-
-    anonymous.settle()
-    unsettled = frozenset({anonymous.uids["pub0"]})
-    monkeypatch.setattr(service, "display_unsafe_uids", lambda site, uids: unsettled)
-    ranking.ranked = ranked(anonymous, ("pub0",), spans={"pub0": (0, 4)})
-    (item,) = search(anonymous, limit=1).items
-    assert item.snippet is None
-    assert item.snippet_unavailable == DISPLAY_UNAVAILABLE

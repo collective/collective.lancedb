@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import body_unsettled
 from ZODB.POSException import ConflictError
 
 from collective.lancedb.indexing import outbox as outbox_module
@@ -343,12 +344,12 @@ def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) ->
     assert outbox.count_states()["done"] == 0
     if operation == "requeue":
         assert outbox.count_states()["pending"] == 1
-        assert outbox.body_unsettled(["u1"]) == {"u1"}
+        assert body_unsettled(outbox, ["u1"]) == {"u1"}
     elif operation == "replaced":
         assert outbox.count_states()["dead"] == 1
-        assert outbox.body_unsettled(["u1"]) == {"u1"}
+        assert body_unsettled(outbox, ["u1"]) == {"u1"}
     else:
-        assert outbox.body_unsettled(["u1"]) == frozenset()
+        assert body_unsettled(outbox, ["u1"]) == frozenset()
     check.close()
 
 
