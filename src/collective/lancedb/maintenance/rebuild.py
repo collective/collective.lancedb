@@ -184,8 +184,9 @@ def check_rollback(site: Any) -> None:
     outbox = _outbox(site)
     progress = outbox.build_progress()
     if progress is not None and progress.error is None:
-        # Its rows so far went to the other table, and its end would trust
-        # the rows taken back (spec 08-F2): wait for it, then go back.
+        # Its rows so far went to the other table: the table taken back
+        # would lack them while the build counts them as written. Wait for
+        # it, then go back.
         raise RebuildRefused("build_running")
 
 

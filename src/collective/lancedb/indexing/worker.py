@@ -896,8 +896,8 @@ class IndexWorker:
                 failed=unreadable,
             )
             if build.exhausted and not outbox.build_retries_pending():
-                # Before the build ends (and its end trusts the rows again):
-                # rows of documents the catalog no longer has are deleted.
+                # Before the build ends: rows of documents the catalog no
+                # longer has are deleted.
                 # Counted for maintenance like the rows written above.
                 rows += self._delete_missing(
                     session, backend, build.generation, manager

@@ -528,9 +528,9 @@ class Outbox(Persistent):
         """Start building the whole index; False when one already runs.
 
         A build stopped by an error starts again from the beginning.
-        ``restart`` starts over even a running build and marks its rows as
-        not trusted until it ends. The record is always made anew, so the
-        build's generation is the transaction that starts it.
+        ``restart`` starts over even a running build. The record is always
+        made anew, so the build's generation is the transaction that starts
+        it.
         """
         current = self.build
         running = current is not None and current.get("error") is None

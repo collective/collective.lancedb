@@ -60,7 +60,7 @@ user names.
 | `embedding_unavailable` | Vector search is turned on, but this process could not load the model (`vector.engine_failure` says why). |
 | `model_cache_not_set` | Vector search is turned on, but `FASTEMBED_CACHE_PATH` is not set: the model would land in a temporary directory. |
 | `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
-| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed), or all embedded again (see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
+| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed; see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
 
 ## After upgrading the add-on
@@ -329,17 +329,24 @@ It is refused:
 | the index is being built: go back once the build is done | A build of the whole index runs (**Index every document again** or **Build the index again from empty**). |
 | the tables cannot be read (...) | This process could not open the LanceDB directory. |
 
-**The table taken back did not receive the edits made since the
-switch.** Run **Index every document again** afterwards, to the end; it is
-not done by itself.
+**The table taken back did not receive the changes made since the
+switch.**
 
 A document edited since the switch is out of the search until its row is
 written again: the row in the table taken back holds an older text, and
 no search uses it, whatever permission change it was given later. The
 periodic reconciliation writes such documents again by itself, a range of
-the catalog at a time; **Index every document again** does it at once and
+the catalog at a time, starting at most an hour after its last pass.
+
+A document whose permissions alone changed since the switch is not
+written again by the reconciliation: its row keeps the older roles. No
+older text and no one who may not see it is shown, but a user given
+access since the switch does not find it until it is indexed again.
+
+**Index every document again**, run to the end, mends both at once, and
 also deletes the rows of documents deleted since the switch (the catalog
-no longer has them, and the final authorization never shows them).
+no longer has them, and the final authorization never shows them). It is
+not required for safety; run it to be back to the current state soon.
 
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or
