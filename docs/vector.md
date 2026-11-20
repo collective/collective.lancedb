@@ -333,8 +333,9 @@ again, it embeds the documents that waited, without starting over.
   - **Run Index every document again only after `vector.scanning` is
     false again.** It writes every document, and each written document
     waits to be embedded; started during the comparison, it makes every
-    document be embedded again, and the comparison lasts much longer. Until it has run, keyword search answers from the table
-    taken back, without the edits made since the switch.
+    document be embedded again, and the comparison lasts much longer.
+    Until it has run, keyword search answers from the table taken back,
+    and the documents edited since the switch are out of the search.
 - **A writer host that stopped abruptly** may lose its last writes; the
   same comparison runs then.
 - **A writer that was taken over while it was still running** (its lease
