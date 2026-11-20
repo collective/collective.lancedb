@@ -121,28 +121,6 @@ def check_request(request: SearchRequest) -> None:
     _check_int("limit", request.limit, 1, MAX_PAGE_SIZE)
 
 
-def display_unsafe_uids(site: Any, uids: Sequence[str]) -> frozenset[str]:
-    """The uids whose text may not be shown.
-
-    A document whose text write has not succeeded (pending, waiting for a
-    retry, dead) may still have an older text in its row: showing it could
-    reveal a version the reader never had access to. While a restarted build
-    runs, no row is trusted. When this cannot be checked, nothing is shown.
-    """
-    from collective.lancedb.indexing.outbox import get_outbox
-
-    try:
-        outbox = get_outbox(site)
-        if outbox is None:
-            return frozenset(uids)
-        return frozenset(outbox.body_unsettled(uids)) & frozenset(uids)
-    except ConflictError:
-        raise
-    except Exception:
-        logger.warning("the text versions could not be checked; no snippet is shown")
-        return frozenset(uids)
-
-
 class SearchService:
     def __init__(self, site: Any) -> None:
         self.site = site
@@ -288,9 +266,7 @@ class SearchService:
         catalog returned, never for a uid from elsewhere.
         """
         uids = [hit.uid for hit in hits]
-        unsafe = display_unsafe_uids(self.site, uids)
-        readable = [uid for uid in uids if uid not in unsafe]
-        if not readable:
+        if not uids:
             return {}
         gate = search_gate(self.site)
         if gate.reason is not None or gate.empty or gate.handle is None:
@@ -303,7 +279,7 @@ class SearchService:
         try:
             return handle.backend.fetch_texts(
                 handle.table,
-                display_predicate(handle.site_id, tokens, readable),
+                display_predicate(handle.site_id, tokens, uids),
                 current=current_versions(self.site),
                 body_limit=SNIPPET_BODY_LIMIT,
             )

@@ -635,17 +635,6 @@ class Outbox(Persistent):
         """Whether ``uid`` has work waiting (also for a retry)."""
         return bool(self._records_of(uid))
 
-    def body_unsettled(self, uids: Iterable[str]) -> frozenset[str]:
-        """The uids whose text work has not succeeded: dead body work, or
-        pending upserts or deletes (also those waiting to be retried)."""
-        unsettled = set()
-        for uid in uids:
-            if uid in self.dead_by_uid or any(
-                record["kind"] in BODY_KINDS for _, record in self._records_of(uid)
-            ):
-                unsettled.add(uid)
-        return frozenset(unsettled)
-
     def stats(self, *, limit: int = 1000) -> OutboxStats:
         oldest: int | None = None
         capped = False

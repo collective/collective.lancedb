@@ -25,6 +25,7 @@ from plone.indexer.decorator import indexer
 from plone.testing.zope import Browser
 from Products.ZCatalog.interfaces import IZCatalog
 from tests.versions import TEST_VERSION
+from tests.versions import body_unsettled
 from zope.component import getGlobalSiteManager
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -41,7 +42,6 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
-from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.plone import PloneSiteSource
 from collective.lancedb.indexing.versions import BODY_CONTRACT
@@ -164,7 +164,7 @@ class World:
 
     def unsettled(self) -> frozenset[str]:
         transaction.begin()
-        return get_outbox(self.portal).body_unsettled([self.uid])
+        return body_unsettled(get_outbox(self.portal), [self.uid])
 
     def edit_text(self, html: str) -> None:
         transaction.begin()
@@ -429,20 +429,3 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
     item = item_of(world, found)
     assert item is not None and item["snippet"] is not None
     assert SECRET not in json.dumps(found)
-
-
-def test_unreadable_outbox_disables_display(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world.grant(NEW)
-    world.drain()
-
-    def broken(self: Any, uids: Any) -> Any:
-        raise RuntimeError("cannot read")
-
-    monkeypatch.setattr(Outbox, "body_unsettled", broken)
-    found = world.search(NEW, "plans")
-    assert item_of(world, found) is not None
-    no_secret(world, found)
-    # Nothing is shown for any document when the check cannot be made.
-    assert all(item["snippet"] is None for item in found["items"])

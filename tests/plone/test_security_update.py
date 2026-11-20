@@ -10,6 +10,7 @@ import pytest
 import transaction
 from plone.app.testing import SITE_OWNER_NAME
 from plone.app.testing import login
+from tests.versions import body_unsettled
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.config import Role
@@ -257,7 +258,7 @@ def test_security_update_after_dead_upsert_leaves_a_row_no_search_uses(
     # (spec 11, R0).
     row = row_of(backend, portal, uid)
     assert row["body_version"] != get_outbox(portal).body_versions[uid]
-    assert get_outbox(portal).body_unsettled([uid]) == frozenset({uid})
+    assert body_unsettled(get_outbox(portal), [uid]) == frozenset({uid})
 
 
 def test_security_reindex_does_not_call_searchable_text(

@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import body_unsettled
 from ZODB.utils import z64
 
 from collective.lancedb.generation import tid_to_generation
@@ -182,31 +183,6 @@ def test_pending_key_time_is_created_at_and_never_changes(conn: Any) -> None:
     assert list(box(conn).pending.keys()) == [(2, NOW, job_id)]
 
 
-@pytest.mark.parametrize(
-    ("jobs", "unsettled"),
-    [
-        (["upsert"], True),
-        (["retry-upsert"], True),
-        (["dead-upsert"], True),
-        (["dead-delete"], True),
-        (["security_update"], False),
-        (["dead-security_update"], False),
-        ([], False),
-    ],
-)
-def test_body_unsettled_table(conn: Any, jobs: list[str], unsettled: bool) -> None:
-    for job in jobs:
-        kind = job.split("-")[-1]
-        box(conn).add("u1", kind, now=NOW)  # type: ignore[arg-type]
-        commit(conn)
-        if job.startswith(("retry", "dead")):
-            (work,) = box(conn).claim(10, now=NOW)
-            attempts = 1 if job.startswith("dead") else 5
-            box(conn).retry(work, now=NOW, error="OSError", max_attempts=attempts)
-            commit(conn)
-    assert (box(conn).body_unsettled(["u1"]) == {"u1"}) is unsettled
-
-
 def test_security_update_after_dead_upsert_stays_an_acl_update(conn: Any) -> None:
     # The row of a failed body write holds an older version than the
     # document's: no search uses it, so the ACL change need not carry the
@@ -234,7 +210,7 @@ def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
     box(conn).complete(again)
     commit(conn)
     outbox = box(conn)
-    assert outbox.body_unsettled(["u1"]) == frozenset()
+    assert body_unsettled(outbox, ["u1"]) == frozenset()
     assert len(outbox.dead) == len(outbox.dead_by_uid) == 0
     assert outbox.jobs[work.job_ids[0]]["state"] == "done"
 
@@ -347,29 +323,6 @@ def test_flush_moves_at_most_flush_max(conn: Any) -> None:
     assert not outbox.build_retries_pending()
 
 
-def test_body_unsettled_cost_is_per_uid(conn: Any) -> None:
-    outbox = box(conn)
-    for number in range(1000):
-        outbox.add(f"u{number:04d}", "upsert", now=NOW + number)
-    outbox.add("u0500", "security_update", now=NOW + 2000)
-    commit(conn)
-    jobs = outbox.jobs
-    read: list[str] = []
-
-    class Counting:
-        def get(self, key: str, default: Any = None) -> Any:
-            read.append(key)
-            return jobs.get(key, default)
-
-    outbox.jobs = Counting()
-    try:
-        assert outbox.body_unsettled(["u0500", "missing"]) == frozenset({"u0500"})
-    finally:
-        outbox.jobs = jobs
-    # Only the records of the uids asked about, not the 1,000 others.
-    assert len(read) == 2
-
-
 def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     outbox = box(conn)
     outbox.add("u1", "upsert", now=NOW)
@@ -382,7 +335,7 @@ def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     # Right away, in the same transaction: no dead record is left for u1.
     assert "u1" not in outbox.dead_by_uid
     assert len(outbox.dead) == 0
-    assert outbox.body_unsettled(["u1"]) == frozenset({"u1"})  # a new job waits
+    assert body_unsettled(outbox, ["u1"]) == frozenset({"u1"})  # a new job waits
 
 
 # -- rows distrusted after a rollback (spec 08-F2) ----------------------------
