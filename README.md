@@ -19,7 +19,10 @@ working through the index.
 - Text is written to LanceDB after the transaction that saved it, by a
   worker thread; one process at a time writes (see
   [docs/zeo.md](docs/zeo.md)).
-- Vector and hybrid search are planned, not available yet.
+- Optional: vector and hybrid search through the REST service
+  `@lancedb-search`, with the extra `[vector]` (Plone 6.2 only; see
+  [docs/vector.md](docs/vector.md)). Plone's own search entry points stay
+  keyword searches.
 
 ## Supported versions
 
