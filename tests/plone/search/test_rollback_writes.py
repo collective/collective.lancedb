@@ -24,6 +24,7 @@ from collective.lancedb.maintenance import rebuild
 from .test_body_version_binding import NEW
 from .test_body_version_binding import SECRET
 from .test_body_version_binding import World
+from .test_body_version_binding import reconcile
 from .test_body_version_binding import world  # noqa: F401
 
 pytestmark = [
@@ -103,13 +104,18 @@ def test_a_grant_after_going_forward_again_writes_the_last_text(
     roll_back(world)
     ((_, body),) = rows(world)
     assert "interim" not in body  # the table back has the older text
-    before = skipped(world)
     world.grant(NEW)
     world.drain()
+    # The table taken back holds an older body than the document's: the
+    # granted user is never shown it (spec 11, R0) ...
+    found: dict[str, Any] = world.rows_for(NEW)
+    assert all("interim" in row.body for row in found.values())
+    # ... and a reconciliation pass alone, with no trigger, writes the last
+    # text again.
+    reconcile(world)
     ((generation, body),) = rows(world)
     assert "interim" in body
     assert generation > interim
-    assert skipped(world) == before
-    found: dict[str, Any] = world.rows_for(NEW)
+    found = world.rows_for(NEW)
     assert found, "the granted user reads the row"
     assert all("interim" in row.body for row in found.values())

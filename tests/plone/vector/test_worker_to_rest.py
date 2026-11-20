@@ -293,54 +293,6 @@ def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
         assert "doc07" not in flow.ids(found)
 
 
-def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> None:
-    """08-F2: comparing the vectors with the rows taken back says nothing
-    about the rows' text; the snippets stay hidden until a whole build."""
-    from collective.lancedb.indexing.outbox import get_outbox
-    from collective.lancedb.indexing.state import ensure_writer_state
-    from collective.lancedb.maintenance import actions
-    from collective.lancedb.maintenance import manifest
-    from collective.lancedb.maintenance import rebuild
-
-    until_ready(flow)
-    portal = flow.portal
-    old = manifest.active_table(portal)
-    rebuild.start(portal, now=1.0)
-    transaction.commit()
-    for _ in range(60):
-        flow.tick()
-        if manifest.active_table(portal) != old:
-            break
-    assert manifest.active_table(portal) != old
-    for _ in range(10):
-        flow.tick()
-    rebuild.rollback(
-        portal, flow.world.backend, ensure_writer_state(portal), now=time.time()
-    )
-    transaction.commit()
-    flow.tick()
-    # The vectors are checked again, with the table answering.
-    assert (flow.state().state, flow.state().scanning) == ("ready", True)
-    for _ in range(80):
-        flow.tick()
-        if not flow.state().scanning:
-            break
-    assert (flow.state().state, flow.state().scanning) == ("ready", False)
-    assert get_outbox(portal).rows_untrusted()
-    code, found = flow.rest("doc03 harbor", "keyword")
-    assert code == 200
-    assert found["items"]
-    assert all(item["snippet"] is None for item in found["items"])
-    # A whole build ends it.
-    actions.run(portal, "reindex_all", now=time.time())
-    transaction.commit()
-    for _ in range(80):
-        flow.tick()
-        if get_outbox(portal).build_progress() is None:
-            break
-    assert not get_outbox(portal).rows_untrusted()
-
-
 def test_document_deleted_after_a_switch_leaves_no_chunks_after_the_build(
     flow: Flow,
 ) -> None:
@@ -394,7 +346,6 @@ def test_document_deleted_after_a_switch_leaves_no_chunks_after_the_build(
             break
     for _ in range(20):
         flow.tick()
-    assert not get_outbox(portal).rows_untrusted()
     assert gone not in live()
     backend.refresh(chunks)
     assert backend.chunk_generations(chunks, [gone]) == {}

@@ -267,6 +267,19 @@ def item_of(world: World, found: dict[str, Any]) -> dict[str, Any] | None:
     return items[0] if items else None
 
 
+def reconcile(world: World) -> None:
+    """Run the worker until a reconciliation pass has gone over the site."""
+    import dataclasses
+
+    worker = world.worker()
+    worker.worker_settings = dataclasses.replace(
+        worker.worker_settings, reconcile_interval=0.0
+    )
+    for _ in range(5):
+        worker.tick()
+    world.drain()
+
+
 def no_secret(world: World, found: dict[str, Any]) -> None:
     assert SECRET not in json.dumps(found)
     item = item_of(world, found)
@@ -400,16 +413,18 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
     world.set_batch_limit(1)
     world.worker().tick()
     transaction.begin()
-    assert get_outbox(world.portal).rows_untrusted()
-    # Write side (W2): the new reader's token never reaches the old text.
+    # The restored row holds an older body version than the document's: no
+    # search uses it, whatever ACL it was given (spec 11, R0).
     for row in world.rows_for(NEW).values():
         assert SECRET not in row.body
-    # Read side (R2): no snippet while the build runs.
     no_secret(world, world.search(OLD))
+    no_secret(world, world.search(NEW))
     world.set_batch_limit(50)
     world.drain()
+    # A row the build could not replace (the grant's generation is newer)
+    # still holds the older body: a reconciliation pass writes it again.
+    reconcile(world)
     transaction.begin()
-    assert not get_outbox(world.portal).rows_untrusted()
     found = world.search(NEW)
     item = item_of(world, found)
     assert item is not None and item["snippet"] is not None

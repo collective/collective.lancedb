@@ -53,7 +53,6 @@ user names.
 | `composite_index_hides_acl` | A composite catalog index includes `allowedRolesAndUsers` and takes that key out of the query before the full-text index sees it. Results are still checked by the catalog, so nothing is shown that should not be, but LanceDB returns more candidates. Remove `allowedRolesAndUsers` from the composite index. |
 | `index_not_replaced` | The add-on is installed but `SearchableText` is not its index. |
 | `role_none` | This process has the role `none`. |
-| `rows_distrusted` | After **Go back to the previous table**, the table's rows may hold older text than the documents: snippets are not shown, and permission changes are written together with the text. **Index every document again**, to the end, to show snippets again (see [Going back to the previous table](#going-back-to-the-previous-table)). If the build stopped with an error (`outbox.build.error` on the status page), it stays: press **Index every document again** once more. |
 | `contract_behind` | The site requires a newer extraction contract than the code of this process: an upgrade step raised it. Workers of this code leave the site alone, and searches by this code show no row extracted by the older contract. Run the current code in every process. The warning shows only in processes of the older code: when work piles up and the page shows no warning, check which process holds the writer's lease and which code it runs. |
 | `vector_not_installed` | Vector search is turned on, but this process lacks the extra `[vector]` (see [vector.md](vector.md)). |
 | `embedding_threads_not_set` | Vector search is turned on, but `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` is not set in this process: it neither embeds nor answers vector searches. |
@@ -321,27 +320,13 @@ It is refused:
 switch.** Run **Index every document again** afterwards, to the end; it is
 not done by itself.
 
-Until that build has ended, the rows are not trusted (the warning
-`rows_distrusted`):
-
-- no snippet is shown, in any search mode, to anybody;
-- a permission change is written together with the document's current
-  text, so that a user given access later never reaches the older text
-  of the row.
-
-A build that stops with an error, and the vectors being compared again,
-do not end it; only a whole build started after going back does. The
-end of that build also deletes the rows of documents deleted since the
-switch: the table taken back still had them, with their text, and the
-build itself writes only the documents the catalog has. Going
-forward again with the same button starts it again.
-
-What stays possible meanwhile: searches still find documents by the words
-of the older text of their rows, for users whose access was already in
-those rows and whom the catalog allows now, without a snippet. A user who
-gained access without the document being indexed again (joining a group,
-for example) can tell from the results whether a word was in the older
-text.
+A document edited since the switch is out of the search until its row is
+written again: the row in the table taken back holds an older text, and
+no search uses it, whatever permission change it was given later. The
+periodic reconciliation writes such documents again by itself, a range of
+the catalog at a time; **Index every document again** does it at once and
+also deletes the rows of documents deleted since the switch (the catalog
+no longer has them, and the final authorization never shows them).
 
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or

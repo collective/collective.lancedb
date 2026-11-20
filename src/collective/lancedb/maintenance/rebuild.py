@@ -219,11 +219,10 @@ def rollback(site: Any, backend: Any, state: Any, *, now: float) -> int:
     state.publish(previous, version, now=now)
     # The rows went back to older generations: what was derived from the
     # newer ones (the chunks of vector search) is checked against them again.
+    # A row of a document edited since the switch holds an older body
+    # version than the document's: no search uses it (spec 11, R0), and the
+    # periodic reconciliation writes it again.
     state.bump_epoch()
-    # Their text is older than the documents, and a later grant must not
-    # show it: ACL changes are written with the text and no text is shown
-    # until a whole build started afterwards ends (spec 08-F2).
-    _outbox(site).distrust_rows(now=int(now * 1_000_000))
     return record.previous
 
 

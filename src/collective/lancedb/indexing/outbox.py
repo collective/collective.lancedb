@@ -143,7 +143,7 @@ class BuildProgress:
     failed: int
     #: Why the build cannot go on (it is stopped); None while it runs.
     error: str | None
-    #: Started as a restart: the rows' text is not trusted until it ends.
+    #: Started as a restart (the table was emptied or replaced).
     restart: bool
 
 
@@ -189,20 +189,6 @@ class SweepResult:
     more: bool
 
 
-def settle_kind(kind: JobKind, *, rows_untrusted: bool) -> JobKind:
-    """Whether an ACL-only change may be written as a filter update.
-
-    While a restarted build runs, the change is written as an upsert
-    instead. A row whose body write has not succeeded, or that a writer
-    which lost its lease left, holds an older version than the document's,
-    so no search uses it whatever its ACL (spec 11, R0): a filter update is
-    safe there.
-    """
-    if kind == "security_update" and rows_untrusted:
-        return "upsert"
-    return kind
-
-
 @dataclass(frozen=True)
 class OutboxStats:
     pending: int
@@ -216,12 +202,6 @@ class OutboxStats:
 class Outbox(Persistent):
     """The work of one site."""
 
-    #: When the rows were put back to older text (a rollback, spec 08-F2):
-    #: none of them is trusted until a whole build started afterwards ends.
-    #: A class attribute, so that outboxes stored before it read None.
-    rows_distrusted_at: int | None = None
-    #: One more for each distrust: told apart even at the same time value.
-    rows_distrust_serial: int = 0
     #: uid -> the current body version (spec 11). None on an outbox made
     #: before the versions existed.
     body_versions: OLBTree | None = None
@@ -332,7 +312,6 @@ class Outbox(Persistent):
         chosen: set[str] = set()
         skipped: list[tuple[int, int, str]] = []
         waiting = 0
-        untrusted = self.rows_untrusted()
         for priority in sorted(set(PRIORITY.values())):
             if (
                 len(works) >= limit
@@ -361,7 +340,7 @@ class Outbox(Persistent):
                 if uid in chosen:
                     continue
                 chosen.add(uid)
-                works.append(self._fold(uid, untrusted))
+                works.append(self._fold(uid))
                 if len(works) >= limit:
                     break
         self._v_last_scan = skipped
@@ -372,12 +351,9 @@ class Outbox(Persistent):
         """Finished keys the last ``claim`` of this object skipped."""
         return list(getattr(self, "_v_last_scan", []))
 
-    def _fold(self, uid: str, untrusted: bool) -> Work:
+    def _fold(self, uid: str) -> Work:
         records = self._records_of(uid)
-        kind = settle_kind(
-            merge_kinds([record["kind"] for _, record in records]),
-            rows_untrusted=untrusted,
-        )
+        kind = merge_kinds([record["kind"] for _, record in records])
         return Work(
             uid=uid,
             kind=kind,
@@ -571,14 +547,6 @@ class Outbox(Persistent):
                 "error": None,
                 "restart": restart or (current is not None and keep_restart),
                 "retry_uids": (),
-                # The distrust this build was asked under: only its end, with
-                # the same distrust still in place, trusts the rows again.
-                # Decided by order, never by the clocks of the hosts.
-                "distrust_seen": (
-                    self.rows_distrust_serial
-                    if self.rows_distrusted_at is not None
-                    else None
-                ),
             }
         )
         return True
@@ -654,26 +622,7 @@ class Outbox(Persistent):
         return len(moved)
 
     def finish_build(self) -> None:
-        build = self.build
-        seen = None if build is None else build.get("distrust_seen")
-        if (
-            seen is not None
-            and self.rows_distrusted_at is not None
-            and seen == self.rows_distrust_serial
-        ):
-            # A whole build asked after the rows were distrusted, and not
-            # distrusted again since, wrote every document's current text:
-            # they are trusted again.
-            self.rows_distrusted_at = None
         self.build = None
-
-    def distrust_rows(self, *, now: int) -> None:
-        """No row's text is trusted from now on (a rollback put the rows
-        back): ACL changes are written with the text, and no text is shown,
-        until a whole build started afterwards ends. A failed build, or the
-        chunks of vector search being checked again, do not end it."""
-        self.rows_distrusted_at = now
-        self.rows_distrust_serial += 1
 
     def fail_build(self, reason: str) -> None:
         """Stop the build; it starts again with ``request_build``."""
@@ -696,14 +645,6 @@ class Outbox(Persistent):
             ):
                 unsettled.add(uid)
         return frozenset(unsettled)
-
-    def rows_untrusted(self) -> bool:
-        """Whether the rows' text cannot be trusted: a restarted build runs,
-        or the rows were put back to older text (``distrust_rows``)."""
-        if self.rows_distrusted_at is not None:
-            return True
-        build = self.build
-        return build is not None and bool(build.get("restart"))
 
     def stats(self, *, limit: int = 1000) -> OutboxStats:
         oldest: int | None = None

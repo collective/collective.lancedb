@@ -5,9 +5,10 @@ is indexed and a rebuild switches tables (the previous table keeps A); the
 document is edited to B and the worker writes it; the rollback takes the
 table with A back; a new user is granted Reader and the worker runs; the
 user searches over HTTP. The probe's assertions showed A in the snippet;
-here they are the safe side: while the rows are distrusted A is never
-shown and the grant is written with the text B, and after a whole build
-the snippet shows B. On the fake backend and on LanceDB.
+here they are the safe side: the row of A holds an older body version than
+the document's, so no search uses it whatever ACL the grant gives it (spec
+11, R0), and after a reconciliation pass or a whole build the snippet
+shows B. On the fake backend and on LanceDB.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from .test_body_version_binding import SECRET
 from .test_body_version_binding import World
 from .test_body_version_binding import item_of
 from .test_body_version_binding import no_secret
+from .test_body_version_binding import reconcile
 from .test_body_version_binding import world  # noqa: F401
 
 pytestmark = [
@@ -64,8 +66,6 @@ def roll_back_then_grant(world: World) -> None:  # noqa: F811
     )
     transaction.commit()
     assert manifest.active_table(world.portal) == old
-    # In the same commit: the rows are not trusted (the probe saw False).
-    assert get_outbox(world.portal).rows_untrusted()
     # 4. The user is granted Reader, and the worker runs.
     world.grant(NEW)
     world.drain()
@@ -75,15 +75,16 @@ def test_rollback_then_grant_shows_no_old_text(world: World) -> None:  # noqa: F
     roll_back_then_grant(world)
     # 5. The user searches.
     response = world.search(NEW)
-    item = item_of(world, response)
-    assert item is not None  # the user may see the document now
     no_secret(world, response)
-    assert get_outbox(world.portal).rows_untrusted()
-    # Write side: the grant was written with the text, not onto A.
     rows = world.rows_for(NEW)
-    assert rows, "the grant reached the row"
     assert SECRET not in json.dumps({uid: row.body for uid, row in rows.items()})
-    assert all("public" in row.body for row in rows.values())
+    # A reconciliation pass writes the current text again, with no trigger.
+    reconcile(world)
+    response = world.search(NEW)
+    assert SECRET not in json.dumps(response)
+    item = item_of(world, response)
+    assert item is not None and item["snippet"] is not None
+    assert "public" in item["snippet"]["text"]
 
 
 def test_after_a_whole_build_the_current_text_is_shown(world: World) -> None:  # noqa: F811
@@ -97,7 +98,6 @@ def test_after_a_whole_build_the_current_text_is_shown(world: World) -> None:  #
         if get_outbox(world.portal).build_progress() is None:
             break
     world.drain()
-    assert not get_outbox(world.portal).rows_untrusted()
     response = world.search(NEW)
     assert SECRET not in json.dumps(response)
     item = item_of(world, response)
@@ -121,10 +121,9 @@ def test_rollback_is_refused_while_a_build_runs(world: World) -> None:  # noqa: 
         actions.run(world.portal, "rollback", now=time.time())
     transaction.abort()
     assert manifest.active_table(world.portal) != old
-    assert not get_outbox(world.portal).rows_untrusted()
 
 
-def test_going_forward_again_distrusts_the_table_taken_back(
+def test_going_forward_again_never_shows_the_table_taken_back(
     world: World,  # noqa: F811
 ) -> None:
     """Pressing the button again takes the other table back: it holds A,
@@ -141,7 +140,7 @@ def test_going_forward_again_distrusts_the_table_taken_back(
     newer = manifest.active_table(world.portal)
     assert newer != old
     # Back to the first table; the text becomes B and every document is
-    # indexed again, to the end: the rows are trusted again.
+    # indexed again, to the end.
     transaction.begin()
     rebuild.rollback(
         world.portal, world.backend, ensure_writer_state(world.portal), now=time.time()
@@ -157,7 +156,6 @@ def test_going_forward_again_distrusts_the_table_taken_back(
         if get_outbox(world.portal).build_progress() is None:
             break
     world.drain()
-    assert not get_outbox(world.portal).rows_untrusted()
     # Forward again: the newer table still holds A.
     transaction.begin()
     rebuild.rollback(
@@ -165,14 +163,10 @@ def test_going_forward_again_distrusts_the_table_taken_back(
     )
     transaction.commit()
     assert manifest.active_table(world.portal) == newer
-    assert get_outbox(world.portal).rows_untrusted()
     world.grant(NEW)
     world.drain()
-    response = world.search(NEW)
-    assert item_of(world, response) is not None
-    no_secret(world, response)
+    no_secret(world, world.search(NEW))
     rows = world.rows_for(NEW)
-    assert rows
     assert all(SECRET not in row.body for row in rows.values())
 
 
@@ -192,8 +186,8 @@ def test_document_deleted_after_the_switch_is_deleted_again_by_the_build(
     """A document deleted after a switch comes back as a live row with its
     text when the switch is undone. The whole build after the rollback
     writes the documents of the catalog only: its end deletes the rows of
-    the documents the catalog no longer has, before the rows are trusted
-    again. The documents the catalog has keep their rows."""
+    the documents the catalog no longer has. The documents the catalog has
+    keep their rows."""
     from plone import api
 
     old = manifest.active_table(world.portal)
@@ -224,32 +218,26 @@ def test_document_deleted_after_the_switch_is_deleted_again_by_the_build(
     for _ in range(60):
         world.worker().tick()
         transaction.begin()
-        # Never trusted while the deleted document's row is alive.
-        if not get_outbox(world.portal).rows_untrusted():
-            assert gone not in live_uids(world)
         if get_outbox(world.portal).build_progress() is None:
             break
     world.drain()
-    assert not get_outbox(world.portal).rows_untrusted()
     live = live_uids(world)
     assert gone not in live
     # The documents the catalog has are not touched.
     assert kept <= live
 
 
-def test_a_failed_build_keeps_the_rows_distrusted_and_pressing_again_ends_it(
+def test_a_failed_build_after_a_rollback_never_shows_the_old_text(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The way out of the distrust when the build after a rollback stops:
-    the rows stay distrusted while the build has an error, and indexing
-    every document again, to the end, trusts them again."""
+    """The build after a rollback stops with an error: the older text is
+    still never shown, and indexing every document again, to the end,
+    shows the current text."""
     from collective.lancedb.indexing import plone as plone_session
     from collective.lancedb.indexing.worker import BuildUnavailable
 
     roll_back_then_grant(world)
-    outbox = get_outbox(world.portal)
-    assert outbox.rows_untrusted()
 
     real = plone_session.PloneSession.build_uids
     failures = [1]
@@ -271,11 +259,10 @@ def test_a_failed_build_keeps_the_rows_distrusted_and_pressing_again_ends_it(
             break
     progress = get_outbox(world.portal).build_progress()
     assert progress is not None and progress.error == "uid_index_missing"
-    # Stopped: the rows are still not trusted, and nothing is shown.
-    assert get_outbox(world.portal).rows_untrusted()
+    # Stopped: the older text is still not shown.
     no_secret(world, world.search(NEW))
 
-    # Pressing again starts the build anew; at its end the rows are trusted.
+    # Pressing again starts the build anew; at its end the text is shown.
     actions.run(world.portal, "reindex_all", now=time.time())
     transaction.commit()
     for _ in range(40):
@@ -284,6 +271,5 @@ def test_a_failed_build_keeps_the_rows_distrusted_and_pressing_again_ends_it(
         if get_outbox(world.portal).build_progress() is None:
             break
     world.drain()
-    assert not get_outbox(world.portal).rows_untrusted()
     item = item_of(world, world.search(NEW))
     assert item is not None and item["snippet"] is not None

@@ -607,7 +607,8 @@ def test_request_build_while_running_is_noop(world: World) -> None:
     assert request_build(world, "/a")
     assert not request_build(world, "/a")
     assert request_build(world, "/a", restart=True)
-    assert world.read("/a")["outbox"].rows_untrusted()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert progress is not None and progress.restart
 
 
 def test_unreadable_build_uid_becomes_a_job_and_build_waits_for_it(
@@ -745,7 +746,9 @@ def test_restarted_worker_seeds_and_maintains_an_idle_site(world: World) -> None
     assert world.backend.unindexed_rows(table) == 0
 
 
-def test_security_update_during_restart_build_writes_full_row(world: World) -> None:
+def test_security_update_during_restart_build_stays_an_acl_update(
+    world: World,
+) -> None:
     put_docs(world, "/a", 3)
     worker = world.worker(worker_settings=WorkerSettings(batch_limit=1))
     assert request_build(world, "/a", restart=True)
@@ -754,10 +757,11 @@ def test_security_update_during_restart_build_writes_full_row(world: World) -> N
         sites["/a"]["outbox"].add("d002", "security_update", now=0)
     kinds: dict[str, str] = {}
     world.sites.hook = lambda work: kinds.setdefault(work.uid, work.kind)
-    # A batch of one: the job fills the tick, so no cursor page meets it and
-    # only the restarted build (W2) can make it a full row.
+    # A batch of one: the job fills the tick, so no cursor page meets it.
+    # Rows of an older body are used by no search (spec 11, R0; W2 removed):
+    # the ACL change stays one.
     worker.tick()
-    assert kinds == {"d002": "upsert"}
+    assert kinds == {"d002": "security_update"}
 
 
 def bump_epoch_elsewhere(world: World) -> None:
