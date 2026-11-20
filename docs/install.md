@@ -19,7 +19,7 @@ This is a pre-release: name the version. Install it with the constraints
 of your Plone version, as other add-ons:
 
 ```
-pip install collective.lancedb==1.0.0a1 -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install collective.lancedb==1.0.0b1 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 lancedb and pylance are not in Plone's constraints; pip takes the versions
@@ -67,7 +67,7 @@ how many objects were processed.
 
 ## Upgrades of the profile
 
-Before the first public release (1.0.0a1), the profile has no upgrade
+Before the first public release (1.0.0b1), the profile has no upgrade
 steps: a development site installed with an earlier state of the package
 is reinstalled or has its profile applied again. After the first release,
 every change of the profile raises its version and comes with an upgrade
