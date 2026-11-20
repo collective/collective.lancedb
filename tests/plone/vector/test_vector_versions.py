@@ -1,4 +1,4 @@
-"""Vector and hybrid search use only chunks of the current body (spec 11, R0).
+"""Vector and hybrid search use only chunks of the current body version.
 
 Through @lancedb-search on a real site with the real worker and LanceDB:
 an edited document leaves vector and hybrid search until its new text is
