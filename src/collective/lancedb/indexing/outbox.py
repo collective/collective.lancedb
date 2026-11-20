@@ -230,6 +230,15 @@ class Outbox(Persistent):
     body_versions: OLBTree | None = None
     #: The site's extraction contract number; raised by upgrade steps only.
     required_body_contract: int = BODY_CONTRACT
+    #: Reconciliation (spec 11 4.9.1): the last catalog uid of the pass
+    #: under way (None between passes), and the pass's figures.
+    reconcile_cursor: str | None = None
+    reconcile_started_at: float | None = None
+    reconcile_ended_at: float | None = None
+    reconcile_seen: int = 0
+    reconcile_queued_in_pass: int = 0
+    reconcile_cut_in_pass: int = 0
+    reconcile_last_pass: dict[str, Any] | None = None
 
     def __init__(self) -> None:
         #: job_id -> record
@@ -679,6 +688,10 @@ class Outbox(Persistent):
             self.build["error"] = reason
 
     # -- reading (any process; writes nothing) -------------------------------
+
+    def has_pending_work(self, uid: str) -> bool:
+        """Whether ``uid`` has work waiting (also for a retry)."""
+        return bool(self._records_of(uid))
 
     def body_unsettled(self, uids: Iterable[str]) -> frozenset[str]:
         """The uids whose text work has not succeeded: dead body work, or

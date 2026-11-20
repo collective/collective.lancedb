@@ -243,6 +243,13 @@ class PloneSession:
             found = versions[uid] = new_body_version()
         return int(found)
 
+    def reconcile(self, backend: Any, *, now: float, page: int, interval: float) -> Any:
+        """One range of the reconciliation (spec 11 4.9.1); the caller
+        commits."""
+        from collective.lancedb.indexing import reconcile
+
+        return reconcile.step(self, backend, now=now, page=page, interval=interval)
+
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         """The next uids of the catalog's UID index after ``after``."""
         from collective.lancedb.indexing.worker import BuildUnavailable

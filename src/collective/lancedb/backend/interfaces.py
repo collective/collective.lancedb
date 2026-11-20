@@ -255,6 +255,17 @@ class LanceBackend(Protocol):
         everything). Every row of a duplicated uid is returned."""
         ...
 
+    def document_keys(
+        self, table: TableName, site_id: str, uids: Sequence[str], *, limit: int
+    ) -> KeyPage:
+        """The keys of the rows of ``uids``, at most ``limit`` rows (stopped
+        by the backend). Every row of a duplicated uid is returned."""
+        ...
+
+    def count_live_rows(self, table: TableName, site_id: str) -> int:
+        """The number of ``site_id``'s rows that are not tombstones."""
+        ...
+
     def chunk_keys(
         self, table: TableName, uids: Sequence[str], *, limit: int
     ) -> ChunkKeyPage:

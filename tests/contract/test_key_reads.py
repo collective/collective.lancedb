@@ -124,3 +124,27 @@ def test_chunk_keys_come_in_uid_and_index_order(harness: Any, chunks: Any) -> No
     assert [(row.uid, row.chunk_index) for row in page.rows] == [("b", 0), ("b", 1)]
     assert not page.cut
     assert harness.backend.chunk_keys(chunks, [], limit=4).rows == ()
+
+
+def test_document_keys_of_some_uids_stop_at_the_limit(harness: Any) -> None:
+    harness.write(*(harness.record(uid) for uid in ("a", "b", "c")))
+    harness.add_raw_duplicate(harness.record("a", 2))
+    page = harness.backend.document_keys(
+        harness.table, harness.site_id, ["a", "c"], limit=5
+    )
+    assert sorted(row.uid for row in page.rows) == ["a", "a", "c"]
+    assert not page.cut
+    page = harness.backend.document_keys(
+        harness.table, harness.site_id, ["a", "c"], limit=2
+    )
+    assert len(page.rows) == 2 and page.cut
+    assert (
+        harness.backend.document_keys(harness.table, harness.site_id, [], limit=2).rows
+        == ()
+    )
+
+
+def test_live_rows_are_counted_without_tombstones(harness: Any) -> None:
+    harness.write(harness.record("a"), harness.record("b"), harness.tombstone("c"))
+    harness.write(harness.record("d", site_id="/other"))
+    assert harness.backend.count_live_rows(harness.table, harness.site_id) == 2

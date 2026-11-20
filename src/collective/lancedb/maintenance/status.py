@@ -216,6 +216,13 @@ def _zodb_items(c: _Collector) -> None:
         # The site requires a newer extraction contract than this code's:
         # workers of this code leave it alone (spec 11 4.8).
         stats["required_body_contract"] = int(outbox.required_body_contract)
+        # The documents reconciliation (spec 11 4.9.1): the pass under way
+        # and the figures of the last one.
+        stats["reconcile"] = {
+            "cursor": outbox.reconcile_cursor,
+            "started_at": outbox.reconcile_started_at,
+            "last_pass": plain(outbox.reconcile_last_pass),
+        }
         if contract_behind(outbox):
             c.warn("contract_behind")
         return stats

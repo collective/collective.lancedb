@@ -1037,6 +1037,34 @@ class EmbeddedBackend:
             rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
         )
 
+    def document_keys(
+        self, table: TableName, site_id: str, uids: Sequence[str], *, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        if not uids:
+            self._handle(table)
+            return KeyPage(rows=(), cut=False)
+        where = f"site_id = {quote_literal(site_id)} AND {_uid_clause(uids)}"
+
+        def read(handle: Any) -> list[Row]:
+            rows: list[Row] = (
+                handle.search()
+                .where(where)
+                .select(ROW_KEY_COLUMNS)
+                .limit(limit + 1)
+                .to_list()
+            )
+            return rows
+
+        rows = self._read(table, read)
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def count_live_rows(self, table: TableName, site_id: str) -> int:
+        where = f"site_id = {quote_literal(site_id)} AND is_deleted = false"
+        return int(self._read(table, lambda handle: handle.count_rows(where)))
+
     def chunk_keys(
         self, table: TableName, uids: Sequence[str], *, limit: int
     ) -> ChunkKeyPage:
