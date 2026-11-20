@@ -95,3 +95,26 @@ def test_a_vector_hit_carries_the_chunk_version(harness: Any) -> None:
     )
     (hit,) = page.hits
     assert (hit.body_version, hit.body_contract) == (11, 2)
+
+
+def test_the_duplicate_repair_keeps_each_body_with_its_version(harness: Any) -> None:
+    # Two rows for one uid, each with its own body and version (W-7).
+    harness.write(versioned(harness, "u1", 2, body="older body"))
+    harness.add_raw_duplicate(
+        dataclasses.replace(
+            harness.record("u1", 3, body="newer body"), body_version=33, body_contract=2
+        )
+    )
+    # The filter-update branch keeps the newest row, body and version.
+    harness.write(harness.filters("u1", 4, acl=("Member",)))
+    record = stored(harness, "u1")
+    assert (record.body, record.body_version) == ("newer body", 33)
+    # The record branch writes the record's own pair.
+    harness.add_raw_duplicate(versioned(harness, "u1", 5, body="copy"))
+    harness.write(
+        dataclasses.replace(
+            harness.record("u1", 6, body="written"), body_version=66, body_contract=2
+        )
+    )
+    record = stored(harness, "u1")
+    assert (record.body, record.body_version) == ("written", 66)

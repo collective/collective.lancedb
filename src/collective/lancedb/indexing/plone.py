@@ -35,6 +35,8 @@ from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
+from collective.lancedb.indexing.versions import new_body_version
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
@@ -149,9 +151,22 @@ def extract_filter_columns(obj: Any, catalog: Any) -> FilterColumns:
 
 
 def extract_document(
-    obj: Any, catalog: Any, *, site_id: str, generation: str, uid: str
+    obj: Any,
+    catalog: Any,
+    *,
+    site_id: str,
+    generation: str,
+    uid: str,
+    body_version: int,
 ) -> DocumentRecord:
-    """The document as the catalog would index it."""
+    """The document as the catalog would index it.
+
+    ``body_version`` is the document's current version, read by the caller
+    in the same transaction as ``obj`` (spec 11, W0): the record holds the
+    text together with the version that text has.
+    """
+    if not isinstance(body_version, int) or isinstance(body_version, bool):
+        raise ValueError("an extracted document needs its body version")
     wrapper = _indexable(obj, catalog)
     description = _value(wrapper, "Description")
     return DocumentRecord(
@@ -162,6 +177,8 @@ def extract_document(
         description=_text(description) if description else None,
         body=_text(_value(wrapper, "SearchableText")),
         filters=extract_filter_columns(obj, catalog),
+        body_version=body_version,
+        body_contract=BODY_CONTRACT,
     )
 
 
@@ -198,8 +215,29 @@ class PloneSession:
             )
         # A delete whose object exists again is written as the document.
         return extract_document(
-            obj, catalog, site_id=self.site_id, generation=work.generation, uid=work.uid
+            obj,
+            catalog,
+            site_id=self.site_id,
+            generation=work.generation,
+            uid=work.uid,
+            body_version=self._body_version(work.uid),
         )
+
+    def _body_version(self, uid: str) -> int:
+        """The current body version of ``uid``, read in this tick's
+        transaction, the one the object is read in. Only a document that
+        has none gets one here (a build, or an outbox emptied by an
+        uninstall); an edit of the same document in another transaction
+        then conflicts on the same key."""
+        versions = self.outbox.body_versions
+        if versions is None:
+            # An outbox from before the versions: no version can be kept,
+            # and searches use no row until the outbox is made again.
+            return new_body_version()
+        found = versions.get(uid)
+        if found is None:
+            found = versions[uid] = new_body_version()
+        return int(found)
 
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         """The next uids of the catalog's UID index after ``after``."""
