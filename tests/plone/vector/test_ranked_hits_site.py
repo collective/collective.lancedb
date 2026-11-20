@@ -169,12 +169,11 @@ def test_vector_mode_takes_a_text_with_negation_as_a_sentence(
 
 
 def test_building_table_gives_chunks_not_built(searching: Searching) -> None:
-    # A table filled again from empty does not answer (here: the pending
-    # set is not trusted).
+    # A table filled from empty does not answer.
     state = state_of(searching.site.portal)
     assert state is not None
-    state.distrust()
-    state.restart_if_missed()
+    assert state.contract is not None
+    state.start_building(state.contract, epoch=state.epoch_seen)
     with pytest.raises(SearchUnavailable) as refused:
         searching.search("search", "vector")
     assert refused.value.reason == reasons.CHUNKS_NOT_BUILT

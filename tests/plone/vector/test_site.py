@@ -418,9 +418,10 @@ def test_mark_missed_starts_a_rescan_with_the_next_tick(site: Site) -> None:
     assert [site.backend.refresh(table) for table in tables] == versions
     report = site.tick()
     assert report.state_changed
-    # The error alone does not say which bodies were written: no chunk is
-    # taken as up to date, every document is embedded again.
-    assert (report.done, report.skipped) == (2, 0)
+    # The error alone does not say which bodies were written: the chunks
+    # are compared with the documents, and the one whose row changed is
+    # embedded again; the other is up to date.
+    assert (report.done, report.skipped) == (1, 1)
     assert "the newer body" in site.model.calls[-1][1]
     assert not state.missed
     assert state.state == "ready"

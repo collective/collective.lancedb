@@ -4,8 +4,7 @@ The state is ``building`` only while the chunks table is filled from
 empty; a comparison of a table that answers runs with the state left at
 ``ready`` (spec 11, 4.9.2, M4-7). Chunks of an older body that it finds
 are not answered by the readers' check of the body version, not by taking
-the table away. While the pending set is not trusted (``distrusted``,
-until it is taken out), the table does not answer, as before.
+the table away.
 """
 
 from __future__ import annotations
@@ -45,17 +44,6 @@ def test_an_epoch_change_rescans_with_the_table_answering(world: World) -> None:
     world.epoch = 2
     world.tick()
     assert (world.state.state, world.state.scanning) == ("ready", True)
-
-
-def test_a_distrusted_set_still_takes_the_table_away(world: World) -> None:
-    # The guard stays until it is taken out (spec 11, 5.2 X5).
-    changed_behind(world, 3 * DOCS_PER_TICK)
-    world.state.distrust()
-    world.tick()
-    assert world.state.state == "building"
-    world.run()
-    assert (world.state.state, world.state.scanning) == ("ready", False)
-    assert not world.state.distrusted
 
 
 def test_filling_an_empty_table_is_building(world: World) -> None:

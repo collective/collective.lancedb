@@ -51,8 +51,6 @@ def test_request_marks_the_record_and_nothing_else(site: Site) -> None:
     versions = [site.backend.refresh(table) for table in site.backend.list_tables()]
     assert vectorize.request_rescan(site.portal) is True
     assert state.missed
-    # Not the heavier mark, which has every document embedded again.
-    assert not state.distrusted
     assert (state.state, len(state.pending)) == ("ready", 0)
     assert (state.after_apply_failures, state.last_error) == (0, None)
     tables = site.backend.list_tables()
@@ -126,4 +124,4 @@ def test_request_does_nothing_for_a_site_without_chunks(site: Site) -> None:
     assert vectorize.request_rescan(site.portal) is False
     state = state_of(site.portal)
     assert state is not None
-    assert (state.state, state.missed, state.distrusted) == ("absent", False, False)
+    assert (state.state, state.missed) == ("absent", False)

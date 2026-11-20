@@ -300,7 +300,7 @@ def test_failed_hook_notes_only_what_was_written(flow: Flow) -> None:
     )
     assert len(flow.state.pending) == 0
     assert flow.state.after_apply_failures == 1
-    assert not flow.state.distrusted and not flow.state.missed
+    assert not flow.state.missed
 
 
 def test_handlers_do_nothing_without_the_record(
@@ -334,7 +334,7 @@ def test_site_without_chunks_notes_nothing(site: Site) -> None:
     vectorize.mark_missed(site.portal, RuntimeError("x"), batch, result)
     state = state_of(site.portal)
     assert state is not None
-    assert (state.state, len(state.pending), state.distrusted) == ("absent", 0, False)
+    assert (state.state, len(state.pending)) == ("absent", 0)
     assert site.tick().unavailable == reasons.VECTOR_DISABLED
 
 
@@ -354,14 +354,13 @@ def test_error_alone_restarts_a_scan_that_is_under_way(flow: Flow) -> None:
     assert BODY_B in flow.passages()
     assert flow.chunks("Anonymous")["a"] == [(gen(2), 0, len(BODY_B))]
     assert (flow.state.state, flow.state.scanning) == ("ready", False)
-    assert not flow.state.distrusted
 
 
 def test_error_alone_notes_nothing_for_a_site_without_chunks(site: Site) -> None:
     vectorize.mark_missed(site.portal, RuntimeError("x"))
     state = state_of(site.portal)
     assert state is not None
-    assert (state.state, state.missed, state.distrusted) == ("absent", False, False)
+    assert (state.state, state.missed) == ("absent", False)
     # The failure is counted for the status page, and nothing else: no
     # warning about a scan on a site that never used vector search.
     assert (state.after_apply_failures, state.last_error) == (1, "RuntimeError")
