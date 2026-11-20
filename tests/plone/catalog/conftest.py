@@ -11,6 +11,7 @@ from tempfile import gettempdir
 from typing import Any
 
 import pytest
+from tests.versions import stamped
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.catalog import build_store
@@ -126,6 +127,8 @@ class Lance:
             "body",
             FilterColumns(acl, None, None),
         )
+        # The version the site holds for the document, as the worker writes.
+        record = stamped(self.portal, record)
         self.entrance.backend.apply(
             active_table(self.portal),
             WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC)),

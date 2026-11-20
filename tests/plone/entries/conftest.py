@@ -23,6 +23,7 @@ from plone.app.testing import TEST_USER_ID
 from plone.app.testing import login
 from plone.app.testing import setRoles
 from plone.testing.zope import Browser
+from tests.versions import stamped
 from zope.component import getGlobalSiteManager
 from zope.interface import Interface
 
@@ -106,6 +107,8 @@ class Site:
             "kumquat",
             FilterColumns(acl or self.acl_of(name), None, None),
         )
+        # The version the site holds for the document, as the worker writes.
+        record = stamped(self.portal, record)
         self.backend.apply(
             self.table, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
         )

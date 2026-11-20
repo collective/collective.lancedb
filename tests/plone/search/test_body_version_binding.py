@@ -302,7 +302,9 @@ def test_read_side_refuses_display_while_body_is_unsettled(world: World) -> None
     )
     world.fetch_calls.clear()
     found = world.search(NEW)
-    assert item_of(world, found), "the document is found through the widened row"
+    # The widened row holds an older body than the current version: no
+    # search uses it (spec 11, R0), so the document is not found at all.
+    assert item_of(world, found) is None
     no_secret(world, found)
     assert all(world.uid not in (p.uids or ()) for p in world.fetch_calls)
 
@@ -349,7 +351,9 @@ def test_normal_latest_body_has_a_snippet(world: World) -> None:
 def test_previous_reader_gets_no_snippet_while_unsettled(world: World) -> None:
     dead_after_edit(world)
     found = world.search(OLD)
-    assert item_of(world, found) is not None
+    # Until its body write succeeds, the edited document is out of the
+    # search for every reader (spec 11, R0): its row holds an older body.
+    assert item_of(world, found) is None
     no_secret(world, found)
 
 

@@ -48,6 +48,7 @@ from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
 from collective.lancedb.security.acl import index_predicate
 from collective.lancedb.security.acl import read_tokens
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.text.fulltext import FullTextResult
 from collective.lancedb.text.syntax import parse_catalog_text
 
@@ -148,11 +149,15 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         if gate.empty or gate.handle is None:
             return self._empty()
         handle = gate.handle
+        # Read in this request's snapshot; an unreadable version store ends
+        # in the refusal of any unexpected error (no partial answer).
+        current = current_versions(portal_of(catalog))
         try:
             result = handle.backend.match_uids(
                 handle.table,
                 index_predicate(handle.site_id, acl),  # type: ignore[arg-type]
                 parsed.node,
+                current=current,
             )
         except ConflictError:
             raise

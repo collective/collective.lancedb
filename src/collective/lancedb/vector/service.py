@@ -39,6 +39,9 @@ from collective.lancedb.security.authorizer import AUTH_CHUNK
 from collective.lancedb.security.authorizer import MAX_CANDIDATES
 from collective.lancedb.security.authorizer import AuthorizedHit
 from collective.lancedb.security.authorizer import FinalAuthorizer
+from collective.lancedb.security.current import CurrentVersions
+from collective.lancedb.security.current import VersionsUnreadable
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -230,6 +233,7 @@ def rank_candidates(
     node: TextQuery | None,
     filters: Mapping[str, Any],
     provider: Any,
+    current: CurrentVersions,
     text: str | None = None,
 ) -> RankedHits:
     """The ranked hits of a vector or hybrid search.
@@ -285,7 +289,7 @@ def rank_candidates(
         else:
             assert node is not None
             keyword = _keyword_side(
-                backend, authorizer, documents, predicate, node, filters
+                backend, authorizer, documents, predicate, node, filters, current
             )
             ranking = rank_hybrid(keyword, vector)
             keyword_uids = frozenset(hit.uid for hit in keyword.hits)
@@ -293,6 +297,8 @@ def rank_candidates(
         raise
     except BackendError as exc:
         raise RankingRefused(reasons.reason_for_error(exc)) from exc
+    except VersionsUnreadable as exc:
+        raise RankingRefused(reasons.LANCE_ERROR) from exc
     return RankedHits(
         hits=ranking.hits,
         spans=MappingProxyType(
@@ -313,6 +319,7 @@ def _keyword_side(
     predicate: Any,
     node: TextQuery,
     filters: Mapping[str, Any],
+    current: CurrentVersions,
 ) -> Side[AuthorizedHit]:
     """The authorized keyword matches, best first, up to ``DEPTH``.
 
@@ -320,7 +327,7 @@ def _keyword_side(
     time until there are enough, none are left, or as many were asked of
     the catalog as one search may ask.
     """
-    result = backend.match_uids(documents, predicate, node)
+    result = backend.match_uids(documents, predicate, node, current=current)
     if not result.complete:
         raise RankingRefused(result.reason or reasons.INCOMPLETE)
     ranked = sorted(result.ranks, key=lambda uid: (result.ranks[uid], uid))
@@ -373,6 +380,12 @@ def ranked_hits(
     except BackendError as exc:
         raise refuse(reasons.reason_for_error(exc)) from exc
     try:
+        current = current_versions(site)
+    except ConflictError:
+        raise
+    except VersionsUnreadable as exc:
+        raise refuse(reasons.LANCE_ERROR) from exc
+    try:
         return rank_candidates(
             handle.backend,
             FinalAuthorizer(catalog),
@@ -384,6 +397,7 @@ def ranked_hits(
             node=None if plain else parsed.node,
             filters=request.filters,
             provider=provider,
+            current=current,
             text=request.text if plain else None,
         )
     except RankingRefused as exc:

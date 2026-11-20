@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 from ZODB.POSException import ConflictError
 
 from collective.lancedb import reasons
@@ -24,6 +26,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.embedding.fake import FakeEmbeddingProvider
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.security.authorizer import MAX_CANDIDATES
 from collective.lancedb.security.authorizer import FinalAuthorizer
 from collective.lancedb.text.ast import All
@@ -77,7 +80,17 @@ class World:
             DOCUMENTS,
             WriteBatch(
                 upserts=tuple(
-                    DocumentRecord(SITE, uid, GEN, "t", None, body, filters[uid])
+                    DocumentRecord(
+                        SITE,
+                        uid,
+                        GEN,
+                        "t",
+                        None,
+                        body,
+                        filters[uid],
+                        body_version=TEST_VERSION,
+                        body_contract=BODY_CONTRACT,
+                    )
                     for uid, body in bodies.items()
                 ),
                 indexed_at=datetime(2026, 4, 11, tzinfo=UTC),
@@ -121,6 +134,7 @@ class World:
             documents=DOCUMENTS,
             chunks=CHUNKS,
             site_id=SITE,
+            current=EVERY_UID,
             tokens=TOKENS,
             mode=mode,
             node=node,
@@ -253,6 +267,7 @@ def test_each_mode_is_asked_with_its_own_input() -> None:
                 documents=DOCUMENTS,
                 chunks=CHUNKS,
                 site_id=SITE,
+                current=EVERY_UID,
                 tokens=TOKENS,
                 mode=mode,
                 node=node,
@@ -322,7 +337,17 @@ def test_keyword_side_stops_at_max_candidates_and_reports_truncated() -> None:
         DOCUMENTS,
         WriteBatch(
             upserts=tuple(
-                DocumentRecord(SITE, uid, GEN, "t", None, "b", PUBLIC)
+                DocumentRecord(
+                    SITE,
+                    uid,
+                    GEN,
+                    "t",
+                    None,
+                    "b",
+                    PUBLIC,
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
+                )
                 for uid in matches
             ),
             indexed_at=datetime(2026, 4, 11, tzinfo=UTC),
@@ -346,7 +371,17 @@ def test_keyword_side_stops_when_it_has_enough() -> None:
         DOCUMENTS,
         WriteBatch(
             upserts=tuple(
-                DocumentRecord(SITE, uid, GEN, "t", None, "b", PUBLIC)
+                DocumentRecord(
+                    SITE,
+                    uid,
+                    GEN,
+                    "t",
+                    None,
+                    "b",
+                    PUBLIC,
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
+                )
                 for uid in matches
             ),
             indexed_at=datetime(2026, 4, 11, tzinfo=UTC),

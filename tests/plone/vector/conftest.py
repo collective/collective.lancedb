@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import stamped
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.records import DocumentRecord
@@ -105,8 +106,10 @@ class Site:
         vectorize.after_apply(self.portal, self.backend, batch, result)
 
     def doc(self, uid: str, generation: int = 1, body: str = "some words") -> Any:
-        return DocumentRecord(
-            self.site_id, uid, gen(generation), "t", None, body, PUBLIC
+        # The version the site holds for the uid, as the worker writes.
+        return stamped(
+            self.portal,
+            DocumentRecord(self.site_id, uid, gen(generation), "t", None, body, PUBLIC),
         )
 
     def tick(self) -> Any:

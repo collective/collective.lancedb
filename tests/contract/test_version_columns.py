@@ -62,7 +62,9 @@ def test_a_filter_update_keeps_the_version(harness: Any) -> None:
 
 
 def test_a_record_without_a_version_reads_back_without_one(harness: Any) -> None:
-    harness.write(harness.record("u1"))
+    harness.write(
+        dataclasses.replace(harness.record("u1"), body_version=None, body_contract=None)
+    )
     record = stored(harness, "u1")
     assert (record.body_version, record.body_contract) == (None, None)
 

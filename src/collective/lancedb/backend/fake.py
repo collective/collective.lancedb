@@ -66,6 +66,7 @@ from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -232,11 +233,13 @@ class FakeBackend:
         predicate: Predicate,
         node: TextQuery,
         *,
+        current: CurrentVersions,
         deadline: float | None = None,
     ) -> FullTextResult:
         """The scripted uids, in their order, that match ``predicate``.
 
-        The words of ``node`` are not looked at.
+        The words of ``node`` are not looked at. A uid matches only through
+        a row that ``current`` accepts.
         """
         if not isinstance(node, Term | Phrase | Not | All | AnyOf):
             raise ValueError("node must be a text query")
@@ -248,7 +251,10 @@ class FakeBackend:
         if script.reason is not None:
             return FullTextResult(complete=False, reason=script.reason)
         matching = {
-            row["uid"] for row in state.rows if predicate_matches(predicate, row)
+            row["uid"]
+            for row in state.rows
+            if predicate_matches(predicate, row)
+            and current.accepts(row["uid"], row["body_version"], row["body_contract"])
         }
         ordered = [uid for uid in dict.fromkeys(script.uids) if uid in matching]
         return FullTextResult(
