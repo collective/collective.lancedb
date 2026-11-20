@@ -126,7 +126,9 @@ def test_security_reindex_enqueues_security_update(committed_portal: Any) -> Non
     assert kinds(portal, document.UID()) == ["security_update"]
 
 
-def test_position_reindex_enqueues_nothing(committed_portal: Any) -> None:
+def test_position_reindex_is_body_work(committed_portal: Any) -> None:
+    # Fail closed (spec 11, E0): a name not known to leave the text alone
+    # may change it.
     portal = committed_portal
     document = api.content.create(container=portal, type="Document", id="doc")
     transaction.commit()
@@ -137,7 +139,7 @@ def test_position_reindex_enqueues_nothing(committed_portal: Any) -> None:
     transaction.commit()
     document.reindexObject(idxs=["getObjPositionInParent", "modified"])
     transaction.commit()
-    assert kinds(portal, document.UID()) == []
+    assert kinds(portal, document.UID()) == ["upsert"]
 
 
 def test_move_becomes_upsert(committed_portal: Any) -> None:
