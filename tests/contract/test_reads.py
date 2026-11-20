@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.predicate import ANY_TIME
 from collective.lancedb.backend.predicate import UNRESTRICTED
@@ -40,19 +41,26 @@ def test_fetch_texts_applies_the_predicate(harness: Any) -> None:
     )
     harness.write(harness.record("u4", site_id="/sites/Other"))
     everything = ("u1", "u2", "u3", "u4", "nope")
-    texts = harness.backend.fetch_texts(harness.table, _by_uid(harness, *everything))
+    texts = harness.backend.fetch_texts(
+        harness.table, _by_uid(harness, *everything), current=ANY_ROW
+    )
     assert set(texts) == {"u1", "u2"}
     assert (texts["u1"].title, texts["u1"].body) == ("T1", "B1")
     assert texts["u1"].generation == harness.gen(1)
     only_a = _by_uid(harness, *everything, acl=Tokens(("a",)))
-    assert set(harness.backend.fetch_texts(harness.table, only_a)) == {"u1"}
-    assert harness.backend.fetch_texts(harness.table, _by_uid(harness)) == {}
+    assert set(harness.backend.fetch_texts(harness.table, only_a, current=ANY_ROW)) == {
+        "u1"
+    }
+    assert (
+        harness.backend.fetch_texts(harness.table, _by_uid(harness), current=ANY_ROW)
+        == {}
+    )
 
 
 def test_fetch_texts_requires_uids(harness: Any) -> None:
     unbounded = Predicate(site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME)
     with pytest.raises(ValueError):
-        harness.backend.fetch_texts(harness.table, unbounded)
+        harness.backend.fetch_texts(harness.table, unbounded, current=ANY_ROW)
 
 
 def test_fetch_texts_keeps_null_description(harness: Any) -> None:
@@ -63,7 +71,7 @@ def test_fetch_texts_keeps_null_description(harness: Any) -> None:
 def test_fetch_texts_body_limit(harness: Any) -> None:
     harness.write(harness.record("u1", body="abcdef", title="Full title"))
     texts = harness.backend.fetch_texts(
-        harness.table, _by_uid(harness, "u1"), body_limit=3
+        harness.table, _by_uid(harness, "u1"), current=ANY_ROW, body_limit=3
     )
     assert (texts["u1"].body, texts["u1"].title) == ("abc", "Full title")
 

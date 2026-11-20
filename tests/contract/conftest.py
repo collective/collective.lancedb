@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import ANY_ROW
 from tests.versions import EVERY_UID
 from tests.versions import TEST_VERSION
 
@@ -124,7 +125,9 @@ class Harness:
         predicate = Predicate(
             site_id=self.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
         )
-        texts: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
+        texts: dict[str, Any] = self.backend.fetch_texts(
+            self.table, predicate, current=ANY_ROW
+        )
         return texts
 
     def fail_once_at(self, point: str) -> None:

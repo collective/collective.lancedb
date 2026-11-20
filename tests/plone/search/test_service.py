@@ -71,9 +71,9 @@ def fetch_calls(site: Site, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
     original = site.backend.fetch_texts
 
-    def spy(table: Any, predicate: Any, *, body_limit: Any = None) -> Any:
+    def spy(table: Any, predicate: Any, **kw: Any) -> Any:
         calls.append(predicate)
-        return original(table, predicate, body_limit=body_limit)
+        return original(table, predicate, **kw)
 
     monkeypatch.setattr(site.backend, "fetch_texts", spy)
     return calls

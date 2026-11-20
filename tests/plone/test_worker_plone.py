@@ -15,6 +15,7 @@ import transaction
 from DateTime import DateTime
 from plone.app.testing import SITE_OWNER_NAME
 from plone.app.testing import login
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -70,7 +71,7 @@ def texts(backend: FakeBackend, portal: Any, *uids: str) -> dict[str, Any]:
     predicate = Predicate(
         site_id=site_id_of(portal), acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
     )
-    found: dict[str, Any] = backend.fetch_texts(table, predicate)
+    found: dict[str, Any] = backend.fetch_texts(table, predicate, current=ANY_ROW)
     return found
 
 

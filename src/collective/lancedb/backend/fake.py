@@ -316,13 +316,20 @@ class FakeBackend:
         return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
 
     def fetch_texts(
-        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+        self,
+        table: TableName,
+        predicate: Predicate,
+        *,
+        current: CurrentVersions,
+        body_limit: int | None = None,
     ) -> dict[str, DocumentText]:
         require_uids(predicate, body_limit)
         state = self._table(table)
         matching: dict[str, list[Row]] = {}
         for row in state.rows:
-            if predicate_matches(predicate, row):
+            if predicate_matches(predicate, row) and current.accepts(
+                row["uid"], row["body_version"], row["body_contract"]
+            ):
                 matching.setdefault(row["uid"], []).append(row)
         return {
             uid: document_text(newest(rows), body_limit)

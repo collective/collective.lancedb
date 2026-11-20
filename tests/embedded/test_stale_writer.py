@@ -24,6 +24,7 @@ from typing import Any
 import lancedb
 import pyarrow as pa
 import pytest
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -78,7 +79,7 @@ class Pair:
 
     def shown(self) -> str | None:
         predicate = Predicate(SITE, Tokens(("group:g",)), ANY_TIME, uids=("doc",))
-        texts = self.new.fetch_texts(TABLE, predicate)
+        texts = self.new.fetch_texts(TABLE, predicate, current=ANY_ROW)
         return texts["doc"].body if "doc" in texts else None
 
     def add_raw(self, item: DocumentRecord, when: datetime) -> None:

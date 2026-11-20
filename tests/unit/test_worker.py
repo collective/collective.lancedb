@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import transaction
 from persistent.mapping import PersistentMapping
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.fake import FakeBackend
@@ -1369,7 +1370,9 @@ def test_cursor_finishes_with_overlapping_jobs(world: World) -> None:
     by_uid = Predicate(
         site_id="/a", acl=UNRESTRICTED, dates=ANY_TIME, uids=("d001", "d004")
     )
-    texts = world.backend.fetch_texts(documents_table_name("/a"), by_uid)
+    texts = world.backend.fetch_texts(
+        documents_table_name("/a"), by_uid, current=ANY_ROW
+    )
     assert {uid: text.title for uid, text in texts.items()} == {
         "d001": "Edited d001",
         "d004": "Edited d004",

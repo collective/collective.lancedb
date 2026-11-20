@@ -45,6 +45,7 @@ from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.plone import PloneSiteSource
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from plone import api
@@ -140,7 +141,11 @@ class World:
             ANY_TIME,
             uids=(self.uid,),
         )
-        found: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
+        transaction.begin()
+        # The rows a search may use for the user: the site's own versions.
+        found: dict[str, Any] = self.backend.fetch_texts(
+            self.table, predicate, current=current_versions(self.portal)
+        )
         return found
 
     def search(self, user: str, text: str = "zebra") -> dict[str, Any]:

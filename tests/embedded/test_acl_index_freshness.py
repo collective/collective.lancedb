@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from tests.versions import ANY_ROW
 from tests.versions import EVERY_UID
 from tests.versions import TEST_VERSION
 
@@ -49,7 +50,7 @@ def matches(backend: EmbeddedBackend, *tokens: str) -> set[str]:
 
 def readable(backend: EmbeddedBackend, *tokens: str) -> set[str]:
     predicate = Predicate(SITE, Tokens(tokens), ANY_TIME, uids=tuple(UIDS))
-    return set(backend.fetch_texts(TABLE, predicate))
+    return set(backend.fetch_texts(TABLE, predicate, current=ANY_ROW))
 
 
 @pytest.fixture

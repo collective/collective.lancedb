@@ -149,6 +149,8 @@ _TEXT_COLUMNS = [
     "title",
     "description",
     "body",
+    "body_version",
+    "body_contract",
 ]
 
 
@@ -689,7 +691,12 @@ class EmbeddedBackend:
         return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
 
     def fetch_texts(
-        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+        self,
+        table: TableName,
+        predicate: Predicate,
+        *,
+        current: CurrentVersions,
+        body_limit: int | None = None,
     ) -> dict[str, DocumentText]:
         require_uids(predicate, body_limit)
         where = compile_predicate(predicate)
@@ -698,7 +705,10 @@ class EmbeddedBackend:
         )
         matching: dict[str, list[Row]] = {}
         for row in rows:
-            matching.setdefault(row["uid"], []).append(row)
+            # Each row is checked before the newest of a uid is chosen: an
+            # older body never stands in for the current one (spec 11, R0).
+            if current.accepts(row["uid"], row["body_version"], row["body_contract"]):
+                matching.setdefault(row["uid"], []).append(row)
         return {
             uid: document_text(newest(group), body_limit)
             for uid, group in matching.items()
