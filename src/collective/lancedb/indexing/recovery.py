@@ -65,8 +65,6 @@ def on_acquire(
         session.state.bump_epoch()
         session.state.publish(table, current, now=now)
     took_over = acquired.previous == "expired"
-    if took_over:
-        session.state.note_takeover(now)
     return RecoveryReport(
         site_id=session.site_id,
         rolled_back=rolled_back,

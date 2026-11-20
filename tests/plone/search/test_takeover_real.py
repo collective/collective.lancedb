@@ -5,21 +5,19 @@ does not know of: here, the older secret text, with the body version it
 had when that text was current (a writer writes the version of its own
 snapshot, spec 11 W0). That row holds an older version than the
 document's, so no search uses it (R0): the granted user is never shown
-the secret, inside the two lease lifetimes after the takeover or after
-them. On the fake backend and on LanceDB, through the worker.
+the secret, at any time after the takeover. On the fake backend and on
+LanceDB, through the worker.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import time
 
 import pytest
 import transaction
 
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.indexing.outbox import get_outbox
-from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.site import site_id_of
 
 from .test_body_version_binding import NEW
@@ -74,20 +72,10 @@ def old_now() -> object:
     return datetime.now(UTC)
 
 
-def took_over(world: World, at: float) -> None:  # noqa: F811
-    transaction.begin()
-    ensure_writer_state(world.portal).note_takeover(at)
-    transaction.commit()
-
-
-@pytest.mark.parametrize("window", ["inside", "after"])
 def test_the_text_an_earlier_holder_left_is_never_shown(
     world: World,  # noqa: F811
-    window: str,
 ) -> None:
     an_earlier_holder_left_the_old_text(world)
-    ttl = world.worker().worker_settings.lease_ttl
-    took_over(world, time.time() if window == "inside" else time.time() - 2 * ttl - 1)
     world.grant(NEW)
     world.drain()
     # Whatever the stored row holds, the granted user is never shown the

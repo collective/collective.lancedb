@@ -54,11 +54,3 @@ def test_bump_epoch() -> None:
     assert state.bump_epoch() == 1
     assert state.bump_epoch() == 2
     assert state.published().epoch == 2  # readers see the new epoch
-
-
-def test_takeover_time_is_kept_across_publish() -> None:
-    state = WriterState()
-    state.note_takeover(T0)
-    state.publish(TABLE, 1, now=T0 + 5)
-    state.publish(TABLE, 2, now=T0 + 9)
-    assert state.takeover_at() == T0
