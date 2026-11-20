@@ -208,7 +208,7 @@ def test_snippets_by_span_or_by_words(anonymous: Site, ranking: Ranking) -> None
     assert by_span.snippet is not None
     assert by_span.snippet.text.startswith("kumq")
     assert by_span.snippet.highlights == ()
-    # The span no longer fits the body: nothing is shown in part.
+    # The span is not inside the body read: nothing is shown in part.
     assert out_of_body.snippet is None
     assert out_of_body.snippet_unavailable == DISPLAY_UNAVAILABLE
     assert by_words.snippet is not None

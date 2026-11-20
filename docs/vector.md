@@ -151,9 +151,9 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
 - Snippets: a result the keyword side found has the keyword snippet, with
   highlights. A result only the vector side found has an excerpt around
   its closest chunk, without highlights. That excerpt is `null`
-  (`display_unavailable`) when the text changed since it was embedded so
-  that the chunk no longer fits, or when the chunk lies beyond the part of
-  the text searched for snippets.
+  (`display_unavailable`) when the chunk lies beyond the part of the text
+  read for snippets, or when the text cannot be read. The chunks a search
+  uses are of the document's current text, the one that is shown.
 
 ## When it cannot answer
 
