@@ -1,4 +1,4 @@
-"""Review-only H2 abort boundary; product sources are unchanged."""
+"""A transaction aborted after a row was deleted, before its chunks were."""
 
 import time
 
@@ -12,7 +12,7 @@ from tests.plone.vector.test_worker_to_rest import world  # noqa: F401
 pytestmark = pytest.mark.plone
 
 
-def test_codex_h2_abort_after_tombstone_before_chunks(
+def test_abort_after_tombstone_before_chunks(
     flow: Flow,  # noqa: F811
 ) -> None:
     """A document deleted after a switch comes back with the older table
@@ -68,7 +68,7 @@ def test_codex_h2_abort_after_tombstone_before_chunks(
             from ZODB.POSException import ConflictError
 
             interrupted.append(gone)
-            raise ConflictError("codex H2 boundary after native tombstone")
+            raise ConflictError("aborted after the row was deleted")
         return real_after_apply(session, backend, batch, result, manager)
 
     flow.monkeypatch.setattr(worker, "_after_apply", abort_before_chunks)
@@ -84,23 +84,8 @@ def test_codex_h2_abort_after_tombstone_before_chunks(
     assert gone not in live()
     backend.refresh(chunks)
     remaining = backend.chunk_generations(chunks, [gone])
-    state = flow.state()
-    outbox = get_outbox(portal)
-    print(
-        "CODEX_H2",
-        {
-            "aborted_once": len(interrupted),
-            "document_live": gone in live(),
-            "chunks_remain": bool(remaining),
-            "build_finished": outbox.build_progress() is None,
-            "vector_state": state.state,
-            "pending": len(state.pending),
-            "failed": len(state.failed),
-            "missed": state.missed,
-        },
-    )
     assert len(interrupted) == 1
-    assert remaining == {}, "H2: abort lost the chunk deletion obligation"
+    assert remaining == {}, "the abort lost the deletion of the chunks"
 
     # The documents the catalog has keep their rows and chunks.
     assert kept in live()

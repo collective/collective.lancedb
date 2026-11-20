@@ -174,7 +174,7 @@ def test_a_failed_uid_that_cannot_be_judged_still_tries_the_other_body(
     monkeypatch: pytest.MonkeyPatch,
     how: str,
 ) -> None:
-    # Codex F5: the comparison of the failed input with the present row
+    # The comparison of the failed input with the present row
     # does not depend on whether the chunk set can be judged.
     newer = failed_on_a(world, monkeypatch, how)
     world.documents = newer

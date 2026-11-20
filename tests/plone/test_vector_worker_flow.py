@@ -415,7 +415,7 @@ def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
     when: str,
     how: str,
 ) -> None:
-    # 09-F4, as Codex's probe ran it: the hook fails for body B (before or
+    # As a review's probe ran it: the hook fails for body B (before or
     # after it noted the document as pending), the worker undoes its writes
     # and goes on; an ACL-only update follows while embedding is blocked.
     # Once embedding is possible again, B must be embedded: the ACL update
