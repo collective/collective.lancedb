@@ -19,7 +19,7 @@ and the vector modes answer `501` with the reason `vector_not_installed`.
 | Plone | Python | `[vector]` |
 |---|---|---|
 | 6.2 | 3.13 | Supported; tested in CI with the extra. |
-| 6.2 | 3.14 | Supported; tested in CI with the extra. Loading the real model on Python 3.14 has not been checked yet. |
+| 6.2 | 3.14 | Supported; tested in CI with the extra. Loading the real model and embedding with it were checked on Python 3.14 (x86_64 Linux). The wheels it needs (onnxruntime among them) are `manylinux_2_28`: glibc 2.28 or newer is required. |
 | 6.1 | 3.12 | **Not available.** The extra cannot be installed with Plone 6.1's constraints (they pin `filelock`, which the model download library needs in another version). |
 | 6.0 | 3.11 | **Not supported.** The dependencies install, but it is not tested. |
 
