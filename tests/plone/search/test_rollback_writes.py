@@ -3,9 +3,9 @@
 A rollback takes back a table whose rows carry older generations than the
 writes the table taken over had. The merge refuses only a generation
 older than the stored row's (spec 01 4.3, rule 12), so writes after the
-rollback go through; while the rows are distrusted, an ACL change is
-written with the object's text (spec 08 5.3, the distrust mark). Both on
-the fake backend and on LanceDB. The steps are those of the review's
+rollback go through; rows of a text older than the document's are used
+by no search (spec 11, R0) and a reconciliation pass writes them again.
+Both on the fake backend and on LanceDB. The steps are those of the review's
 probe, unchanged.
 """
 
