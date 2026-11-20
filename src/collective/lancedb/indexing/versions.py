@@ -29,9 +29,4 @@ def contract_behind(outbox: object) -> bool:
     """Whether the site of ``outbox`` requires a newer extraction contract
     than this code's: a worker of this code must then leave it alone."""
     required = getattr(outbox, "required_body_contract", BODY_CONTRACT)
-    return int(required) > _code_contract()
-
-
-def _code_contract() -> int:
-    # Read at call time, so the module's value is the one that counts.
-    return int(globals()["BODY_CONTRACT"])
+    return int(required) > BODY_CONTRACT

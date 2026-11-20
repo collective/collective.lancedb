@@ -43,7 +43,11 @@ class Step:
 
 def due(outbox: Any, now: float, interval: float) -> bool:
     """Whether a range is to be read now: a pass is under way, or the last
-    one ended at least ``interval`` seconds ago (or there was none)."""
+    one ended at least ``interval`` seconds ago (or there was none). Never
+    while a build runs: it writes every document, and the work a pass would
+    queue would take the build's place in the ticks."""
+    if outbox.build is not None:
+        return False
     if outbox.reconcile_cursor is not None:
         return True
     ended = outbox.reconcile_ended_at

@@ -36,7 +36,6 @@ from typing import Protocol
 import transaction
 from ZODB.POSException import ConflictError
 
-from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
@@ -59,7 +58,6 @@ from collective.lancedb.indexing.reconcile import RECONCILE_PAGE
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
-from collective.lancedb.security.current import VersionsUnreadable
 from collective.lancedb.store import StoreCheck
 from collective.lancedb.store import StoreReport
 
@@ -79,6 +77,11 @@ _CATALOG_PAGE = 1000
 
 class WorkerAlreadyRunning(RuntimeError):
     """The process already runs a worker."""
+
+
+class SiteSkipped(Exception):
+    """The site is not this worker's to work on now (its extraction
+    contract is newer than this code's): it is left as it is, quietly."""
 
 
 class BuildUnavailable(RuntimeError):
@@ -563,6 +566,10 @@ class IndexWorker:
                         ):
                             continue
                         worked = self._tick_site(connection, manager, site_id) or worked
+                    except SiteSkipped:
+                        # Seen when the site was opened: nothing was done.
+                        if self._in_transaction(manager):
+                            manager.abort()
                     except Exception as exc:
                         # One site's failure does not stop the others.
                         logger.exception("the tick of a site failed")
@@ -586,8 +593,10 @@ class IndexWorker:
                         self._duplicate_scan_at = None
                         self._duplicate_scan_left = None
                 if self._lease is not None and self._scan_requested:
-                    requested = sorted(self._scan_requested)
-                    self._scan_requested.clear()
+                    # Only the sites of this round: a request for a site left
+                    # out waits until it is worked on again.
+                    requested = sorted(self._scan_requested & set(site_ids))
+                    self._scan_requested.difference_update(requested)
                     unfinished = self._scan_duplicates(connection, manager, requested)
                     self._scan_requested.update(unfinished)
             finally:
@@ -662,6 +671,12 @@ class IndexWorker:
             except ConflictError:
                 manager.abort()
                 self._counters.conflicts += 1
+                unfinished.append(site_id)
+                continue
+            except SiteSkipped:
+                # The request waits for a worker of the site's contract.
+                if self._in_transaction(manager):
+                    manager.abort()
                 unfinished.append(site_id)
                 continue
             except Exception as exc:
@@ -1300,7 +1315,12 @@ class IndexWorker:
             # Gives way to edits: the same range is read again next time.
             manager.abort()
             self._counters.reconcile_conflicts += 1
-        except (BackendError, VersionsUnreadable) as exc:
+        except SiteSkipped:
+            manager.abort()
+            raise
+        except Exception as exc:
+            # Logged, and the tick goes on: the site's other work after the
+            # commit (requests, vector, upkeep) does not depend on it.
             manager.abort()
             self._counters.last_error = type(exc).__name__
             logger.warning("the reconciliation of %s failed (%s)", site_id, exc)
