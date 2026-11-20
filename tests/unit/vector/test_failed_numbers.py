@@ -4,8 +4,8 @@ A failed uid keeps the body version and contract number of the documents
 row that failed. The comparison passes it over while the row is the
 same, and makes it pending again (with a fresh count) once the row is
 another body: going back to a table and forward again changes the row
-without a write, so no hook makes the uid pending (spec 11, 4.9.2,
-M4-4, M4-4b). Run on the fake backend and on LanceDB.
+without a write, so no hook makes the uid pending. Run on the fake
+backend and on LanceDB.
 """
 
 from __future__ import annotations
@@ -58,7 +58,6 @@ def test_failed_keeps_the_numbers_of_the_row(world: World) -> None:  # noqa: F81
 
 
 def test_success_after_a_write_leaves_nothing_behind(world: World) -> None:  # noqa: F811
-    # M4-4.
     world.ready()
     world.write(versioned(world.doc("a", body=FAILING), 7))
     give_up(world)
@@ -75,7 +74,7 @@ def test_success_after_a_write_leaves_nothing_behind(world: World) -> None:  # n
 
 
 def test_going_forward_again_tries_the_other_body(world: World) -> None:  # noqa: F811
-    # M4-4b: the newer table has B, the one taken back has A. Vector
+    # The newer table has B, the one taken back has A. Vector
     # search fails on A; going forward to B again is no write.
     world.ready()
     newer = world.documents
@@ -124,10 +123,10 @@ def failed_on_a(
     monkeypatch: pytest.MonkeyPatch,
     how: str,
 ) -> str:
-    """M4-4b with the uid's rows such that its chunk set cannot be judged:
-    its documents rows duplicated, or its chunks filling a read alone. The
-    scan is left on the table of before (A, failed); the newer table (B)
-    is returned."""
+    """Going forward again, with the uid's rows such that its chunk set
+    cannot be judged: its documents rows duplicated, or its chunks filling
+    a read alone. The scan is left on the table of before (A, failed); the
+    newer table (B) is returned."""
     world.ready()
     newer = world.documents
     before = documents_table_name(SITE + "-before")

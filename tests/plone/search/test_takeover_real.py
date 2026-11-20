@@ -3,8 +3,8 @@
 The previous holder of an expired lease may have written what the outbox
 does not know of: here, the older secret text, with the body version it
 had when that text was current (a writer writes the version of its own
-snapshot, spec 11 W0). That row holds an older version than the
-document's, so no search uses it (R0): the granted user is never shown
+snapshot). That row holds an older version than the
+document's, so no search uses it: the granted user is never shown
 the secret, at any time after the takeover. On the fake backend and on
 LanceDB, through the worker.
 """

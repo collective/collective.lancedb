@@ -1,4 +1,4 @@
-"""Vector candidates are checked chunk by chunk (spec 11, R0; MUST 1).
+"""Vector candidates are checked chunk by chunk.
 
 A chunk of an older body is no candidate, and it is dropped before the
 chunks of a document are put together: a stale nearest chunk must not

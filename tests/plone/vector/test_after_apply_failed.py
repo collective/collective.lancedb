@@ -1,4 +1,4 @@
-"""09-F4: a failing after_apply must not lose what is still to embed.
+"""A failing after_apply must not lose what is still to embed.
 
 The worker undoes what a failed hook wrote (a savepoint) and goes on with
 the keyword write. Here the worker's part is played out step by step with
@@ -129,7 +129,7 @@ class Flow:
 
     def edit(self, generation: int, body: str) -> DocumentRecord:
         """Document "a" edited: a new body version first, as the edit's own
-        transaction gives it (spec 11, E0), then its row."""
+        transaction gives it, then its row."""
         from collective.lancedb.indexing.outbox import get_outbox
         from collective.lancedb.indexing.versions import new_body_version
 
@@ -252,7 +252,7 @@ def test_without_any_handler_the_older_body_is_not_used(flow: Flow) -> None:
     # Neither handler called: the body is not noted, and an ACL update gives
     # the older body's chunks the new generation. They carry the older
     # body's version: no search uses them, and the comparison of the chunks
-    # with the documents embeds the present body (spec 11).
+    # with the documents embeds the present body.
     site = flow.site
     flow.block("off")
     flow.write_with_failing_hook("after", "none", flow.edit(2, BODY_B))

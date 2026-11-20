@@ -1,4 +1,4 @@
-"""The entry points that pass SearchableText to the catalog (spec 06b section 3).
+"""The entry points that pass SearchableText to the catalog.
 
 Each entry runs a search the way that entry does, as anonymous, and returns
 what it showed: the ids, the response's reason header and the status.

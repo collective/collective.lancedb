@@ -89,7 +89,7 @@ class Session:
     uid_index: bool = True
 
     begin: Callable[[Any, int], None] | None = None
-    #: The site's mapping in the ZODB: the Phase 3 marks live there, so
+    #: The site's mapping in the ZODB: the table marks live there, so
     #: they follow the tick's transaction like the manifest does.
     site: Any = None
     on_previous: Callable[[], None] | None = None
@@ -758,7 +758,7 @@ def test_security_update_during_restart_build_stays_an_acl_update(
     kinds: dict[str, str] = {}
     world.sites.hook = lambda work: kinds.setdefault(work.uid, work.kind)
     # A batch of one: the job fills the tick, so no cursor page meets it.
-    # Rows of an older body are used by no search (spec 11, R0; W2 removed):
+    # Rows of an older body are used by no search:
     # the ACL change stays one.
     worker.tick()
     assert kinds == {"d002": "security_update"}
@@ -853,7 +853,7 @@ def test_restart_of_a_running_build_writes_all_rows_with_the_new_generation(
     assert world.read("/a")["outbox"].build_progress() is None
 
 
-# -- W3: just after taking over an expired lease (spec 02 3.4, spec 07 5.6) ------
+# -- just after taking over an expired lease ------
 
 
 def leave_lease(world: World, *, released: bool) -> None:
@@ -880,7 +880,7 @@ def test_security_update_after_lease_takeover_stays_an_acl_update(
     world: World,
 ) -> None:
     # No window after a takeover: rows the previous holder left with an
-    # older body are used by no search (spec 11, R0; W3 removed).
+    # older body are used by no search.
     leave_lease(world, released=False)  # expired at T0 - 60
     worker = world.worker()
     assert security_kind_after(world, worker) == "security_update"
@@ -987,7 +987,7 @@ def test_request_stop_only_sets_the_flag(world: World) -> None:
     assert len(world.db.connectionDebugInfo()) == connections_before
 
 
-# -- spec 02 10: one apply per site, the lease and the sweep, table marks ------
+# -- one apply per site, the lease and the sweep, table marks ------
 
 
 class CountingApply(FakeBackend):
@@ -1517,7 +1517,7 @@ def test_takeover_of_expired_schedules_one_scan_and_no_requeue(
 
 def test_a_write_overtaken_by_a_newer_one_completes_its_job(world: World) -> None:
     # Another writer stored a newer generation between this tick's read and
-    # its write (spec 01 4.3): the item is skipped, the job is done (the
+    # its write: the item is skipped, the job is done (the
     # newer writer's job covers the document) and Status counts it.
     import dataclasses
 

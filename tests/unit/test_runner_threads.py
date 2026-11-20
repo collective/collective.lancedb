@@ -1,4 +1,4 @@
-"""A wrong number of embedding threads stops the start-up (spec 09 4.3),
+"""A wrong number of embedding threads stops the start-up,
 like a misspelt role: a typing mistake must not quietly turn vector search
 off. Not set (or blank) is not a mistake: vector search just does not run.
 """

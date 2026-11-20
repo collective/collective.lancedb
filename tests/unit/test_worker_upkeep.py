@@ -148,7 +148,7 @@ def worker_of(world: World, **kwargs: Any) -> IndexWorker:  # noqa: F811
     return world.worker(worker_settings=SHORT, **kwargs)
 
 
-# -- ensure_table (spec 02, 03-F1) ------------------------------------------------
+# -- ensure_table ------------------------------------------------
 
 
 def test_no_apply_after_lease_lost_during_ensure_table(
@@ -210,7 +210,7 @@ def test_apply_runs_after_ensure_table_when_lease_was_extended(
     assert worker.status().keepalive_exceeded == 0
 
 
-# -- maintenance (spec 03 5.1, 03-F1) ---------------------------------------------
+# -- maintenance ---------------------------------------------
 
 
 def due_now(world: World, slow: SlowBackend) -> tuple[IndexWorker, TableName]:  # noqa: F811
@@ -283,7 +283,7 @@ def test_all_steps_run_while_lease_is_extended(
     assert worker.status().holds_lease
 
 
-# -- the duplicate scan after a takeover (spec 02) ----------------------------------
+# -- the duplicate scan after a takeover ----------------------------------
 
 
 def test_duplicate_scan_runs_inside_keepalive(
@@ -422,7 +422,7 @@ def test_failed_duplicate_scan_is_not_retried_and_other_sites_are_scanned(
     assert slow.scans == 2
 
 
-# -- one table per tick (spec 03, 5.1) --------------------------------------------
+# -- one table per tick --------------------------------------------
 
 
 class CountingBackend(FakeBackend):
@@ -580,7 +580,7 @@ def due_everywhere(world: World, backend: CountingBackend) -> IndexWorker:  # no
 def test_an_interrupted_table_does_not_keep_the_slot_from_the_next_site(
     world: World,  # noqa: F811
 ) -> None:
-    # spec 03 r1.12 5.1: the tables that are due take the one slot in turn;
+    # The tables that are due take the one slot in turn;
     # an interrupted table stays due but goes behind the others.
     stuck = documents_table_name("/a")
     backend = InterruptingBackend({stuck})

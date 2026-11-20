@@ -1,4 +1,4 @@
-"""A stand-in for ``collective.lancedb.vector.vectorize`` (spec 09 6.3).
+"""A stand-in for ``collective.lancedb.vector.vectorize``.
 
 The worker's side of vector search calls these functions of that module:
 ``after_apply``, ``mark_missed``, ``tick``, ``preload_if_enabled`` and

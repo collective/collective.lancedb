@@ -1,5 +1,5 @@
 """Binding a new store restarts every site's build in the caller's
-transaction (spec 02, 7.1)."""
+transaction."""
 
 from __future__ import annotations
 

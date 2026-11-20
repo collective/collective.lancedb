@@ -1,4 +1,4 @@
-"""Two questions kept apart (09-F3): may a search be answered, and may the
+"""Two questions kept apart: may a search be answered, and may the
 worker go on. The worker is seen through ``vectorize.tick``, the search
 through ``search_unavailable_reason`` and ``ranked_hits``."""
 

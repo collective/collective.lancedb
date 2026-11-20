@@ -1,4 +1,4 @@
-"""Maintenance of a real table (spec 03 5.2)."""
+"""Maintenance of a real table."""
 
 from __future__ import annotations
 

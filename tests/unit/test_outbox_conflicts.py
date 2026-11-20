@@ -307,7 +307,7 @@ def _restart(db: Any) -> None:
     "operation", ["body_success", "requeue", "replaced", "cursor_write"]
 )
 def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) -> None:
-    """02-F3: a dead job whose keys were swept first, then made done by
+    """A dead job whose keys were swept first, then made done by
     another operation, is still removed by a round after a restart."""
     prefilled(file_db, 0)
     seed(file_db, "u1")

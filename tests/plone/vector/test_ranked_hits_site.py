@@ -183,7 +183,7 @@ def test_building_table_gives_chunks_not_built(searching: Searching) -> None:
 def test_a_table_being_compared_keeps_answering(
     searching: Searching, mode: str
 ) -> None:
-    # Spec 11, M4-7: comparing the chunks with the documents does not take
+    # Comparing the chunks with the documents does not take
     # the table away.
     state = state_of(searching.site.portal)
     assert state is not None

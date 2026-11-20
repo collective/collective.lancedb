@@ -1,6 +1,5 @@
 """``bind_store(mode="new")`` is passed in one place: the Plone side's
-``bind_new_store``, which restarts the builds in the same transaction
-(spec 02, 7.1)."""
+``bind_new_store``, which restarts the builds in the same transaction."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""R-3: the nearest chunk of a document is of an older body (spec 11).
+"""The nearest chunk of a document is of an older body.
 
 The older chunk is not used: the document is ranked by its chunk of the
 current body, and it is still found by it. Chunks of one document with

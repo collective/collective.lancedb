@@ -1,4 +1,4 @@
-"""Every read of rows for a search checks the current versions (spec 11 R-7).
+"""Every read of rows for a search checks the current versions.
 
 The reads that return matched rows or texts take the current versions as a
 required argument: every call under src/ must pass ``current=``. The

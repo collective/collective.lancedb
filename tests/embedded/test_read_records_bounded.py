@@ -3,7 +3,7 @@
 After a bounded key read, the vector reconciliation reads the bodies of
 its candidates with ``read_records(uids=...)``. A uid with many copies
 of its row must not bring them all out of LanceDB: the newest is chosen
-there, by (generation, indexed_at), a tombstone included (spec 11 M4-8).
+there, by (generation, indexed_at), a tombstone included.
 """
 
 from __future__ import annotations

@@ -2,9 +2,9 @@
 
 A chunk set is made from one documents row read back by the tick; its
 body version and contract number are copied from that row, never looked
-up elsewhere, and ``chunk_total`` is the number of rows of the set
-(spec 11, 4.7). An ACL change rewrites the filter columns of the chunks
-and leaves the numbers as they were (W-8). Run on the fake backend and on
+up elsewhere, and ``chunk_total`` is the number of rows of the set.
+An ACL change rewrites the filter columns of the chunks
+and leaves the numbers as they were. Run on the fake backend and on
 LanceDB.
 """
 
@@ -82,7 +82,7 @@ def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None: 
 def test_chunks_follow_the_documents_table_they_read(world: World) -> None:  # noqa: F811
     # A writer that still holds the documents table of before a switch
     # writes chunks of that table's row, with that row's number, so that
-    # readers of the current number can tell them apart (W-5).
+    # readers of the current number can tell them apart.
     world.ready()
     current = world.documents
     before = documents_table_name(SITE + "-before")

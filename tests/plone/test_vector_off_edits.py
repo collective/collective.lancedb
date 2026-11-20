@@ -1,5 +1,5 @@
 """Edits made while vector search is off reach the vectors through the
-worker's hook (spec 09-F1, recommendation R2 of the evidence review).
+worker's hook.
 
 On, ready; off; the text of a document changes, then its permissions only;
 the worker ticks: the document waits to be embedded and its old vectors

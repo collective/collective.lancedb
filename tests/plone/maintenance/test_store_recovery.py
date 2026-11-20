@@ -1,5 +1,4 @@
-"""Binding the store again when no worker can take the lease (spec 02 7.1
-(5), condition 02-F4).
+"""Binding the store again when no worker can take the lease.
 
 A worker whose directory does not match the recorded store does not take
 the lease, and binding needs the lease: only recover_store breaks the

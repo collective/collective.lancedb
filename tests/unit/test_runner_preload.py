@@ -1,5 +1,4 @@
-"""The embedding model is loaded in the background once the worker started
-(spec 02 section 15, Phase 4; spec 09 4.3)."""
+"""The embedding model is loaded in the background once the worker started."""
 
 from __future__ import annotations
 

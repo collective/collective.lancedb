@@ -1,4 +1,4 @@
-"""The worker writes the body version it read with the body (spec 11, W0).
+"""The worker writes the body version it read with the body.
 
 The version comes from the edit's transaction; the worker reads it in the
 snapshot it extracts the text in, and creates one only for a document that

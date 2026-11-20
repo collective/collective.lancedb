@@ -61,7 +61,7 @@ def test_nothing_written_is_never_due() -> None:
     assert not schedule.due(TABLE, now=T0 + 10**6)
 
 
-# -- the number of writes (spec 03 r1.9 5.1) ----------------------------------------
+# -- the number of writes ----------------------------------------
 
 
 def test_default_number_of_writes_is_150() -> None:

@@ -1,4 +1,4 @@
-"""The full-text side of hybrid search checks each row (spec 11 R-5).
+"""The full-text side of hybrid search checks each row.
 
 Hybrid search asks the documents table by itself, apart from the keyword
 index. A word only an older row of a document has must not bring the

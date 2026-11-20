@@ -1,4 +1,4 @@
-"""A rebuild driven by the worker through the Plone session (spec 08, 5):
+"""A rebuild driven by the worker through the Plone session:
 after_commit advances it one step per tick, writes wait in the outbox, and
 flow into the new table after the switch."""
 

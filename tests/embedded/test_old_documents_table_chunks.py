@@ -1,7 +1,7 @@
-"""A writer holding the documents table of before a switch (spec 11, S-4).
+"""A writer holding the documents table of before a switch.
 
 Chunks are written only as the set of the generation their document row has
-(spec 09; ``plan_chunk_sets``), checked against the documents table the
+(``plan_chunk_sets``), checked against the documents table the
 writer names. A writer that lost its turn across a table switch still
 names the table of before. Its check passes against that table's older
 row, and its chunks of the older generation replace the newer ones. Those
@@ -127,7 +127,7 @@ def test_the_old_chunks_are_no_vector_candidates(switched: Switched) -> None:
     switched.old_write(switched.before)
     backend = switched.world.backend
     backend.refresh(switched.world.chunks)
-    # The current body is the one of generation 3 (W-5).
+    # The current body is the one of generation 3.
     current = CurrentVersions(versions={"a": 3}, contract=BODY_CONTRACT)
 
     class Catalog:

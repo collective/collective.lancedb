@@ -1,5 +1,5 @@
 """Maintenance by the number of writes, and the derived tables' writes made
-in after_apply (spec 03 r1.9 5.1, spec 02 r1.39 15)."""
+in after_apply."""
 
 from __future__ import annotations
 

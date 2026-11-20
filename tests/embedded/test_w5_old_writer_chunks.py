@@ -1,7 +1,7 @@
-"""W-5: a writer that still holds the documents table of before a switch.
+"""A writer that still holds the documents table of before a switch.
 
 Its tick reads that table's row of an older body and writes chunks of
-it, with that row's body version (spec 11, 4.7). Those chunks are no
+it, with that row's body version. Those chunks are no
 vector candidates, since the current body is another; the comparison of
 the new writer embeds the current body again, and the document is found
 by its new chunks. Real LanceDB, two connections, the real tick on both

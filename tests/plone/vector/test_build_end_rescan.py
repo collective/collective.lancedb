@@ -1,7 +1,7 @@
 """The end of a whole build asks vector search to compare its chunks with
-the rows again, in the transaction that ends the build (spec 08 5.3,
-spec 09 6.3): what the build's end deleted reaches the chunks even when
-the transaction of the chunks' own deletion was lost."""
+the rows again, in the transaction that ends the build: what the build's
+end deleted reaches the chunks even when the transaction of the chunks'
+own deletion was lost."""
 
 from __future__ import annotations
 

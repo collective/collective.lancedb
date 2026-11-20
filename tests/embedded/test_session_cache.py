@@ -1,4 +1,4 @@
-"""The connection's caches get this package's capacities (spec 01 4.7).
+"""The connection's caches get this package's capacities.
 
 lancedb's default session allows large caches (6 GiB of index details and
 1 GiB of metadata in 0.41): a writer that keeps writing one row at a time

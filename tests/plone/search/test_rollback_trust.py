@@ -1,4 +1,4 @@
-"""A rollback must not let an old private text out (spec 08-F2).
+"""A rollback must not let an old private text out.
 
 The steps are those of the probe that found it, unchanged: a private text A
 is indexed and a rebuild switches tables (the previous table keeps A); the
@@ -6,9 +6,9 @@ document is edited to B and the worker writes it; the rollback takes the
 table with A back; a new user is granted Reader and the worker runs; the
 user searches over HTTP. The probe's assertions showed A in the snippet;
 here they are the safe side: the row of A holds an older body version than
-the document's, so no search uses it whatever ACL the grant gives it (spec
-11, R0), and after a reconciliation pass or a whole build the snippet
-shows B. On the fake backend and on LanceDB.
+the document's, so no search uses it whatever ACL the grant gives it, and
+after a reconciliation pass or a whole build the snippet shows B. On the
+fake backend and on LanceDB.
 """
 
 from __future__ import annotations

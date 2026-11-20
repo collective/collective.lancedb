@@ -3,7 +3,7 @@
 The site's extraction contract number is raised by an upgrade step when
 rows extracted before may no longer be shown. A worker still running the
 code of before would extract by the old contract: it leaves the site
-alone altogether, not only its ordinary writes (spec 11 4.8, W-10). The
+alone altogether, not only its ordinary writes. The
 site's work waits for a worker with the current code.
 """
 

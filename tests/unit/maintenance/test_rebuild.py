@@ -593,7 +593,7 @@ def test_rollback_swaps_back_and_publishes(rig: Rig) -> None:
 
 def test_rollback_bumps_epoch_once(rig: Rig) -> None:
     # The table taken back lacks the edits since the switch: the chunks of
-    # vector search are checked against it again (spec 09 OQ-09-11, plan 1).
+    # vector search are checked against it again.
     # A switch keeps the epoch (test_switch_publishes_new_table_version).
     rebuild.start(rig.site, now=NOW)
     rig.run()
