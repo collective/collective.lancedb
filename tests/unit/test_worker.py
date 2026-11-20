@@ -658,12 +658,12 @@ def test_begin_tick_runs_before_claim_in_the_tick_transaction(world: World) -> N
     order: list[str] = []
     world.sites.begin = lambda session, now_us: (
         order.append("begin_tick"),
-        session.state.note_takeover(1.0),  # a write in the tick's transaction
+        session.state.bump_epoch(),  # a write in the tick's transaction
     )
     world.sites.hook = lambda work: order.append("build_op")
     world.worker().tick()
     assert order[:2] == ["begin_tick", "build_op"]
-    assert world.read("/a")["state"].takeover_at() == 1.0  # committed with it
+    assert world.read("/a")["state"].epoch == 1  # committed with it
 
 
 def test_build_started_in_begin_tick_advances_on_the_next_tick(world: World) -> None:
@@ -882,21 +882,6 @@ def test_security_update_after_lease_takeover_stays_an_acl_update(
     # No window after a takeover: rows the previous holder left with an
     # older body are used by no search (spec 11, R0; W3 removed).
     leave_lease(world, released=False)  # expired at T0 - 60
-    worker = world.worker()
-    assert security_kind_after(world, worker) == "security_update"
-
-
-def test_takeover_window_ends_after_twice_the_ttl(world: World) -> None:
-    leave_lease(world, released=False)
-    worker = world.worker()
-    world.save("/a", "u0")
-    worker.tick()  # takes over at T0
-    world.clock.now = T0 + 2 * WorkerSettings().lease_ttl + 1
-    assert security_kind_after(world, worker) == "security_update"
-
-
-def test_released_lease_does_not_open_the_window(world: World) -> None:
-    leave_lease(world, released=True)
     worker = world.worker()
     assert security_kind_after(world, worker) == "security_update"
 
