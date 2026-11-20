@@ -1,17 +1,12 @@
-"""Just after a lease takeover, an ACL change is written with the text.
+"""After a lease takeover, the text an earlier holder left is never shown.
 
 The previous holder of an expired lease may have written what the outbox
-does not know of. For two lease lifetimes after a takeover (the time is
-kept in the site's writer state), an ACL-only change is written as an
-upsert of the object (spec 07 5.6, W3; ``settle_kind``), so a row the
-previous holder left with an older text gets the current one with the new
-ACL. On the fake backend and on LanceDB, through the worker.
-
-The row an earlier holder left is made here with a write of the same
-generation as the stored row (the merge accepts it, as it accepts a
-retry): a text the outbox does not know of. After the window, the change
-is an ACL-only update again: the grant still reaches the row (it is not
-refused), and the row keeps the text it has.
+does not know of: here, the older secret text, with the body version it
+had when that text was current (a writer writes the version of its own
+snapshot, spec 11 W0). That row holds an older version than the
+document's, so no search uses it (R0): the granted user is never shown
+the secret, inside the two lease lifetimes after the takeover or after
+them. On the fake backend and on LanceDB, through the worker.
 """
 
 from __future__ import annotations
@@ -23,6 +18,7 @@ import pytest
 import transaction
 
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.site import site_id_of
 
@@ -49,7 +45,10 @@ def live_row(world: World) -> tuple[str, str]:  # noqa: F811
 
 def an_earlier_holder_left_the_old_text(world: World) -> str:  # noqa: F811
     """The text is public now; a write the outbox does not know of puts the
-    secret text back with the row's own generation. Returns it."""
+    secret text back, with the version it had while it was current.
+    Returns the row's generation."""
+    transaction.begin()
+    secret_version = get_outbox(world.portal).body_versions[world.uid]
     world.edit_text("<p>The public plans</p>")
     world.drain()
     world.backend.refresh(world.table)
@@ -57,7 +56,11 @@ def an_earlier_holder_left_the_old_text(world: World) -> str:  # noqa: F811
         world.table, site_id_of(world.portal), uids=(world.uid,), limit=5
     )
     assert "public" in record.body
-    old = dataclasses.replace(record, body=record.body.replace("public", SECRET))
+    old = dataclasses.replace(
+        record,
+        body=record.body.replace("public", SECRET),
+        body_version=secret_version,
+    )
     world.backend.apply(world.table, WriteBatch(upserts=(old,), indexed_at=old_now()))
     generation, body = live_row(world)
     assert SECRET in body and generation == record.generation
@@ -77,32 +80,19 @@ def took_over(world: World, at: float) -> None:  # noqa: F811
     transaction.commit()
 
 
-def test_a_grant_just_after_a_takeover_writes_the_current_text(
+@pytest.mark.parametrize("window", ["inside", "after"])
+def test_the_text_an_earlier_holder_left_is_never_shown(
     world: World,  # noqa: F811
+    window: str,
 ) -> None:
-    before = an_earlier_holder_left_the_old_text(world)
-    took_over(world, time.time())
-    world.grant(NEW)
-    world.drain()
-    generation, body = live_row(world)
-    assert "public" in body and SECRET not in body
-    assert generation > before  # the grant's generation
-    found = world.rows_for(NEW)
-    assert found, "the granted user reads the row"
-    assert all(SECRET not in row.body for row in found.values())
-
-
-def test_after_the_window_a_grant_is_an_acl_only_update_again(
-    world: World,  # noqa: F811
-) -> None:
-    before = an_earlier_holder_left_the_old_text(world)
+    an_earlier_holder_left_the_old_text(world)
     ttl = world.worker().worker_settings.lease_ttl
-    took_over(world, time.time() - 2 * ttl - 1)
+    took_over(world, time.time() if window == "inside" else time.time() - 2 * ttl - 1)
     world.grant(NEW)
     world.drain()
-    generation, body = live_row(world)
-    # Not refused: the grant reaches the row, with its generation ...
-    assert generation > before
-    assert world.rows_for(NEW), "the granted user reads the row"
-    # ... and only the ACL changed: the row keeps the text it had.
-    assert SECRET in body
+    # Whatever the stored row holds, the granted user is never shown the
+    # secret: no row of an older body is used.
+    found = world.rows_for(NEW)
+    assert all(SECRET not in row.body for row in found.values())
+    response = world.search(NEW)
+    assert SECRET not in str(response)

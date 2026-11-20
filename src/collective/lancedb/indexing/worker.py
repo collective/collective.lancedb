@@ -348,7 +348,6 @@ class IndexWorker:
         self.upkeep = upkeep or UpkeepSchedule()
         self.writer_id = lease.new_writer_id()
         self._lease: lease.Lease | None = None
-        self._took_over_at: float | None = None
         self._acquired: lease.Acquired | None = None
         #: Sites still to check since the lease was taken; None: all of them.
         self._to_recover: set[str] | None = set()
@@ -515,9 +514,8 @@ class IndexWorker:
             self._to_recover = None
         if got.previous == "expired":
             # The previous holder may have written what the outbox does not
-            # know of: ACL-only changes are written as upserts for a while,
-            # and duplicated rows are looked for once that time has passed.
-            self._took_over_at = now
+            # know of: duplicated rows are looked for once its writes are
+            # over. Its rows of an older body are used by no search (R0).
             self._duplicate_scan_at = now + 2 * ttl
             self._duplicate_scan_left = None
         unbound = (
@@ -844,13 +842,7 @@ class IndexWorker:
         outbox = session.outbox
         now = self.clock()
         now_us = int(now * 1_000_000)
-        # The takeover time is kept in the site's state, so a restart or
-        # another process taking the lease again still knows it.
-        took_over_at = session.state.takeover_at() or self._took_over_at
-        after_takeover = took_over_at is not None and (
-            now - took_over_at < 2 * settings.lease_ttl
-        )
-        works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
+        works = outbox.claim(limit, now=now_us)
         self._sweep_keys = list(outbox.last_scan)
         build = self._take_build_page(session, len(works), limit)
         page_only: list[str] = []

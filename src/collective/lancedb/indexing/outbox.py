@@ -189,17 +189,16 @@ class SweepResult:
     more: bool
 
 
-def settle_kind(
-    kind: JobKind, *, rows_untrusted: bool, after_takeover: bool
-) -> JobKind:
+def settle_kind(kind: JobKind, *, rows_untrusted: bool) -> JobKind:
     """Whether an ACL-only change may be written as a filter update.
 
-    While a restarted build runs, or just after a lease takeover, the
-    change is written as an upsert instead. A row whose body write has not
-    succeeded holds an older version than the document's, so no search
-    uses it whatever its ACL (spec 11, R0): a filter update is safe there.
+    While a restarted build runs, the change is written as an upsert
+    instead. A row whose body write has not succeeded, or that a writer
+    which lost its lease left, holds an older version than the document's,
+    so no search uses it whatever its ACL (spec 11, R0): a filter update is
+    safe there.
     """
-    if kind == "security_update" and (rows_untrusted or after_takeover):
+    if kind == "security_update" and rows_untrusted:
         return "upsert"
     return kind
 
@@ -324,9 +323,7 @@ class Outbox(Persistent):
                 found.append((job_id, record))
         return found
 
-    def claim(
-        self, limit: int, *, now: int, after_takeover: bool = False
-    ) -> list[Work]:
+    def claim(self, limit: int, *, now: int) -> list[Work]:
         """Up to ``limit`` uids of available work, deletions and ACL changes
         first. Finished keys are skipped (and remembered for the sweep in
         ``last_scan``). All pending jobs of a chosen uid are folded,
@@ -364,7 +361,7 @@ class Outbox(Persistent):
                 if uid in chosen:
                     continue
                 chosen.add(uid)
-                works.append(self._fold(uid, untrusted, after_takeover))
+                works.append(self._fold(uid, untrusted))
                 if len(works) >= limit:
                     break
         self._v_last_scan = skipped
@@ -375,12 +372,11 @@ class Outbox(Persistent):
         """Finished keys the last ``claim`` of this object skipped."""
         return list(getattr(self, "_v_last_scan", []))
 
-    def _fold(self, uid: str, untrusted: bool, after_takeover: bool) -> Work:
+    def _fold(self, uid: str, untrusted: bool) -> Work:
         records = self._records_of(uid)
         kind = settle_kind(
             merge_kinds([record["kind"] for _, record in records]),
             rows_untrusted=untrusted,
-            after_takeover=after_takeover,
         )
         return Work(
             uid=uid,
