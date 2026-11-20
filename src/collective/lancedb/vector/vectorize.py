@@ -521,15 +521,10 @@ class _Scan:
                 state.add_pending(uid)
         # A failed uid whose row is now another body (a table taken back,
         # then forward again: no write, so no hook) is pending again, with
-        # a fresh count.
-        for uid in order:
-            numbers = state.failed_numbers(uid)
-            row = single.get(uid)
-            if (
-                numbers is not None
-                and row is not None
-                and numbers != (row.body_version, row.body_contract)
-            ):
+        # a fresh count; one whose row is the same stays given up. This
+        # does not depend on whether its chunks could be judged.
+        for uid, now in _present_inputs(context, backend, grouped, order).items():
+            if now != state.failed_numbers(uid):
                 state.add_pending(uid)
         present = [uid for uid in order if uid in unsure or uid in single]
         # The chunks in the same stretch of uids that belong to none of the
@@ -720,6 +715,45 @@ def _embed(
                 continue
         complete.append(document)
     return complete
+
+
+def _present_inputs(
+    context: TickContext,
+    backend: LanceBackend,
+    grouped: Mapping[str, list[RowKey]],
+    order: list[str],
+) -> dict[str, tuple[int | None, int | None] | None]:
+    """The (body_version, body_contract) of the present row of each failed
+    uid in ``order``; None when the document has no live row.
+
+    A uid with one row has it in its keys. Of a uid with several rows the
+    keys cannot tell the newest: that row is read, without its body.
+    """
+    state = context.state
+    found: dict[str, tuple[int | None, int | None] | None] = {}
+    several = []
+    for uid in order:
+        if uid not in state.failed:
+            continue
+        keys = grouped[uid]
+        if len(keys) > 1:
+            several.append(uid)
+        elif keys[0].is_deleted:
+            found[uid] = None
+        else:
+            found[uid] = (keys[0].body_version, keys[0].body_contract)
+    if several:
+        for record in backend.read_records(
+            context.documents,
+            context.site_id,
+            uids=several,
+            limit=len(several),
+            with_body=False,
+        ):
+            found[record.uid] = (record.body_version, record.body_contract)
+        for uid in several:
+            found.setdefault(uid, None)
+    return found
 
 
 def _stop_before(order: list[str], last: str) -> tuple[list[str], str, bool]:
