@@ -270,9 +270,7 @@ def test_tick_writes_no_queue_tree(file_db: Any, action: str) -> None:
     elif action == "dead":
         outbox.retry(work, now=NOW, error="OSError", max_attempts=1)
     else:
-        (taken,) = [
-            w for w in outbox.claim(200, now=NOW, after_takeover=True) if w.uid == "u1"
-        ]
+        (taken,) = [w for w in outbox.claim(200, now=NOW) if w.uid == "u1"]
         outbox.complete(taken)
     assert written_trees(connection) == set()
     connection.manager.abort()

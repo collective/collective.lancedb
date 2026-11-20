@@ -872,12 +872,14 @@ def security_kind_after(world: World, worker: IndexWorker) -> str:
     return kinds[0]
 
 
-def test_security_update_after_lease_takeover_is_claimed_as_upsert(
+def test_security_update_after_lease_takeover_stays_an_acl_update(
     world: World,
 ) -> None:
+    # No window after a takeover: rows the previous holder left with an
+    # older body are used by no search (spec 11, R0; W3 removed).
     leave_lease(world, released=False)  # expired at T0 - 60
     worker = world.worker()
-    assert security_kind_after(world, worker) == "upsert"
+    assert security_kind_after(world, worker) == "security_update"
 
 
 def test_takeover_window_ends_after_twice_the_ttl(world: World) -> None:

@@ -137,7 +137,9 @@ def test_takeover_of_an_expired_lease(setup: dict[str, Any]) -> None:
     setup["sites"].hook = lambda work: claimed.append(work.kind)
     second.tick()
     assert site(setup)["state"].takeover_at() == T0 + 120
-    assert claimed == ["upsert"]  # rule W3: written with the text
+    # An ACL change stays one: rows the previous holder left with an older
+    # body are used by no search (spec 11, R0; W3 removed).
+    assert claimed == ["security_update"]
     assert site(setup)["outbox"].build_progress() is None  # no rebuild
 
 

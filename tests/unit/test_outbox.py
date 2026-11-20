@@ -240,23 +240,13 @@ def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ("untrusted", "takeover", "kind"),
-    [
-        (False, False, "security_update"),
-        (True, False, "upsert"),
-        (False, True, "upsert"),
-    ],
+    ("untrusted", "kind"), [(False, "security_update"), (True, "upsert")]
 )
-def test_settle_kind_table(untrusted: bool, takeover: bool, kind: str) -> None:
+def test_settle_kind_table(untrusted: bool, kind: str) -> None:
     from collective.lancedb.indexing.outbox import settle_kind
 
-    assert (
-        settle_kind(
-            "security_update", rows_untrusted=untrusted, after_takeover=takeover
-        )
-        == kind
-    )
-    assert settle_kind("delete", rows_untrusted=True, after_takeover=True) == "delete"
+    assert settle_kind("security_update", rows_untrusted=untrusted) == kind
+    assert settle_kind("delete", rows_untrusted=True) == "delete"
 
 
 def test_rows_untrusted_only_for_restart_builds(conn: Any) -> None:
