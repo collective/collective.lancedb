@@ -45,3 +45,34 @@ def world(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[World]:
     yield found
     if isinstance(found.backend, EmbeddedBackend):
         found.backend.close()
+
+
+def raw_rows(world: World, table: Any, rows: list[dict[str, Any]]) -> None:
+    """Add rows as they are, beside any row of the same uid (as another
+    process, or a write that stopped half way, leaves them)."""
+    backend: Any = world.backend
+    if isinstance(backend, EmbeddedBackend):
+        import lancedb
+        import pyarrow as pa
+
+        other = lancedb.connect(str(backend._uri)).open_table(table)
+        other.add(pa.Table.from_pylist(rows, schema=other.schema))
+        backend.refresh(table)
+    else:
+        found = backend._tables[table]
+        found.rows.extend(dict(row) for row in rows)
+        found.version += 1
+
+
+def change_chunk(world: World, uid: str, index: int, **values: Any) -> None:
+    """Change columns of one chunk row in place."""
+    backend: Any = world.backend
+    if isinstance(backend, EmbeddedBackend):
+        backend._writer(world.chunks).update(
+            where=f"uid = '{uid}' AND chunk_index = {index}", values=values
+        )
+        backend.refresh(world.chunks)
+    else:
+        for row in backend._chunks(world.chunks)[0].rows:
+            if row["uid"] == uid and row["chunk_index"] == index:
+                row.update(values)
