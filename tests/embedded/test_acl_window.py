@@ -71,7 +71,9 @@ from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.versions import BODY_CONTRACT
+from collective.lancedb.indexing.versions import new_body_version
 from collective.lancedb.indexing.worker import IndexWorker
+from collective.lancedb.security.current import CurrentVersions
 
 SITE = "/a"
 TABLE = documents_table_name(SITE)
@@ -97,7 +99,8 @@ class BodySession(Session):
             None,
             doc["body"],
             filters,
-            body_version=TEST_VERSION,
+            # Read in the tick's snapshot, with the body (spec 11 W0).
+            body_version=self.outbox.body_versions.setdefault(work.uid, TEST_VERSION),
             body_contract=BODY_CONTRACT,
         )
 
@@ -162,6 +165,9 @@ class Writers:
             doc.update(changes)
             kind = "upsert" if "body" in changes else "security_update"
             site["outbox"].add(UID, kind, now=int(self.clock() * 1e6))
+            if kind == "upsert":
+                # A body edit gets a new version in its own transaction (E0).
+                site["outbox"].body_versions[UID] = new_body_version()
             manager.commit()
         finally:
             connection.close()
@@ -179,6 +185,30 @@ class Writers:
         """The body of the document's newest stored row."""
         self.y_backend.refresh(TABLE)
         rows = self.y_backend._rows(self.y_backend._handle(TABLE), f"uid = '{UID}'")
+        newest = max(rows, key=lambda row: (str(row["generation"]), row["indexed_at"]))
+        return str(newest["body"])
+
+    def usable_body(self) -> str | None:
+        """The body a search may use now: the newest stored row that carries
+        the current version (spec 11 R0), or None."""
+        manager = transaction.TransactionManager()
+        connection = self.db.open(transaction_manager=manager)
+        try:
+            versions = connection.root()["sites"][SITE]["outbox"].body_versions
+            current = CurrentVersions(versions=dict(versions), contract=BODY_CONTRACT)
+        finally:
+            manager.abort()
+            connection.close()
+        self.y_backend.refresh(TABLE)
+        rows = [
+            row
+            for row in self.y_backend._rows(
+                self.y_backend._handle(TABLE), f"uid = '{UID}'"
+            )
+            if current.accepts(row["uid"], row["body_version"], row["body_contract"])
+        ]
+        if not rows:
+            return None
         newest = max(rows, key=lambda row: (str(row["generation"]), row["indexed_at"]))
         return str(newest["body"])
 
@@ -265,6 +295,8 @@ def test_a_pending_body_job_is_folded_into_the_acl_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_a_body_job_waiting_for_a_retry_is_folded_into_the_acl_job(
@@ -284,12 +316,16 @@ def test_a_body_job_waiting_for_a_retry_is_folded_into_the_acl_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
-def test_a_dead_body_job_makes_the_acl_job_an_upsert(
+def test_a_dead_body_job_then_a_grant_never_shows_the_old_body(
     writers: Writers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # (b) g3 dead: W1 turns the ACL job into an upsert of the object.
+    # (b) g3 dead, then a grant. Whether the ACL job writes the body or
+    # only the filters, the stored row's body is not the current version's
+    # unless it is v2: a search never uses the older body (R0).
     writers.edit(body="v2 current public body")  # g3
 
     def kill(outbox: Outbox) -> None:
@@ -302,7 +338,7 @@ def test_a_dead_body_job_makes_the_acl_job_an_upsert(
     writers.edit(acl=["a", "new-reader"])  # ga
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
-    assert writers.body() == "v2 current public body"
+    assert writers.usable_body() in (None, "v2 current public body")
 
 
 def test_a_body_job_being_completed_is_still_pending_for_the_acl_job(
@@ -334,6 +370,8 @@ def test_a_body_job_being_completed_is_still_pending_for_the_acl_job(
     x.join(30)
     assert not x.is_alive() and not y.is_alive()
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_limit_a_dead_mark_removed_by_hand_lets_the_old_body_through(
@@ -359,6 +397,8 @@ def test_limit_a_dead_mark_removed_by_hand_lets_the_old_body_through(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v1 old confidential body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_a_body_job_finished_by_a_retry_keeps_its_duty_in_the_kept_job(
@@ -384,6 +424,8 @@ def test_a_body_job_finished_by_a_retry_keeps_its_duty_in_the_kept_job(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_a_body_written_by_an_aborted_tick_is_still_pending(
@@ -402,6 +444,8 @@ def test_a_body_written_by_an_aborted_tick_is_still_pending(
     writers.x.tick()
     writers.x.sites.on_apply = None  # type: ignore[attr-defined]
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
     def pending(outbox: Outbox) -> None:
         assert outbox.stats().pending == 1
@@ -411,6 +455,8 @@ def test_a_body_written_by_an_aborted_tick_is_still_pending(
     lose_lease(writers, monkeypatch)
     x_reads_then_y_writes(writers, Pauses(monkeypatch))
     assert writers.body() == "v2 current public body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
 
 
 def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
@@ -447,6 +493,9 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
     thread = threading.Thread(target=run, name="filter", daemon=True)
     thread.start()
     assert pauses.reached["filter"].wait(30)
+    # The edit to v2 gives the document a new version (E0).
+    v2 = new_body_version()
+    writers.outbox(lambda outbox: outbox.body_versions.__setitem__(UID, v2))
     body = DocumentRecord(
         SITE,
         UID,
@@ -455,7 +504,7 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
         None,
         "v2 current public body",
         FilterColumns(("a",), None, None),
-        body_version=TEST_VERSION,
+        body_version=v2,
         body_contract=BODY_CONTRACT,
     )
     stored = writers.y_backend.apply(
@@ -467,3 +516,5 @@ def test_the_backend_alone_lets_a_filter_update_planned_on_an_older_row_through(
     # ... and the filter update at ga, planned on v1's row, puts v1 back.
     assert found["outcome"] is Outcome.WRITTEN
     assert writers.body() == "v1 old confidential body"
+    # Whatever is stored, a search never uses the older body (R0).
+    assert writers.usable_body() != "v1 old confidential body"
