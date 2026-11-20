@@ -42,11 +42,39 @@ never does.
   after the transaction that saved it, not in it. A saved document is found
   once the worker has written it, and in other processes once they have
   picked up the new version (see [zeo.md](zeo.md)).
-- **After changing permissions**: who may see a document is checked twice,
-  in LanceDB with the roles stored with the text, and again in the catalog,
-  which is up to date at once. A document that someone may no longer see is
-  hidden immediately; a document that someone may now see is found once
-  the worker has written its new roles.
+- **After editing the text**: the document is out of the search from the
+  save until the worker has written its new text. Each save of a text gives
+  the document a new body version in the same transaction, and a search
+  uses a stored row only when it carries the document's current body
+  version: the older text is never found or shown, in any search mode,
+  whatever happened to the row. With the worker running, the gap is the
+  worker's poll interval plus a fraction of a second; moving or renaming a
+  folder of 500 documents took about 4 seconds for keyword search and
+  about 13 seconds for vector search in our measurements (synthetic data,
+  one machine). A document whose text keeps failing stays out of the
+  search until **Retry failed jobs** writes it (see
+  [operations.md](operations.md)).
+- **After changing permissions or the workflow state**: these do not change
+  the body version, so the document stays in the search. Who may see a
+  document is checked twice, in LanceDB with the roles stored with the
+  text, and again in the catalog, which is up to date at once. A document
+  that someone may no longer see is hidden immediately; a document that
+  someone may now see is found once the worker has written its new roles.
+
+## What the body version does not cover
+
+The body version is set when Plone reindexes a document's text. It cannot
+know of a text changed in other ways:
+
+- a text changed without reindexing the document;
+- an indexer that copies the text of other objects (their changes do not
+  reindex this document);
+- an indexer that changes the text with the workflow state;
+- edits made by a process that has not loaded this add-on;
+- an object whose site cannot be found when it is reindexed.
+
+The version is a random 63-bit number: two versions of a document being
+equal by chance is very unlikely, but not impossible.
 
 ## When search is not available
 
