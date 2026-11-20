@@ -117,8 +117,11 @@ def _finish(session: Any, backend: Any, now: float) -> None:
     outbox.reconcile_cursor = None
     outbox.reconcile_ended_at = now
     seen = int(outbox.reconcile_seen)
-    # Rough figures for the status page, once a pass: rows and versions
-    # beyond the catalog's documents (orphans and duplicates included).
+    # Rough figures for the status page, once a pass: the net difference
+    # between the live rows (or the versions) and the catalog's documents.
+    # Orphans and duplicates add to it, missing rows take from it, so
+    # they can cancel out: zero does not mean that nothing is out of
+    # place.
     try:
         live = backend.count_live_rows(session.table, session.site_id)
     except Exception:
