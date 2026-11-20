@@ -336,6 +336,3 @@ def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     assert "u1" not in outbox.dead_by_uid
     assert len(outbox.dead) == 0
     assert body_unsettled(outbox, ["u1"]) == frozenset({"u1"})  # a new job waits
-
-
-# -- rows distrusted after a rollback (spec 08-F2) ----------------------------
