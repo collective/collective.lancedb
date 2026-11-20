@@ -666,6 +666,14 @@ class EmbeddedBackend:
                 return []
             where += f" AND {_uid_clause(uids)}"
 
+        if uids is not None and after_uid is None:
+            return self._read(
+                table,
+                lambda handle: self._newest_records(
+                    handle, site_id, sorted(set(uids)), limit, columns, with_body
+                ),
+            )
+
         def read(handle: Any) -> list[DocumentRecord]:
             # The small columns first, to choose the uids; the text only for
             # those. Both reads use one handle, so one version.
@@ -686,6 +694,41 @@ class EmbeddedBackend:
             ]
 
         return self._read(table, read)
+
+    @staticmethod
+    def _newest_records(
+        handle: Any,
+        site_id: str,
+        uids: list[str],
+        limit: int,
+        columns: list[str],
+        with_body: bool,
+    ) -> list[DocumentRecord]:
+        """The newest row of each of ``uids``, chosen by LanceDB: one row of
+        a uid comes out, however many copies it has (a newest tombstone
+        means no record)."""
+        from lancedb.query import ColumnOrdering
+
+        newest_first = [
+            ColumnOrdering(column_name="generation", ascending=False),
+            ColumnOrdering(column_name="indexed_at", ascending=False),
+        ]
+        found: list[DocumentRecord] = []
+        for uid in uids:
+            if len(found) == limit:
+                break
+            where = f"site_id = {quote_literal(site_id)} AND uid = {quote_literal(uid)}"
+            rows: list[Row] = (
+                handle.search()
+                .where(where)
+                .select(sorted({*columns, "is_deleted"}))
+                .order_by(newest_first)
+                .limit(1)
+                .to_list()
+            )
+            if rows and not rows[0]["is_deleted"]:
+                found.append(document_record(rows[0], with_body=with_body))
+        return found
 
     def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
         where = f"site_id = {quote_literal(site_id)}"
