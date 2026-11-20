@@ -23,6 +23,8 @@ from collective.lancedb.site import site_id_of
 from .test_body_version_binding import NEW
 from .test_body_version_binding import SECRET
 from .test_body_version_binding import World
+from .test_body_version_binding import item_of
+from .test_body_version_binding import reconcile
 from .test_body_version_binding import world  # noqa: F401
 
 pytestmark = [
@@ -84,3 +86,21 @@ def test_the_text_an_earlier_holder_left_is_never_shown(
     assert all(SECRET not in row.body for row in found.values())
     response = world.search(NEW)
     assert SECRET not in str(response)
+
+
+def test_after_the_takeover_a_pass_brings_the_current_text_back(
+    world: World,  # noqa: F811
+) -> None:
+    """The pair of the test above: the document is not lost for good."""
+    an_earlier_holder_left_the_old_text(world)
+    world.grant(NEW)
+    world.drain()
+    # The row carries an older body version: out of the search until a
+    # reconciliation pass has it written again, with no other trigger.
+    assert item_of(world, world.search(NEW)) is None
+    reconcile(world)
+    response = world.search(NEW)
+    assert SECRET not in str(response)
+    item = item_of(world, response)
+    assert item is not None and item["snippet"] is not None
+    assert "public" in item["snippet"]["text"]
