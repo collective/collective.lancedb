@@ -30,7 +30,15 @@ CHUNK_KEY = ["uid", "chunk_index"]
 #: What a filter update reads of the rows it may change: never the vector.
 CHUNK_STATE_COLUMNS = ["uid", "chunk_index", "generation"]
 #: What a search returns of a row, beside its distance.
-CHUNK_HIT_COLUMNS = ["uid", "generation", "chunk_index", "source_start", "source_end"]
+CHUNK_HIT_COLUMNS = [
+    "uid",
+    "generation",
+    "chunk_index",
+    "source_start",
+    "source_end",
+    "body_version",
+    "body_contract",
+]
 #: What is read of the documents rows to decide a chunk write.
 DOCUMENT_STATE_COLUMNS = ["uid", "site_id", "generation", "is_deleted", "indexed_at"]
 
@@ -75,6 +83,9 @@ def chunk_row(site_id: str, row: ChunkRow) -> Row:
         "allowed_roles_and_users": list(row.filters.allowed_roles_and_users),
         "effective": row.filters.effective,
         "expires": row.filters.expires,
+        "body_version": row.body_version,
+        "body_contract": row.body_contract,
+        "chunk_total": row.chunk_total,
     }
 
 
@@ -200,6 +211,8 @@ def vector_page(
                 distance=float(distance),
                 source_start=int(row["source_start"]),
                 source_end=int(row["source_end"]),
+                body_version=_optional_int(row.get("body_version")),
+                body_contract=_optional_int(row.get("body_contract")),
             )
             for distance, row in scored
         ),
@@ -209,3 +222,7 @@ def vector_page(
         hits=tuple(hits[offset : offset + limit]),
         exhausted=len(hits) <= offset + limit,
     )
+
+
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(value)  # type: ignore[call-overload]

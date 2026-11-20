@@ -57,7 +57,7 @@ def test_index_plan_columns_are_schema_columns() -> None:
 
 
 def test_schema_version_counts_the_derived_columns() -> None:
-    assert SCHEMA_VERSION == "documents-2"
+    assert SCHEMA_VERSION == "documents-3"
 
 
 def test_derived_columns_are_normalized_copies() -> None:

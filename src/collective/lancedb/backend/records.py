@@ -76,6 +76,11 @@ class DocumentRecord:
     description: str | None
     body: str
     filters: FilterColumns
+    #: The version of the body and the contract number of the code that
+    #: extracted it (spec 11). None only on records read back from rows
+    #: written before the columns existed.
+    body_version: int | None = None
+    body_contract: int | None = None
 
     def __post_init__(self) -> None:
         _require_item(self.site_id, self.uid, self.generation)
@@ -223,6 +228,11 @@ class ChunkRow:
     vector: Sequence[float]
     #: The filter columns of the document row that was embedded.
     filters: FilterColumns
+    #: The body version and contract number of that document row, and the
+    #: number of rows of the set (spec 11).
+    body_version: int | None = None
+    body_contract: int | None = None
+    chunk_total: int | None = None
 
     def __post_init__(self) -> None:
         if not self.uid:
@@ -253,6 +263,12 @@ class ChunkSet:
         for row in self.rows:
             if row.uid != self.uid or row.generation != self.generation:
                 raise ValueError("a chunk belongs to another document or generation")
+            if (row.body_version, row.body_contract, row.chunk_total) != (
+                self.rows[0].body_version,
+                self.rows[0].body_contract,
+                self.rows[0].chunk_total,
+            ):
+                raise ValueError("the chunks of a set carry different versions")
             if row.chunk_index in indexes:
                 raise ValueError("a chunk index appears more than once")
             indexes.add(row.chunk_index)
@@ -284,6 +300,9 @@ class VectorHit:
     distance: float
     source_start: int
     source_end: int
+    #: The body version and contract number of the chunk row (spec 11).
+    body_version: int | None = None
+    body_contract: int | None = None
 
 
 @dataclass(frozen=True)
