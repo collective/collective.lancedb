@@ -6,6 +6,7 @@ import pytest
 
 from collective.lancedb import reasons
 from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector.vectorize import epoch_of
 
 from .conftest import World
@@ -124,7 +125,7 @@ def test_cursor_does_not_stop_on_failed_document(world: World) -> None:
     assert world.chunk_counts() == {"a": 1, "c": 1}
     # The scan went past it in its first tick; it was then tried as pending.
     assert reports[0].failed == {"b": "embedding_failed"}
-    assert dict(world.state.failed) == {"b": "embedding_failed"}
+    assert dict(world.state.failed) == {"b": ("embedding_failed", 1, BODY_CONTRACT)}
 
 
 def test_epoch_change_rescans_through_a_tick(world: World) -> None:
@@ -250,7 +251,7 @@ def test_failed_uid_is_not_skipped_by_cursor_after_acl_update(world: World) -> N
     world.ready(world.doc("a"), world.doc("b"))
     world.write(world.doc("a", 2, body="poison"))
     world.run()
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", 2, BODY_CONTRACT)}
     world.write(world.acl("a", 3, "Editor"))
     world.state.missed = True
     calls = len(world.embed_sizes)
@@ -259,7 +260,7 @@ def test_failed_uid_is_not_skipped_by_cursor_after_acl_update(world: World) -> N
     assert (report.done, report.skipped) == (0, 1)
     assert report.failed == {}
     assert len(world.embed_sizes) == calls
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", 2, BODY_CONTRACT)}
     assert world.chunk_counts() == {"b": 1}
     assert world.state.state == "ready"
     # A retry embeds it (here with a body that can be embedded).

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.vectorize import VectorizeReport
 
@@ -108,7 +109,8 @@ def test_chunks_of_a_failed_document_stay(world: World) -> None:
     world.ready(world.doc("a"), world.doc("b"))
     world.write(world.doc("a", 2))
     world.state.pending.pop("a")
-    world.state.failed["a"] = "embedding_failed"
+    # Given up on the body it holds now (generation 2, so version 2).
+    world.state.failed["a"] = ("embedding_failed", 2, BODY_CONTRACT)
     rescan(world)
     assert world.chunk_counts() == {"a": 1, "b": 1}
     assert world.generations() == {"a": gen(1), "b": gen(1)}

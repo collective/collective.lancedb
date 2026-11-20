@@ -186,8 +186,20 @@ class VectorState:
 
     @property
     def failed(self) -> OOBTree:
-        """uid -> the step that failed, for documents that are given up."""
+        """uid -> (the step that failed, the body version and contract
+        number of the documents row that failed), for documents that are
+        given up. Records written before the numbers hold the step alone."""
         return self._record["failed"]
+
+    def failed_numbers(self, uid: str) -> tuple[Any, Any] | None:
+        """The (body_version, body_contract) of the row that failed; None
+        when ``uid`` is not given up."""
+        value = self.failed.get(uid)
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return (None, None)
+        return (value[1], value[2])
 
     def is_unreflected(self, uid: str) -> bool:
         """Whether the chunks of ``uid`` do not stand for its present body."""
@@ -202,8 +214,9 @@ class VectorState:
 
     def embedded(self, uid: str) -> None:
         """The present body of ``uid`` is in the chunks table."""
-        if uid in self.pending:
-            del self.pending[uid]
+        for tree in (self.pending, self.failed):
+            if uid in tree:
+                del tree[uid]
 
     def drop(self, uid: str) -> None:
         """The document is gone: nothing is left to embed."""
@@ -211,17 +224,26 @@ class VectorState:
             if uid in tree:
                 del tree[uid]
 
-    def note_failure(self, uid: str, stage: str, *, limit: int) -> bool:
+    def note_failure(
+        self,
+        uid: str,
+        stage: str,
+        *,
+        limit: int,
+        numbers: tuple[Any, Any] = (None, None),
+    ) -> bool:
         """Count a failed attempt; True when the uid was given up.
 
         After ``limit`` attempts the uid moves from pending to failed, where
-        it stays until a new body is written or a retry is asked for.
+        it stays until a new body is written, a retry is asked for, or the
+        comparison finds a row of another body (``numbers`` are those of
+        the row that failed).
         """
         attempts = int(self.pending.get(uid, 0)) + 1
         if attempts >= limit:
             if uid in self.pending:
                 del self.pending[uid]
-            self.failed[uid] = stage
+            self.failed[uid] = (stage, numbers[0], numbers[1])
             return True
         self.pending[uid] = attempts
         return False
