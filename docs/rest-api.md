@@ -83,9 +83,10 @@ be set by a request.
   `source` names the field the snippet comes from (`title`, `description`
   or `body`).
 - `snippet` is `null` when it was not asked for (`snippet_unavailable` is
-  `not_requested`), or when the stored text of the document may be older
-  than the document (its latest version is not written yet) or cannot be
-  read (`display_unavailable`).
+  `not_requested`), or when the stored text cannot be read or used
+  (`display_unavailable`). A document whose latest text is not written yet
+  is not in the results at all (see
+  [search-behaviour.md](search-behaviour.md)).
 - Responses carry `Cache-Control: no-store`: results depend on the user.
 
 ## Errors
