@@ -123,11 +123,13 @@ def test_scan_reads_at_most_500_documents_per_tick(world: World) -> None:
     world.ready(*(world.doc(f"d{number:04d}", body="x") for number in range(520)))
     world.state.missed = True
     first = world.tick()
-    assert (first.skipped, first.cursor_moved) == (500, True)
+    # The read stopped at 500 rows: the last uid is read again, whole, by
+    # the next tick.
+    assert (first.skipped, first.cursor_moved) == (499, True)
     assert (world.state.state, world.state.scanning) == ("ready", True)
-    assert world.state.cursor_uid == "d0499"
+    assert world.state.cursor_uid == "d0498"
     second = world.tick()
-    assert second.skipped == 20
+    assert second.skipped == 21
     assert (world.state.state, world.state.scanning) == ("ready", False)
 
 

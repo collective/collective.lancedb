@@ -32,11 +32,13 @@ from collective.lancedb import reasons
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkKey
 from collective.lancedb.backend.records import ChunkRow
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Outcome
+from collective.lancedb.backend.records import RowKey
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.config import ConfigurationError
@@ -61,8 +63,12 @@ DOCS_PER_TICK = 8
 #: Chunks embedded in one tick, from the second document on: the first
 #: document is taken whole, whatever its size.
 CHUNKS_PER_TICK = 64
-#: Documents whose generation the building scan looks at in one tick.
+#: Rows of the documents table the scan reads in one tick (stopped by
+#: the backend).
 CURSOR_SCAN = 500
+#: Rows of the chunks table the scan reads in one tick (stopped by the
+#: backend).
+CHUNK_KEY_ROWS = 4_000
 #: Documents that are gone whose chunks one tick removes at most (one write).
 ORPHANS_PER_TICK = 500
 #: Rows one tick reads at most when looking for such chunks.
@@ -239,6 +245,9 @@ class _Document:
     from_cursor: bool
     spans: list[tuple[int, int]] = field(default_factory=list)
     truncated: bool = False
+    #: Found by the scan without any chunk: cut into none, it is an empty
+    #: body and there is nothing to write.
+    no_chunks: bool = False
     vectors: list[Vector] | None = None
 
     @property
@@ -331,7 +340,13 @@ def run_tick(
         keepalive() if taken or gone or orphans else nullcontext(_NoKeepAlive())
     ) as keep:
         embedded = _embed(taken, provider, clock, started, failed)
-        sets = [_chunk_set(document) for document in embedded]
+        # A document found without chunks that is cut into none is an
+        # empty body: done, with nothing to write.
+        sets = [
+            _chunk_set(document)
+            for document in embedded
+            if document.spans or not document.no_chunks
+        ]
         sets.extend(ChunkSet(uid, _NO_GENERATION, ()) for uid in gone)
         if sets:
             if not (keep.may_continue() and lease_ok()):
@@ -454,20 +469,69 @@ class _Scan:
     #: order; maybe not all of them.
     orphans: list[str]
 
+    #: Candidates without any chunk.
+    without_chunks: set[str]
+
     @classmethod
     def read(cls, context: TickContext, backend: LanceBackend) -> _Scan:
         state = context.state
-        records = backend.read_records(
+        page = backend.scan_document_keys(
             context.documents,
             context.site_id,
             after_uid=state.cursor_uid or None,
             limit=CURSOR_SCAN,
-            with_body=False,
         )
-        keys = [(record.uid, record.generation) for record in records]
-        complete = len(records) < CURSOR_SCAN
-        uids = [uid for uid, _ in keys]
-        generations = backend.chunk_generations(context.chunks, uids)
+        grouped: dict[str, list[RowKey]] = {}
+        for key in page.rows:
+            grouped.setdefault(key.uid, []).append(key)
+        order = list(grouped)
+        end: str | None = None
+        alone = False
+        if page.cut and order:
+            # The last uid may have rows the read did not reach: the next
+            # tick reads it again, whole. Unless it filled the read alone.
+            order, end, alone = _stop_before(order, order[-1])
+        # A uid with several rows is not judged here (which of them counts
+        # is for the read with the body to tell), nor one that filled a
+        # read alone: they wait to be embedded.
+        unsure = {uid for uid in order if len(grouped[uid]) > 1}
+        if alone:
+            unsure.update(order)
+        single = {
+            uid: grouped[uid][0]
+            for uid in order
+            if uid not in unsure and not grouped[uid][0].is_deleted
+        }
+        judged = [uid for uid in order if uid in single]
+        chunks: dict[str, list[ChunkKey]] = {}
+        if judged:
+            found = backend.chunk_keys(context.chunks, judged, limit=CHUNK_KEY_ROWS)
+            for chunk in found.rows:
+                chunks.setdefault(chunk.uid, []).append(chunk)
+            if found.cut and found.rows:
+                # Likewise for the last uid whose chunks were reached.
+                order, end, alone = _stop_before(order, found.rows[-1].uid)
+                if alone:
+                    unsure.update(order)
+                    single.pop(end, None)
+                single = {uid: row for uid, row in single.items() if uid in order}
+        complete = end is None
+        for uid in order:
+            if uid in unsure and not state.is_unreflected(uid):
+                state.add_pending(uid)
+        # A failed uid whose row is now another body (a table taken back,
+        # then forward again: no write, so no hook) is pending again, with
+        # a fresh count.
+        for uid in order:
+            numbers = state.failed_numbers(uid)
+            row = single.get(uid)
+            if (
+                numbers is not None
+                and row is not None
+                and numbers != (row.body_version, row.body_contract)
+            ):
+                state.add_pending(uid)
+        present = [uid for uid in order if uid in unsure or uid in single]
         # The chunks in the same stretch of uids that belong to none of the
         # documents read: their document is gone (a failed removal, a table
         # that was taken back), and nothing else would ever look at them.
@@ -476,34 +540,33 @@ class _Scan:
         orphans = backend.chunk_uids_between(
             context.chunks,
             after_uid=state.cursor_uid or None,
-            through_uid=None if complete else uids[-1],
-            without=uids,
+            through_uid=None if complete else (order[-1] if order else None),
+            without=present,
             limit=ORPHAN_ROWS,
         )
-        # A pending or failed uid is not judged by its generation: an ACL
+        # A pending or failed uid is not judged by its chunks: an ACL
         # update moves the generation of chunks that stand for an old body.
         # Such a uid is passed over; the pending set, a retry or its next
-        # edit takes care of it. A failed uid whose row is now another body
-        # (a table taken back, then forward again: no write, so no hook)
-        # is pending again, with a fresh count.
-        rows = {
-            record.uid: (record.body_version, record.body_contract)
-            for record in records
-        }
-        for uid, _ in keys:
-            numbers = state.failed_numbers(uid)
-            if numbers is not None and numbers != rows[uid]:
-                state.add_pending(uid)
-        passed = {uid for uid, _ in keys if state.is_unreflected(uid)}
-        # While the pending set is not trusted, the generations are not
-        # either: every document is embedded again.
+        # edit takes care of it.
+        passed = {uid for uid in order if state.is_unreflected(uid)}
+        # While the pending set is not trusted, the chunks are not either:
+        # every document is embedded again.
         candidates = [
             uid
-            for uid, generation in keys
-            if uid not in passed
-            and (state.distrusted or generations.get(uid) != generation)
+            for uid in order
+            if uid in single
+            and uid not in passed
+            and (state.distrusted or not _whole(single[uid], chunks.get(uid, [])))
         ]
-        return cls(keys, candidates, passed, complete, orphans)
+        keys = [
+            (
+                uid,
+                single[uid].generation if uid in single else grouped[uid][0].generation,
+            )
+            for uid in order
+        ]
+        without_chunks = {uid for uid in candidates if uid not in chunks}
+        return cls(keys, candidates, passed, complete, orphans, without_chunks)
 
     def documents(self, context: TickContext, backend: LanceBackend) -> list[_Document]:
         uids = self.candidates[:DOCS_PER_TICK]
@@ -512,7 +575,15 @@ class _Scan:
         records = backend.read_records(
             context.documents, context.site_id, uids=uids, limit=len(uids)
         )
-        found = [_Document(record, must=False, from_cursor=True) for record in records]
+        found = [
+            _Document(
+                record,
+                must=False,
+                from_cursor=True,
+                no_chunks=record.uid in self.without_chunks,
+            )
+            for record in records
+        ]
         if found:
             # So that the scan moves on however much is pending.
             found[0].must = True
@@ -649,6 +720,37 @@ def _embed(
                 continue
         complete.append(document)
     return complete
+
+
+def _stop_before(order: list[str], last: str) -> tuple[list[str], str, bool]:
+    """The uids of ``order`` before ``last`` and the last of them, or
+    ``last`` alone when it is the first (then True: it filled the read)."""
+    kept = [uid for uid in order if uid < last]
+    if not kept:
+        return [last], last, True
+    return kept, kept[-1], False
+
+
+def _whole(row: RowKey, chunks: list[ChunkKey]) -> bool:
+    """Whether ``chunks`` are the complete set made from ``row``: of its
+    generation, body version and contract number, agreeing on those and on
+    ``chunk_total``, with each index from 0 to ``chunk_total - 1`` once."""
+    if not chunks:
+        return False
+    first = chunks[0]
+    shared = (first.generation, first.body_version, first.body_contract)
+    if any(
+        (key.generation, key.body_version, key.body_contract, key.chunk_total)
+        != (*shared, first.chunk_total)
+        for key in chunks
+    ):
+        return False
+    if shared != (row.generation, row.body_version, row.body_contract):
+        return False
+    total = first.chunk_total
+    return total is not None and sorted(key.chunk_index for key in chunks) == list(
+        range(total)
+    )
 
 
 def _chunk_set(document: _Document) -> ChunkSet:
