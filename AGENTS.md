@@ -13,13 +13,11 @@ layer.
 - Replaced: only the `SearchableText` index. The text index leaves the ZODB.
 - Not replaced: authorization, paths, types and sorting stay in ZCatalog.
   Results are always checked again through the restricted catalog search.
-- Planned: keyword search with multilingual tokenizers, optional vector and
-  hybrid search (extra `[vector]`), ZEO deployments with one writer.
+- Included: keyword search with multilingual tokenizers, optional vector and
+  hybrid search (extra `[vector]`, Plone 6.2 only), ZEO deployments with one
+  writer.
 - Out of scope: image search, automatic tagging, fuzzy search, GPU
   embedding, object storage, replacing ZCatalog as a whole.
-
-The project is at the scaffolding stage: the package installs, but has no
-search features yet.
 
 ## Commands
 
@@ -38,6 +36,8 @@ All commands go through `make`; run `make help` for the list.
 | `make lock-check` | Check that `uv.lock` matches `pyproject.toml` |
 | `make cooldown-check` | Check that the 10-day rule comes from this repository alone |
 | `make ci` | lint, lock-check, typecheck and test for one combination |
+| `make dist` | Build the sdist and wheel of a clean checkout into `dist/` and check them |
+| `make smoke-wheel WHEEL=<file>` | Install a wheel into an empty environment and run a site on it (`EXTRAS=vector` for the extra) |
 | `make ci-container` | `ci` and `cooldown-check` in the CI image, from scratch |
 | `make check-forbidden WORDS=<file> [ALLOW=<file>]` | Check for content that must not be published |
 | `make clean` | Remove environments, build output and caches |
@@ -113,7 +113,12 @@ matched text: keep it out of CI logs, pull requests and commit messages.
 
 - Quality gates are tests (`tests/quality/`): forbidden names in `src/`
   (`unrestrictedSearchResults`, `delete_unverified`), names reserved for one
-  module, and the CI configuration matching the `Makefile`.
+  module, the modules that must not import Plone or an embedding library,
+  every read of rows for a search checking the current body versions, the
+  documentation matching the code, the dependency ranges matching the
+  verified pairs, and the CI configuration matching the `Makefile`.
 - Before a change, write the test that fails for the reason the change
   addresses; after adding a test, check that breaking the code makes it fail.
-- Comments state the reason for the code, not its history.
+- Comments state the reason for the code, not its history. They do not
+  cite design notes, reviews or tickets kept outside this repository: a
+  comment must be readable on its own.
