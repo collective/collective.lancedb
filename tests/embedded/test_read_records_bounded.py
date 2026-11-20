@@ -122,3 +122,16 @@ def test_the_limit_counts_records(table: Any) -> None:
     backend, name, _ = table
     found = backend.read_records(name, SITE, uids=["other", "many"], limit=1)
     assert [record.uid for record in found] == ["many"]
+
+
+def test_the_state_only_read_is_bounded_too(table: Any) -> None:
+    backend, name, materialized = table
+    found = backend.read_records(
+        name, SITE, uids=["many", "other"], limit=2, with_body=False
+    )
+    assert [(record.uid, record.generation) for record in found] == [
+        ("many", f"{59:016x}"),
+        ("other", f"{1:016x}"),
+    ]
+    assert all(record.body == "" for record in found)
+    assert max(materialized) <= 1
