@@ -359,3 +359,43 @@ class MaintenanceReport:
     steps: tuple[StepResult, ...]
     #: should_continue said no; the remaining steps were not called.
     interrupted: bool = False
+
+
+# -- bounded key reads (reconciliation) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class RowKey:
+    """The keys of one documents row, without its text."""
+
+    uid: str
+    generation: str
+    is_deleted: bool
+    body_version: int | None
+    body_contract: int | None
+
+
+@dataclass(frozen=True)
+class KeyPage:
+    rows: tuple[RowKey, ...]
+    #: The limit stopped the read: the last uid may have more rows.
+    cut: bool
+
+
+@dataclass(frozen=True)
+class ChunkKey:
+    """The keys of one chunks row, without its vector."""
+
+    uid: str
+    chunk_index: int
+    generation: str
+    body_version: int | None
+    body_contract: int | None
+    chunk_total: int | None
+
+
+@dataclass(frozen=True)
+class ChunkKeyPage:
+    rows: tuple[ChunkKey, ...]
+    #: The limit stopped the read: the last uid may have more rows.
+    cut: bool

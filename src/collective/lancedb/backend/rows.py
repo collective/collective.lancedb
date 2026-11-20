@@ -18,11 +18,13 @@ from datetime import timedelta
 from typing import Any
 
 from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.records import ChunkKey
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Outcome
+from collective.lancedb.backend.records import RowKey
 from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
@@ -306,3 +308,41 @@ def require_uids(predicate: Predicate, body_limit: int | None) -> None:
         raise ValueError("fetch_texts needs the uids to read")
     if body_limit is not None and body_limit < 0:
         raise ValueError("body_limit must not be negative")
+
+
+def check_key_limit(limit: int) -> None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be an integer of 1 or more")
+
+
+def row_key(row: Row) -> RowKey:
+    return RowKey(
+        uid=str(row["uid"]),
+        generation=str(row["generation"]),
+        is_deleted=bool(row["is_deleted"]),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
+    )
+
+
+def chunk_key(row: Row) -> ChunkKey:
+    return ChunkKey(
+        uid=str(row["uid"]),
+        chunk_index=int(row["chunk_index"]),
+        generation=str(row["generation"]),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
+        chunk_total=_optional_int(row.get("chunk_total")),
+    )
+
+
+#: The columns the key reads take.
+ROW_KEY_COLUMNS = ["uid", "generation", "is_deleted", "body_version", "body_contract"]
+CHUNK_KEY_COLUMNS = [
+    "uid",
+    "chunk_index",
+    "generation",
+    "body_version",
+    "body_contract",
+    "chunk_total",
+]

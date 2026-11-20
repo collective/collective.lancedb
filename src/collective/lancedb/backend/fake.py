@@ -40,12 +40,14 @@ from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
 from collective.lancedb.backend.predicate import predicate_matches
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkKeyPage
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import KeyPage
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import RowState
@@ -55,13 +57,16 @@ from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_key_limit
 from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import chunk_key
 from collective.lancedb.backend.rows import document_record
 from collective.lancedb.backend.rows import document_text
 from collective.lancedb.backend.rows import live_newest
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
+from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import chunks_schema
@@ -428,6 +433,37 @@ class FakeBackend:
                 state.version += 1
                 state.fragments += 1
             return len(changes)
+
+    def scan_document_keys(
+        self, table: TableName, site_id: str, *, after_uid: str | None, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        rows = sorted(
+            (
+                row
+                for row in self._table(table).rows
+                if row["site_id"] == site_id
+                and (after_uid is None or row["uid"] > after_uid)
+            ),
+            key=lambda row: row["uid"],
+        )
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def chunk_keys(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> ChunkKeyPage:
+        check_key_limit(limit)
+        state, _ = self._chunks(table)
+        wanted = set(uids)
+        rows = sorted(
+            (row for row in state.rows if row["uid"] in wanted),
+            key=lambda row: (row["uid"], row["chunk_index"]),
+        )
+        return ChunkKeyPage(
+            rows=tuple(chunk_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
 
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]
