@@ -63,6 +63,8 @@ def document_row(record: DocumentRecord, indexed_at: datetime) -> Row:
             **_filters(record.filters),
             "is_deleted": False,
             "indexed_at": indexed_at,
+            "body_version": record.body_version,
+            "body_contract": record.body_contract,
         }
     )
 
@@ -81,6 +83,8 @@ def tombstone_row(tombstone: Tombstone, indexed_at: datetime) -> Row:
             "expires": None,
             "is_deleted": True,
             "indexed_at": indexed_at,
+            "body_version": None,
+            "body_contract": None,
         }
     )
 
@@ -233,7 +237,13 @@ def document_record(row: Row, *, with_body: bool = True) -> DocumentRecord:
             _aware(row["effective"]),
             _aware(row["expires"]),
         ),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
     )
+
+
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(value)  # type: ignore[call-overload]
 
 
 def check_read_records(limit: int) -> None:

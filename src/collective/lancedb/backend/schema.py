@@ -26,7 +26,7 @@ from collective.lancedb.text.normalize import normalize_for_match
 #: Raised when the columns change. Tables made with another version are
 #: refused (SchemaMismatch) and rebuilt; there is no migration before the
 #: first release.
-SCHEMA_VERSION = "documents-2"
+SCHEMA_VERSION = "documents-3"
 
 TIMESTAMP = pa.timestamp("us", tz="UTC")
 
@@ -43,6 +43,11 @@ DOCUMENTS_SCHEMA = pa.schema(
         pa.field("expires", TIMESTAMP, nullable=True),
         pa.field("is_deleted", pa.bool_(), nullable=False),
         pa.field("indexed_at", TIMESTAMP, nullable=False),
+        #: The version of the body this row holds, and the contract number
+        #: of the code that extracted it (spec 11). Null on a tombstone and
+        #: on rows written before the columns existed.
+        pa.field("body_version", pa.int64(), nullable=True),
+        pa.field("body_contract", pa.int32(), nullable=True),
     ]
 )
 
@@ -237,5 +242,10 @@ def chunks_schema(dimension: int) -> pa.Schema:
             pa.field("source_end", pa.int64(), nullable=False),
             pa.field("vector", pa.list_(pa.float32(), dimension), nullable=False),
             *(DOCUMENTS_SCHEMA.field(name) for name in FILTER_COLUMN_NAMES),
+            #: Copied from the document row the chunks were made from.
+            DOCUMENTS_SCHEMA.field("body_version"),
+            DOCUMENTS_SCHEMA.field("body_contract"),
+            #: The number of rows of the chunk set this row belongs to.
+            pa.field("chunk_total", pa.int32(), nullable=True),
         ]
     )
