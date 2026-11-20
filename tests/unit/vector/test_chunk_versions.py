@@ -96,7 +96,11 @@ def test_a_row_without_numbers_gives_chunks_without_them(world: World) -> None:
     # Rows written before the columns existed: the chunks say so too, and
     # the reader decides about them (they are not given a number).
     world.ready()
-    world.write(world.doc("a", chunks=2))
+    world.write(
+        dataclasses.replace(
+            world.doc("a", chunks=2), body_version=None, body_contract=None
+        )
+    )
     world.tick()
     assert numbers(world) == {"a": {(None, None, 2)}}
 

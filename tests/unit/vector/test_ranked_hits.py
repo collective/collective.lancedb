@@ -112,6 +112,8 @@ class World:
                             3 + len(body),
                             self.model.embed_passages([body])[0],
                             filters[uid],
+                            body_version=TEST_VERSION,
+                            body_contract=BODY_CONTRACT,
                         ),
                     ),
                 )

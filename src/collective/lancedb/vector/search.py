@@ -24,6 +24,7 @@ from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.records import VectorHit
 from collective.lancedb.security.authorizer import AuthorizedHit
 from collective.lancedb.security.authorizer import FinalAuthorizer
+from collective.lancedb.security.current import CurrentVersions
 
 #: Chunks read per round, as a multiple of the documents wanted.
 CANDIDATE_FACTOR = 3
@@ -90,6 +91,7 @@ def collect_vector(
     query: Sequence[float],
     filters: Mapping[str, Any],
     wanted: int,
+    current: CurrentVersions,
 ) -> Candidates:
     """Up to ``wanted`` authorized documents nearest to ``query``.
 
@@ -107,11 +109,22 @@ def collect_vector(
     answers: dict[str, AuthorizedHit | None] = {}
     documents: list[DocumentVectorHit] = []
     exhausted = False
+    #: Chunks read so far, the dropped ones included: where the next page
+    #: starts.
+    read = 0
     for _ in range(MAX_ROUNDS):
         page = backend.search_vector(
-            table, predicate, query, limit=per_round, offset=len(chunks)
+            table, predicate, query, limit=per_round, offset=read
         )
-        chunks.extend(page.hits)
+        read += len(page.hits)
+        # A chunk of another body than the current one is no candidate,
+        # dropped before the chunks of a document are put together
+        # (spec 11, R0): a stale nearest chunk never ranks its document.
+        chunks.extend(
+            hit
+            for hit in page.hits
+            if current.accepts(hit.uid, hit.body_version, hit.body_contract)
+        )
         exhausted = page.exhausted
         documents = aggregate_by_uid(chunks)
         new = [document.uid for document in documents if document.uid not in answers]
