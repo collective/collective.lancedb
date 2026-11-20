@@ -207,7 +207,10 @@ def test_body_unsettled_table(conn: Any, jobs: list[str], unsettled: bool) -> No
     assert (box(conn).body_unsettled(["u1"]) == {"u1"}) is unsettled
 
 
-def test_security_update_after_dead_upsert_is_claimed_as_upsert(conn: Any) -> None:
+def test_security_update_after_dead_upsert_stays_an_acl_update(conn: Any) -> None:
+    # The row of a failed body write holds an older version than the
+    # document's: no search uses it, so the ACL change need not carry the
+    # body (spec 11, X1).
     box(conn).add("u1", "upsert", now=NOW)
     commit(conn)
     (work,) = box(conn).claim(10, now=NOW)
@@ -216,7 +219,7 @@ def test_security_update_after_dead_upsert_is_claimed_as_upsert(conn: Any) -> No
     box(conn).add("u1", "security_update", now=NOW + 1)
     commit(conn)
     (later,) = box(conn).claim(10, now=NOW + 1)
-    assert later.kind == "upsert"
+    assert later.kind == "security_update"
 
 
 def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
@@ -237,34 +240,23 @@ def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ("unsettled", "untrusted", "takeover", "kind"),
+    ("untrusted", "takeover", "kind"),
     [
-        (False, False, False, "security_update"),
-        (True, False, False, "upsert"),
-        (False, True, False, "upsert"),
-        (False, False, True, "upsert"),
+        (False, False, "security_update"),
+        (True, False, "upsert"),
+        (False, True, "upsert"),
     ],
 )
-def test_settle_kind_table(
-    unsettled: bool, untrusted: bool, takeover: bool, kind: str
-) -> None:
+def test_settle_kind_table(untrusted: bool, takeover: bool, kind: str) -> None:
     from collective.lancedb.indexing.outbox import settle_kind
 
     assert (
         settle_kind(
-            "security_update",
-            body_unsettled=unsettled,
-            rows_untrusted=untrusted,
-            after_takeover=takeover,
+            "security_update", rows_untrusted=untrusted, after_takeover=takeover
         )
         == kind
     )
-    assert (
-        settle_kind(
-            "delete", body_unsettled=True, rows_untrusted=True, after_takeover=True
-        )
-        == "delete"
-    )
+    assert settle_kind("delete", rows_untrusted=True, after_takeover=True) == "delete"
 
 
 def test_rows_untrusted_only_for_restart_builds(conn: Any) -> None:

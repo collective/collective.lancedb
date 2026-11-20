@@ -190,18 +190,16 @@ class SweepResult:
 
 
 def settle_kind(
-    kind: JobKind, *, body_unsettled: bool, rows_untrusted: bool, after_takeover: bool
+    kind: JobKind, *, rows_untrusted: bool, after_takeover: bool
 ) -> JobKind:
     """Whether an ACL-only change may be written as a filter update.
 
-    A filter update can widen the ACL of a row; it is safe only when the
-    row's text is known to be the object's current text. When body work
-    has not succeeded for the uid, while a restarted build runs, or just
-    after a lease takeover, the change is written as an upsert instead.
+    While a restarted build runs, or just after a lease takeover, the
+    change is written as an upsert instead. A row whose body write has not
+    succeeded holds an older version than the document's, so no search
+    uses it whatever its ACL (spec 11, R0): a filter update is safe there.
     """
-    if kind == "security_update" and (
-        body_unsettled or rows_untrusted or after_takeover
-    ):
+    if kind == "security_update" and (rows_untrusted or after_takeover):
         return "upsert"
     return kind
 
@@ -381,7 +379,6 @@ class Outbox(Persistent):
         records = self._records_of(uid)
         kind = settle_kind(
             merge_kinds([record["kind"] for _, record in records]),
-            body_unsettled=uid in self.dead_by_uid,
             rows_untrusted=untrusted,
             after_takeover=after_takeover,
         )
