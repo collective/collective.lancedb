@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -67,7 +68,9 @@ def test_reads_match_the_writable_backend(harness: Any) -> None:
     by_uid = Predicate(
         site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=tuple(uids)
     )
-    assert reader.fetch_texts(table, by_uid) == backend.fetch_texts(table, by_uid)
+    assert reader.fetch_texts(table, by_uid, current=ANY_ROW) == backend.fetch_texts(
+        table, by_uid, current=ANY_ROW
+    )
     assert reader.count_rows(table) == backend.count_rows(table)
     assert reader.unindexed_rows(table) == backend.unindexed_rows(table)
     assert reader.fragment_count(table) == backend.fragment_count(table)

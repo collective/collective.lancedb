@@ -10,6 +10,7 @@ from typing import Any
 import lancedb
 import pyarrow as pa
 import pytest
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.embedded import is_file_vanished
@@ -71,7 +72,7 @@ def test_handle_is_refreshed_before_write(backend: EmbeddedBackend, uri: Path) -
     backend.refresh(TABLE)
     assert backend.row_states(TABLE, ["u1"])["u1"].copies == 1
     by_uid = Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",))
-    assert backend.fetch_texts(TABLE, by_uid)["u1"].title == "Newer"
+    assert backend.fetch_texts(TABLE, by_uid, current=ANY_ROW)["u1"].title == "Newer"
 
 
 def test_reads_keep_the_open_version_until_refresh(

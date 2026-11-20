@@ -34,6 +34,8 @@ from collective.lancedb.security.acl import display_predicate
 from collective.lancedb.security.authorizer import AuthorizedHit
 from collective.lancedb.security.authorizer import InvalidFilter
 from collective.lancedb.security.authorizer import validate_filters
+from collective.lancedb.security.current import VersionsUnreadable
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.security.tokens import TokenSourceMissing
 from collective.lancedb.security.tokens import principal_tokens
 from collective.lancedb.snippet.window import DEFAULT_LENGTH
@@ -302,10 +304,15 @@ class SearchService:
             return handle.backend.fetch_texts(
                 handle.table,
                 display_predicate(handle.site_id, tokens, readable),
+                current=current_versions(self.site),
                 body_limit=SNIPPET_BODY_LIMIT,
             )
         except ConflictError:
             raise
+        except VersionsUnreadable:
+            # Nothing is shown when the versions cannot be read.
+            logger.warning("the body versions could not be read; no snippet is shown")
+            return {}
         except BackendError as exc:
             # The search itself is right; only the snippets are missing.
             logger.warning("snippets could not be read (%s)", type(exc).__name__)

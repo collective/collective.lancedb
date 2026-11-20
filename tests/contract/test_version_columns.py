@@ -120,3 +120,28 @@ def test_the_duplicate_repair_keeps_each_body_with_its_version(harness: Any) -> 
     )
     record = stored(harness, "u1")
     assert (record.body, record.body_version) == ("written", 66)
+
+
+def test_a_snippet_text_comes_only_from_a_current_row(harness: Any) -> None:
+    from collective.lancedb.backend.predicate import ANY_TIME
+    from collective.lancedb.backend.predicate import UNRESTRICTED
+    from collective.lancedb.backend.predicate import Predicate
+    from collective.lancedb.security.current import CurrentVersions
+
+    # The current body, and beside it an older body with a newer
+    # generation (a filter update on a stale row, say).
+    harness.write(versioned(harness, "u1", 1, body="current body"))
+    harness.add_raw_duplicate(
+        dataclasses.replace(
+            harness.record("u1", 5, body="older body"), body_version=3, body_contract=2
+        )
+    )
+    predicate = Predicate(
+        site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",)
+    )
+    current = CurrentVersions(versions={"u1": 11}, contract=2)
+    texts = harness.backend.fetch_texts(harness.table, predicate, current=current)
+    assert texts["u1"].body == "current body"
+    # A version that no row has: no text at all.
+    gone = CurrentVersions(versions={"u1": 99}, contract=2)
+    assert harness.backend.fetch_texts(harness.table, predicate, current=gone) == {}

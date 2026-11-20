@@ -179,9 +179,15 @@ class LanceBackend(Protocol):
     # -- reads: text after authorization --------------------------------------
 
     def fetch_texts(
-        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+        self,
+        table: TableName,
+        predicate: Predicate,
+        *,
+        current: CurrentVersions,
+        body_limit: int | None = None,
     ) -> dict[str, DocumentText]:
-        """The text of the rows that match ``predicate``.
+        """The text of the rows that match ``predicate`` and that ``current``
+        accepts, each row checked before the newest of a uid is chosen.
 
         ``predicate.uids`` is required (``ValueError`` otherwise): text is
         read for named documents only. Rows that do not match (tombstones,

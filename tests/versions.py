@@ -62,3 +62,15 @@ def stamped(portal: Any, record: Any) -> Any:
     if found is None:
         found = versions[record.uid] = new_body_version()
     return versioned(record, int(found))
+
+
+class _AnyRow(CurrentVersions):
+    """Accepts every row: for tests that look at what is stored, not at
+    what a search may use."""
+
+    def accepts(self, uid: str, version: int | None, contract: int | None) -> bool:
+        return True
+
+
+#: Accepts every row (tests that read what is stored).
+ANY_ROW = _AnyRow(versions={}, contract=BODY_CONTRACT)

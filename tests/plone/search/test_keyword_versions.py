@@ -68,3 +68,25 @@ def test_unreadable_versions_answer_nothing(
     assert found(world, "zebra") == []
     monkeypatch.setattr(index, "current_versions", real)
     assert world.uid in found(world, "zebra")
+
+
+def test_unreadable_versions_show_no_snippet(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.search import service
+    from collective.lancedb.security.current import VersionsUnreadable
+
+    from .test_body_version_binding import OLD
+    from .test_body_version_binding import item_of
+
+    assert item_of(world, world.search(OLD))["snippet"] is not None
+
+    def unreadable(site: Any) -> Any:
+        raise VersionsUnreadable("lost")
+
+    monkeypatch.setattr(service, "current_versions", unreadable)
+    item = item_of(world, world.search(OLD))
+    # The match comes from the index; only the text is not shown.
+    assert item is not None
+    assert item["snippet"] is None
