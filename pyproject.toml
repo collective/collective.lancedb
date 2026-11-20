@@ -74,6 +74,8 @@ release = [
 Homepage = "https://github.com/cmscom/collective.lancedb"
 Source = "https://github.com/cmscom/collective.lancedb"
 Tracker = "https://github.com/cmscom/collective.lancedb/issues"
+Documentation = "https://github.com/cmscom/collective.lancedb/blob/main/docs/index.md"
+Changelog = "https://github.com/cmscom/collective.lancedb/blob/main/CHANGES.md"
 
 [project.entry-points."z3c.autoinclude.plugin"]
 target = "plone"

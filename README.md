@@ -18,10 +18,10 @@ working through the index.
   search.
 - Text is written to LanceDB after the transaction that saved it, by a
   worker thread; one process at a time writes (see
-  [docs/zeo.md](docs/zeo.md)).
+  [docs/zeo.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/zeo.md)).
 - Optional: vector and hybrid search through the REST service
   `@lancedb-search`, with the extra `[vector]` (Plone 6.2 only; see
-  [docs/vector.md](docs/vector.md)). Plone's own search entry points stay
+  [docs/vector.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/vector.md)). Plone's own search entry points stay
   keyword searches.
 
 ## Supported versions
@@ -34,7 +34,7 @@ working through the index.
 
 Only these combinations are tested in CI, on Linux. The package depends on a pair of
 lancedb and pylance versions checked together (see
-[docs/compat/version-spike.md](docs/compat/version-spike.md)).
+[docs/compat/version-spike.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/compat/version-spike.md)).
 
 ## Install
 
@@ -44,7 +44,7 @@ pip install collective.lancedb==1.0.0a1
 
 Then activate the add-on in Site Setup. **Right after the install, every
 full-text search returns no results until the first build has finished**; the
-search says why (`not_built`). See [docs/install.md](docs/install.md).
+search says why (`not_built`). See [docs/install.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/install.md).
 
 ## Alpha notes
 
@@ -54,11 +54,11 @@ search says why (`not_built`). See [docs/install.md](docs/install.md).
 - Reasons, the shape of REST responses and the names of settings may change
   during the alpha versions.
 - Before trying it on a production site, back up the ZODB and read
-  [docs/uninstall.md](docs/uninstall.md).
+  [docs/uninstall.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/uninstall.md).
 
 ## Documentation
 
-See [docs/index.md](docs/index.md).
+See [docs/index.md](https://github.com/cmscom/collective.lancedb/blob/main/docs/index.md).
 
 ## License
 
