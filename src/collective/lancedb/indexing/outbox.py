@@ -43,12 +43,14 @@ from typing import Final
 from typing import Literal
 
 from BTrees.Length import Length
+from BTrees.OLBTree import OLBTree
 from BTrees.OOBTree import OOBTree
 from persistent import Persistent
 from persistent.mapping import PersistentMapping
 from ZODB.utils import z64
 
 from collective.lancedb.generation import tid_to_generation
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 JobKind = Literal["upsert", "delete", "security_update"]
 
@@ -223,6 +225,11 @@ class Outbox(Persistent):
     rows_distrusted_at: int | None = None
     #: One more for each distrust: told apart even at the same time value.
     rows_distrust_serial: int = 0
+    #: uid -> the current body version (spec 11). None on an outbox made
+    #: before the versions existed.
+    body_versions: OLBTree | None = None
+    #: The site's extraction contract number; raised by upgrade steps only.
+    required_body_contract: int = BODY_CONTRACT
 
     def __init__(self) -> None:
         #: job_id -> record
@@ -240,6 +247,8 @@ class Outbox(Persistent):
         self.pending_count = Length()
         #: The job that builds the whole index, when one runs.
         self.build: PersistentMapping | None = None
+        self.body_versions = OLBTree()
+        self.required_body_contract = BODY_CONTRACT
 
     # -- adding work (edits, and outside the tick) ------------------------------
 
