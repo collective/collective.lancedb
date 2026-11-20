@@ -40,7 +40,7 @@ EDITORS = FilterColumns(("Editor",), None, None)
 
 
 class Flow:
-    """The worker's steps around the hook, with what Codex's probe did."""
+    """The worker's steps around the hook, with what a review's probe did."""
 
     def __init__(self, site: Site) -> None:
         self.site = site

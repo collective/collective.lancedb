@@ -615,7 +615,7 @@ def test_two_interrupted_tables_do_not_starve_a_third(
 def test_an_early_site_due_every_tick_does_not_starve_a_later_site(
     world: World,  # noqa: F811
 ) -> None:
-    # Codex's trace: an early site keeps its documents and chunks tables
+    # A review's trace: an early site keeps its documents and chunks tables
     # due in every tick (each maintenance finishes, the next writes make
     # it due again); a later site's table is due too.
     from collective.lancedb.backend.schema import chunks_table_name
