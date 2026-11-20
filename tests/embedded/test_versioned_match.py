@@ -110,3 +110,50 @@ def test_a_title_word_matches_only_through_a_current_row(table: Any) -> None:
     # Both rows have the title; the current one carries it.
     assert matches(table, "report", NEW) == {"u1"}
     assert matches(table, "report", 99) == set()
+
+
+class _ConflictAfter(dict[str, int]):
+    """A version store whose bucket conflicts after some reads."""
+
+    def __init__(self, after: int, error: BaseException) -> None:
+        super().__init__({"u1": NEW})
+        self.after = after
+        self.error = error
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if self.after <= 0:
+            raise self.error
+        self.after -= 1
+        return super().get(key, default)
+
+
+def test_a_conflict_in_the_version_store_reaches_the_retry(table: Any) -> None:
+    from ZODB.POSException import ConflictError
+
+    backend, name = table
+    current = CurrentVersions(versions=_ConflictAfter(0, ConflictError()), contract=1)
+    node = parse_catalog_text("beta").node
+    with pytest.raises(ConflictError):
+        backend.match_uids(
+            name,
+            Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME),
+            node,  # type: ignore[arg-type]
+            current=current,
+        )
+
+
+def test_an_unreadable_store_fails_the_match_without_a_partial_answer(
+    table: Any,
+) -> None:
+    from collective.lancedb.backend.errors import BackendError
+
+    backend, name = table
+    current = CurrentVersions(versions=_ConflictAfter(0, OSError("lost")), contract=1)
+    node = parse_catalog_text("beta").node
+    with pytest.raises(BackendError):
+        backend.match_uids(
+            name,
+            Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME),
+            node,  # type: ignore[arg-type]
+            current=current,
+        )
