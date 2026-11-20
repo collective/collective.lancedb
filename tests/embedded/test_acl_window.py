@@ -1,22 +1,24 @@
-"""An ACL-only write of an old writer does not put back an older body.
+"""An ACL-only write of an old writer never lets a search use an older body.
 
 The merge's generation condition (spec 01 4.3, rule 12) does not stop an
 ACL-only write: it copies the body of the row it read and carries its own,
-newer generation. What keeps an old body out is the step before: which
-work the old writer writes as ACL-only (spec 07 5.7, a question of
-an outside review). For an ACL job ``ga`` taken by an old writer X
-after a body edit ``g3`` (``g3 < ga``), with the new writer Y writing the
-body ``v2``, the cases are about the uid's duty to write its body, not
-about one job id: a retry keeps one of the folded jobs, with the folded
-kind and generation, and finishes the others, so the body job itself may
-be done while the duty lives on in the kept job.
+newer generation. What keeps an old body out of searches is the body
+version (spec 11, R0): a row whose body version is not the document's is
+used by no search, whatever ACL it was given. For an ACL job ``ga``
+taken by an old writer X after a body edit ``g3`` (``g3 < ga``), with
+the new writer Y writing the body ``v2``, the cases are about the uid's
+duty to write its body, not about one job id: a retry keeps one of the
+folded jobs, with the folded kind and generation, and finishes the
+others, so the body job itself may be done while the duty lives on in
+the kept job.
 
 - (a) the duty pending or waiting for a retry in X's snapshot: X folds it
   with ``ga`` into an upsert and reads the body from the object (v2). Also
   when the original body job was finished by a retry that kept another
   job, and when the body reached LanceDB but its tick's ZODB transaction
   aborted (the job is still pending)
-- (b) the duty dead: W1 (``settle_kind``) makes ``ga`` an upsert
+- (b) the duty dead: ``ga`` stays ACL-only, and the row it reaches holds
+  an older body version than the document's: no search uses it
 - (c) the duty being completed by Y while X claims ``ga``: Y writes
   LanceDB before it commits the completion, so X's snapshot still has it
   pending and (a) applies
@@ -25,13 +27,12 @@ These rest on two things the tests keep as in production: an edit that
 changes the body records its job in the same ZODB transaction (here
 ``Writers.edit``, as the index queue processor does), and a tick reads the
 object and the outbox from one snapshot (one transaction). The backend
-alone does not keep an old body out: given a filter update planned on an
-older row, the merge's condition lets it through (the last test, an input
-the outbox path does not produce).
+alone lets a filter update planned on an older row through (the last
+test); the body version keeps that row out of searches.
 
 What is real here: the ZODB (a FileStorage, so the snapshots and the
 transaction ids are those of production), the outbox (``claim``,
-``_fold``, ``settle_kind``, ``complete``), two ``IndexWorker`` objects with
+``_fold``, ``complete``), two ``IndexWorker`` objects with
 their own ticks and transactions, and LanceDB through two independent
 ``EmbeddedBackend`` connections to one directory. What is not: the site
 and its documents are the unit tests' fake (a mapping with a body and an

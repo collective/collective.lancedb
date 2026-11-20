@@ -133,7 +133,7 @@ def display_unsafe_uids(site: Any, uids: Sequence[str]) -> frozenset[str]:
 
     try:
         outbox = get_outbox(site)
-        if outbox is None or outbox.rows_untrusted():
+        if outbox is None:
             return frozenset(uids)
         return frozenset(outbox.body_unsettled(uids)) & frozenset(uids)
     except ConflictError:

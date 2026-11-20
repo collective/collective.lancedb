@@ -713,25 +713,7 @@ def test_failed_rebuild_does_not_progress(
     assert not rig.advance().progressed
 
 
-# -- rows distrusted after a rollback (spec 08-F2) -----------------------------
-
-
-def test_rollback_distrusts_the_rows_in_the_same_transaction(rig: Rig) -> None:
-    from collective.lancedb.indexing.outbox import get_outbox
-
-    rebuild.start(rig.site, now=NOW)
-    rig.run()
-    outbox = get_outbox(rig.site)
-    assert outbox is not None
-    assert not outbox.rows_untrusted()
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
-    assert outbox.rows_untrusted()
-    # Going forward again takes back a table without the edits either.
-    outbox.request_build(now=int((NOW + 11) * 1_000_000))
-    outbox.finish_build()
-    assert not outbox.rows_untrusted()
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
-    assert outbox.rows_untrusted()
+# -- going back while a build runs ---------------------------------------------
 
 
 def test_rollback_refused_while_a_build_runs(rig: Rig) -> None:
@@ -752,11 +734,9 @@ def test_rollback_refused_while_a_build_runs(rig: Rig) -> None:
     assert manifest.read(rig.site) == before
     assert rig.state.published() == published
     assert rig.state.epoch == epoch
-    assert not outbox.rows_untrusted()
     # A build stopped by an error is not running: the rollback goes on.
     outbox.fail_build("BackendWriteError")
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
-    assert outbox.rows_untrusted()
+    assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20) == 1
 
 
 def test_rollback_without_an_outbox_is_refused_as_missing_records(
@@ -776,8 +756,7 @@ def test_rollback_without_an_outbox_is_refused_as_missing_records(
 
 
 def test_rollback_goes_on_after_a_failed_build(rig: Rig) -> None:
-    """A build stopped by an error is not running: going back is allowed,
-    and the rows are distrusted as on any rollback."""
+    """A build stopped by an error is not running: going back is allowed."""
     from collective.lancedb.indexing.outbox import get_outbox
 
     rebuild.start(rig.site, now=NOW)
@@ -789,4 +768,3 @@ def test_rollback_goes_on_after_a_failed_build(rig: Rig) -> None:
     assert outbox.build_progress() is not None
     assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10) == 1
     assert manifest.read(rig.site).active == 1
-    assert outbox.rows_untrusted()

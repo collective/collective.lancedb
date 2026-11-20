@@ -81,7 +81,6 @@ def test_codex_h2_abort_after_tombstone_before_chunks(
             break
     for _ in range(20):
         flow.tick()
-    assert not get_outbox(portal).rows_untrusted()
     assert gone not in live()
     backend.refresh(chunks)
     remaining = backend.chunk_generations(chunks, [gone])
@@ -93,7 +92,6 @@ def test_codex_h2_abort_after_tombstone_before_chunks(
             "aborted_once": len(interrupted),
             "document_live": gone in live(),
             "chunks_remain": bool(remaining),
-            "rows_untrusted": outbox.rows_untrusted(),
             "build_finished": outbox.build_progress() is None,
             "vector_state": state.state,
             "pending": len(state.pending),
