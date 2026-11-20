@@ -275,3 +275,19 @@ def test_a_failed_pass_leaves_the_rest_of_the_tick(
     assert "drop_unused" not in requests.pending(world.portal)
     assert "drop_unused" in requests.results(world.portal)
     assert world.worker().status().last_error == "RuntimeError"
+
+
+def test_a_pass_runs_on_a_site_whose_build_stopped_with_an_error(
+    world: World,  # noqa: F811
+) -> None:
+    every_range_now(world, page=50)
+    world.backend.delete_rows(world.table, [world.uid])
+    transaction.begin()
+    found = get_outbox(world.portal)
+    found.request_build(now=0)
+    found.fail_build("lance_error")
+    transaction.commit()
+    # A build that stopped waits for a person: the pass does not wait with it.
+    assert outbox(world).build is not None
+    one_pass(world)
+    assert pending_of(world, world.uid) or stored(world).body_version == current(world)
