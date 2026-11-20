@@ -32,7 +32,7 @@ working through the index.
 | 6.1 | 3.12 |
 | 6.0 | 3.11 |
 
-Only these combinations are tested in CI. The package depends on a pair of
+Only these combinations are tested in CI, on Linux. The package depends on a pair of
 lancedb and pylance versions checked together (see
 [docs/compat/version-spike.md](docs/compat/version-spike.md)).
 
@@ -62,4 +62,4 @@ See [docs/index.md](docs/index.md).
 
 ## License
 
-GPLv2
+GPL-2.0-only (see `LICENSE`).
