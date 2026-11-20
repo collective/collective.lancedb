@@ -78,6 +78,8 @@ def test_rollback_then_grant_shows_no_old_text(world: World) -> None:  # noqa: F
     no_secret(world, response)
     rows = world.rows_for(NEW)
     assert SECRET not in json.dumps({uid: row.body for uid, row in rows.items()})
+    # A word only the older text has finds nothing.
+    assert item_of(world, world.search(NEW, SECRET)) is None
     # A reconciliation pass writes the current text again, with no trigger.
     reconcile(world)
     response = world.search(NEW)
@@ -85,6 +87,9 @@ def test_rollback_then_grant_shows_no_old_text(world: World) -> None:  # noqa: F
     item = item_of(world, response)
     assert item is not None and item["snippet"] is not None
     assert "public" in item["snippet"]["text"]
+    if world.kind == "embedded":
+        # The fake backend matches scripted uids, whatever the words.
+        assert item_of(world, world.search(NEW, SECRET)) is None
 
 
 def test_after_a_whole_build_the_current_text_is_shown(world: World) -> None:  # noqa: F811
