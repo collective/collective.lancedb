@@ -637,8 +637,15 @@ def _embed(
 
 
 def _chunk_set(document: _Document) -> ChunkSet:
+    """The chunks of one documents row.
+
+    The body version and contract number are those of the row that was
+    read and cut, so that a reader can tell chunks of an older body from
+    those of the current one (spec 11, 4.7).
+    """
     record = document.record
     assert document.vectors is not None
+    total = len(document.spans)
     return ChunkSet(
         record.uid,
         record.generation,
@@ -651,6 +658,9 @@ def _chunk_set(document: _Document) -> ChunkSet:
                 source_end=end,
                 vector=vector,
                 filters=record.filters,
+                body_version=record.body_version,
+                body_contract=record.body_contract,
+                chunk_total=total,
             )
             for index, ((start, end), vector) in enumerate(
                 zip(document.spans, document.vectors, strict=True)
