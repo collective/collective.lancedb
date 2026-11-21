@@ -1,4 +1,4 @@
-First alpha release. Replaces the `SearchableText` index of
+First beta release. Replaces the `SearchableText` index of
 `portal_catalog` with a full-text index kept in LanceDB (multilingual
 keyword search), adds the REST service `@lancedb-search` with snippets, a
 status page with maintenance actions, and optional vector and hybrid
