@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from types import MappingProxyType
 from typing import Any
 
@@ -82,7 +83,7 @@ class Candidates:
     truncated: bool
     #: uid -> the distance of the document's nearest chunk (of its current
     #: body: other chunks are no candidates).
-    distances: Mapping[str, float] = MappingProxyType({})
+    distances: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def collect_vector(
