@@ -216,8 +216,10 @@ def test_conditions_of_the_page_reach_the_candidates(
     world.add({"seen": "search results"})
     world.embed()
     world.match()
-    # As the search page asks: dates applied even for a manager.
-    found = world.search(show_inactive=False, portal_type="Document")
+    # The dates are given in the query, as for a user who may not see
+    # inactive content. Plone 6.0 does not apply show_inactive=False to a
+    # manager (6.1 does), so that flag would test Plone, not this index.
+    found = world.search(effectiveRange=DateTime(), portal_type="Document")
     assert found == ["seen"]
 
 
