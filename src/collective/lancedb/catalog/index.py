@@ -45,6 +45,7 @@ from collective.lancedb.catalog.gate import search_gate
 from collective.lancedb.catalog.interfaces import ILanceTextIndex
 from collective.lancedb.catalog.site import portal_of
 from collective.lancedb.declare import declare
+from collective.lancedb.search.explain import collector_for
 from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
 from collective.lancedb.security.acl import index_predicate
@@ -172,10 +173,12 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         if not result.complete:
             return self._refuse(result.reason or reasons.INCOMPLETE)
         first: tuple[str, ...] = ()
+        ranked: Any = None
+        fallback: str | None = None
         if mode == HYBRID and _may_rank_hybrid(request, acl, portal_of(catalog)):
             from collective.lancedb.vector.service import site_ranked_hits
 
-            ranked, _ = site_ranked_hits(
+            ranked, fallback = site_ranked_hits(
                 handle,
                 _zcatalog(catalog),
                 portal_of(catalog),
@@ -188,6 +191,9 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
             if ranked is not None:
                 first = tuple(hit.uid for hit in ranked.hits)
         answer = (self._answer(catalog, result, first), (self.id,))
+        collector = collector_for(portal_of(catalog))
+        if collector is not None:
+            collector.write(keyword=result, ranked=ranked, fallback_reason=fallback)
         if gate.notice is not None:
             declare(gate.notice)
         return answer
@@ -228,6 +234,9 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
 
     def _refuse(self, reason: str) -> tuple[IIBucket, tuple[str, ...]]:
         declare(reason)
+        collector = collector_for(portal_of(aq_parent(aq_inner(self))))
+        if collector is not None:
+            collector.write(refused_reason=reason)
         return self._empty()
 
 

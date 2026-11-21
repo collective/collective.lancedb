@@ -80,6 +80,9 @@ class Candidates:
     #: Fewer than wanted were found and not every chunk was read: there
     #: may be more.
     truncated: bool
+    #: uid -> the distance of the document's nearest chunk (of its current
+    #: body: other chunks are no candidates).
+    distances: Mapping[str, float] = MappingProxyType({})
 
 
 def collect_vector(
@@ -147,6 +150,9 @@ def collect_vector(
             }
         ),
         truncated=len(found) < wanted and not exhausted,
+        distances=MappingProxyType(
+            {document.uid: document.distance for document, _ in found[:wanted]}
+        ),
     )
 
 

@@ -352,6 +352,9 @@ def test_no_counts_in_response_or_log(caplog: pytest.LogCaptureFixture) -> None:
         "hits",
         "spans",
         "truncated",
+        "distances",
     }
     assert "secret" not in repr(found)
     assert set(found.spans) == {"public"}
+    # Distances of the authorized documents only.
+    assert set(found.distances) == {"public"}

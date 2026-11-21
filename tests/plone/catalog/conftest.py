@@ -169,3 +169,31 @@ def lance(
     entrance.backend.ensure_table(active_table(portal))
     with collected() as declared:
         yield Lance(portal, catalog, entrance, declared)
+
+
+@pytest.fixture
+def hybrid_login(lance: Lance) -> Iterator[None]:
+    """Log in as the manager again after a test that logged out."""
+    from plone.app.testing import TEST_USER_ID
+    from plone.app.testing import TEST_USER_NAME
+    from plone.app.testing import login
+    from plone.app.testing import setRoles
+
+    yield
+    login(lance.portal, TEST_USER_NAME)
+    setRoles(lance.portal, TEST_USER_ID, ["Manager"])
+
+
+@pytest.fixture
+def world(lance: Lance, monkeypatch: pytest.MonkeyPatch, hybrid_login: None) -> Any:
+    """Four documents (see ``hybrid_world.BODIES``), embedded, two found by
+    the words."""
+    from .hybrid_world import BODIES
+    from .hybrid_world import World
+
+    found = World(lance, monkeypatch)
+    found.add(BODIES)
+    found.embed()
+    found.match("kw", "mid")
+    lance.declared.clear()
+    return found
