@@ -9,9 +9,9 @@
   Do not upgrade one of them alone.
 - Vector and hybrid search need the extra `[vector]`, on Plone 6.2 only:
   see [vector.md](vector.md).
-- A local directory for the LanceDB tables, on the host of the process that
-  writes (see [zeo.md](zeo.md)). Network file systems and object stores are
-  not supported.
+- A directory for the LanceDB tables: on a local disk of the host of the
+  process that writes, or on a network file system with exactly one writer
+  process (see [zeo.md](zeo.md)). Object stores are not supported.
 
 ## Install the package
 

@@ -469,7 +469,6 @@ class IndexWorker:
     def _may_become_writer(self, now: float) -> bool:
         """The checks before taking the lease; sets ``blocked_reason``."""
         from collective.lancedb.store import check_store
-        from collective.lancedb.store import is_network_filesystem
         from collective.lancedb.store import probe_writable
 
         reason: str | None = None
@@ -485,9 +484,7 @@ class IndexWorker:
         else:
             report = check_store(self.db, self.settings)
             self._store = report
-            if is_network_filesystem(report.filesystem):
-                reason = "network_filesystem"
-            elif not probe_writable(report.directory):
+            if not probe_writable(report.directory):
                 reason = "not_writable"
             elif report.check not in (StoreCheck.OK, StoreCheck.UNBOUND_EMPTY):
                 reason = report.check.value
@@ -509,6 +506,12 @@ class IndexWorker:
         first = self._lease is None
         self._lease = got.lease
         if first:
+            # Whether the previous holder gave the lease back: a deployment
+            # that starts the new writer after the old one stopped sees none.
+            logger.info(
+                "this process took the writer lease (previous holder: %s)",
+                got.previous,
+            )
             # Every site is checked before it is written again.
             self._acquired = got
             self._to_recover = None

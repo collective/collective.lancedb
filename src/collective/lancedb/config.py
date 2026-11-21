@@ -2,14 +2,14 @@
 
 - ``COLLECTIVE_LANCEDB_ROLE``: ``writer`` (the default), ``reader`` or
   ``none``.
-- ``COLLECTIVE_LANCEDB_URI``: the absolute local path of the LanceDB
-  directory. When it is not set, the directory recorded in the ZODB is
-  used, or ``<client home>/lancedb`` before anything is recorded (decided
-  by ``store.resolve_uri``).
+- ``COLLECTIVE_LANCEDB_URI``: the absolute path of the LanceDB directory,
+  on a local disk or a mounted network file system. When it is not set,
+  the directory recorded in the ZODB is used, or ``<client home>/lancedb``
+  before anything is recorded (decided by ``store.resolve_uri``).
 
 A misspelt role stops the start-up: falling back to ``writer`` would add a
-writer by mistake, and ``none`` would empty every search. Only local paths
-are accepted; object stores and relative paths are refused.
+writer by mistake, and ``none`` would empty every search. Only paths are
+accepted; object stores (URLs) and relative paths are refused.
 
 This module imports neither Plone nor Zope at import time.
 """

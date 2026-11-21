@@ -8,7 +8,7 @@ runs.
 | Name | Kind | Type | Default | Where it is needed |
 |---|---|---|---|---|
 | `COLLECTIVE_LANCEDB_ROLE` | environment | `writer`, `reader` or `none` | `writer` | every Zope process |
-| `COLLECTIVE_LANCEDB_URI` | environment | absolute local path | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
+| `COLLECTIVE_LANCEDB_URI` | environment | absolute path (a local disk or a network file system, see [zeo.md](zeo.md)) | the directory recorded in the ZODB, or `<client home>/lancedb` before anything is recorded | every process with the role `writer` or `reader` |
 | `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment | whole number, 1 or more | not set: nothing is embedded | the writer and every process that answers vector or hybrid searches |
 | `collective.lancedb.retention_seconds` | registry | integer, seconds | 900 | the writer |
 | `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer |
@@ -18,9 +18,11 @@ runs.
 
 ## `COLLECTIVE_LANCEDB_ROLE`
 
-- `writer`: the process takes part in writing. Several processes may have
-  this role; one of them at a time holds the lease and writes (see
-  [zeo.md](zeo.md)). The process also answers searches.
+- `writer`: the process takes part in writing. With the directory on a
+  local disk, several processes of that host may have this role; one of
+  them at a time holds the lease and writes. With the directory on a
+  network file system, exactly one process has it (see [zeo.md](zeo.md)).
+  The process also answers searches.
 - `reader`: the process answers searches from the tables and never writes.
 - `none`: the process neither searches nor writes. Every full-text search
   in it returns no results with the reason `role_none`. Use it for processes
@@ -56,7 +58,8 @@ A process that reads the tables may still be reading an older version; the
 value cannot be lower than 300 seconds, nor lower than the time a reader
 may keep an old version (its refresh interval plus its grace, plus 60
 seconds; 210 seconds with the default values). A lower value is refused
-when the form is saved.
+when the form is saved. Readers on another host, through a network file
+system, may keep an old version longer: keep a margin above that bound.
 
 ## `collective.lancedb.optimize_rows`
 
