@@ -68,7 +68,7 @@ def _uri(value: str | None) -> Path | None:
     cleaned = value.strip()
     if "://" in cleaned:
         raise ConfigurationError(
-            f"{URI_ENV} must be a local directory: object stores and URLs are "
+            f"{URI_ENV} must be a directory path: object stores and URLs are "
             "not supported"
         )
     path = Path(cleaned)

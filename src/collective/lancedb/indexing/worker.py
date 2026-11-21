@@ -506,8 +506,8 @@ class IndexWorker:
         first = self._lease is None
         self._lease = got.lease
         if first:
-            # Whether the previous holder gave the lease back: a deployment
-            # that starts the new writer after the old one stopped sees none.
+            # The state of the lease record before this take: none when the
+            # previous holder gave it back, expired when it did not.
             logger.info(
                 "this process took the writer lease (previous holder: %s)",
                 got.previous,

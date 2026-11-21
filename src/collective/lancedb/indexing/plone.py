@@ -656,8 +656,8 @@ def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
         raise StoreBindRefused("no_worker")
     blocked = worker.status().blocked_reason
     if blocked is not None and blocked not in STORE_REASONS:
-        # The worker cannot write for another reason (a network file
-        # system, a directory it cannot write, ...): binding would leave
+        # The worker cannot write for another reason (a directory it
+        # cannot write, a pair out of range, ...): binding would leave
         # every site's build waiting for a worker that never writes.
         raise StoreBindRefused("worker_blocked")
     if mode == "adopt" and check_store(db, settings).check is StoreCheck.OK:
