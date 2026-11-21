@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "collective.lancedb"
 # Placeholder until the first release number is decided.
-version = "1.0.0b1"
+version = "1.0.0b2"
 description = "LanceDB-backed full-text search for Plone, with optional vector and hybrid search: replaces the SearchableText index of portal_catalog."
 readme = "README.md"
 license = "GPL-2.0-only"
