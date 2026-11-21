@@ -5,7 +5,7 @@ and fill it in **outside the repository**: the outputs of the checks name
 what they looked for, and must not reach a CI log, a pull request or a
 commit. Any check left open stops the release.
 
-Replace `<version>` with the version (for example `1.0.0a1`).
+Replace `<version>` with the version (for example `1.0.0b1`).
 
 ## 1. Content that must not be published
 
@@ -63,7 +63,7 @@ specification.
 - [ ] 7. `tests/quality/test_dependency_ranges.py` is green; the fastembed
       range matches the documented one.
 - [ ] 8. Docs tests are green; `twine check` renders the README; the README
-      carries the alpha notice.
+      carries the beta notice.
 - [ ] 9. `pyproject.toml` has the version `<version>`; `CHANGES.md` has its
       section; `news/` has no fragments left.
 - [ ] 10. No open question that blocks the release.
