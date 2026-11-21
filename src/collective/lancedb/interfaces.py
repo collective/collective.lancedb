@@ -91,3 +91,16 @@ class ILanceDBSettings(Interface):
         constraint=valid_vector_model,
         required=True,
     )
+    site_search_mode = schema.Choice(
+        title="Ranking of the search page",
+        description=(
+            "keyword: the full-text ranking. hybrid: the full-text and the "
+            "vector ranking fused, when vector search is available; "
+            "otherwise the full-text ranking. Only for results sorted by "
+            "relevance. Live search, collections and the REST services "
+            "keep the full-text ranking."
+        ),
+        values=("keyword", "hybrid"),
+        default="keyword",
+        required=True,
+    )

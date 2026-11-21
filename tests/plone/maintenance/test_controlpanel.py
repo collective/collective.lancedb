@@ -75,3 +75,34 @@ def test_uninstall_removes_controlpanel_and_records(integration: Any) -> None:
     assert "collective-lancedb" not in ids
     assert f"{PREFIX}.retention_seconds" not in portal.portal_registry.records
     assert f"{PREFIX}.optimize_rows" not in portal.portal_registry.records
+
+
+def test_search_page_ranking_is_a_setting(site: Site) -> None:
+    registry = site.portal.portal_registry
+    settings = registry.forInterface(ILanceDBSettings, prefix=PREFIX)
+    assert settings.site_search_mode == "keyword"
+    browser = site.browser("siteadmin")
+    browser.open(f"{site.url}/@@lancedb-controlpanel")
+    assert "form.widgets.site_search_mode" in browser.contents
+    # Only with the hybrid ranking asked for: whether it is available.
+    assert "lancedb-site-search-state" not in browser.contents
+    settings.site_search_mode = "hybrid"
+    transaction.commit()
+    browser.open(f"{site.url}/@@lancedb-controlpanel")
+    assert "Hybrid ranking of the search page: not available" in browser.contents
+    assert "vector_disabled" in browser.contents
+
+
+def test_upgrade_adds_the_search_page_setting(site: Site) -> None:
+    registry = site.portal.portal_registry
+    key = f"{PREFIX}.site_search_mode"
+    del registry.records[key]
+    setup = site.portal.portal_setup
+    setup.setLastVersionForProfile("collective.lancedb:default", "1000")
+    from Products.GenericSetup.upgrade import listUpgradeSteps
+
+    steps = listUpgradeSteps(setup, "collective.lancedb:default", "1000")
+    assert steps
+    setup.upgradeProfile("collective.lancedb:default")
+    assert registry.records[key].value == "keyword"
+    assert setup.getLastVersionForProfile("collective.lancedb:default") == ("1001",)

@@ -57,6 +57,15 @@
       handler=".indexing.runner.on_pub_start"
       />
 
+  <!-- 1001: the setting site_search_mode. -->
+  <genericsetup:upgradeDepends
+      title="Add the setting of the search page's ranking"
+      profile="collective.lancedb:default"
+      source="1000"
+      destination="1001"
+      import_steps="plone.app.registry"
+      />
+
   <utility
       factory=".setuphandlers.HiddenProfiles"
       name="collective.lancedb-hiddenprofiles"

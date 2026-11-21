@@ -913,6 +913,20 @@ _SETTINGS_PREFIX = "collective.lancedb"
 REBUILD_ACTION = "vector_rebuild"
 
 
+#: The values of ``site_search_mode``.
+SITE_SEARCH_MODES = ("keyword", "hybrid")
+
+
+def site_search_mode(site: Any) -> str:
+    """How the site's search page ranks its results: ``keyword`` (also for
+    a value that is not one of the modes, or no record) or ``hybrid``."""
+    registry = getattr(site, "portal_registry", None)
+    records = getattr(registry, "records", {})
+    key = f"{_SETTINGS_PREFIX}.site_search_mode"
+    value = records[key].value if key in records else None
+    return "hybrid" if value == "hybrid" else "keyword"
+
+
 def vector_settings(site: Any) -> tuple[bool, str]:
     """(vector search is turned on, the id of the configured model)."""
     registry = getattr(site, "portal_registry", None)
