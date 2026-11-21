@@ -17,6 +17,7 @@ import logging
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from types import MappingProxyType
 from typing import Any
 from typing import Generic
@@ -83,7 +84,7 @@ class Ranking(Generic[H]):
     #: The order was made from an incomplete side.
     truncated: bool
     #: uid -> its fused score, for the hits of a hybrid ranking.
-    scores: Mapping[str, float] = MappingProxyType({})
+    scores: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def fetch_depth(offset: int, limit: int) -> int:
@@ -268,7 +269,9 @@ class RankedHits:
     #: A side ran short of hits without having read everything.
     truncated: bool
     #: uid -> what placed it, for every hit.
-    details: Mapping[str, HitDetail] = MappingProxyType({})
+    details: Mapping[str, HitDetail] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 def rank_candidates(
