@@ -21,9 +21,9 @@ PYTHON_6.1 := 3.12
 PYTHON_6.0 := 3.11
 LOCKED_SERIES := 6.2
 # Every combination that CI runs and that is claimed as supported, as
-# <series>/<python>. The first Python of a series is its default above;
-# Python 3.14 is supported with Plone 6.2 only. A test checks that the CI
-# matrix lists exactly these.
+# <series>/<python> (6.1 and 6.0 when CI is started by hand). The first
+# Python of a series is its default above; Python 3.14 is supported with
+# Plone 6.2 only. A test checks that the CI jobs list exactly these.
 SUPPORTED_COMBINATIONS := 6.2/3.13 6.2/3.14 6.1/3.12 6.0/3.11
 
 # Select with PLONE_SERIES=6.1, or with an explicit PLONE_VERSION=6.1.5.

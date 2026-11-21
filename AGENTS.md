@@ -56,9 +56,11 @@ Python version of the combination.
 | 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
 
 Only combinations that run in CI are claimed as supported (classifiers,
-README). The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch and the
-default Python of each series are named in the `Makefile`; a test checks
-that the CI matrix lists the same combinations.
+README). Pushes and pull requests run Plone 6.2; Plone 6.1 and 6.0 run when
+CI is started by hand (Actions, CI, "Run workflow"). `make ci-container`
+runs all four. The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch
+and the default Python of each series are named in the `Makefile`; a test
+checks that the CI jobs list the same combinations.
 
 ## Dependencies
 
@@ -66,8 +68,9 @@ that the CI matrix lists the same combinations.
   `uv pip`.
 - People change locked versions with `make lock` only. Dependabot pull
   requests are the other way in; accept them when `make lock-check` and the
-  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; the weekly
-  CI run finds changes there (compare resolved locks with `make series-diff`).
+  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; a CI run
+  started by hand finds changes there (compare resolved locks with
+  `make series-diff`).
 - `lancedb` and `pylance` are upgraded together, by hand, from the list of
   verified pairs.
 - Releases younger than 10 days are not used (`exclude-newer = "10 days"` in
@@ -76,8 +79,6 @@ that the CI matrix lists the same combinations.
   `.github/workflows/ci.yml`; a test checks that both match. Dependabot does
   not update it: look up the new digest of `buildpack-deps:trixie`, change
   both places, and run `make ci-container`.
-- The weekly CI run happens on the default branch only, and GitHub pauses it
-  after 60 days without repository activity.
 
 ## Git workflow
 
