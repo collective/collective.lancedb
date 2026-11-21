@@ -85,7 +85,8 @@ the full-text ranking. `hybrid` fuses the full-text and the vector
 rankings when vector search is available, and falls back to the
 full-text ranking otherwise (see [vector.md](vector.md), "The search
 page"). It applies to results sorted by relevance only; live search,
-collections and the REST services keep the full-text ranking.
+collections and plone.restapi's `@search` and `@querystring-search` keep
+the full-text ranking (`@lancedb-search` has its own `mode`).
 
 ## `collective.lancedb.vector_model`
 

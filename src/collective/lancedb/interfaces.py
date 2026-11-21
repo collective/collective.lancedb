@@ -97,7 +97,7 @@ class ILanceDBSettings(Interface):
             "keyword: the full-text ranking. hybrid: the full-text and the "
             "vector ranking fused, when vector search is available; "
             "otherwise the full-text ranking. Only for results sorted by "
-            "relevance. Live search, collections and the REST services "
+            "relevance. Live search, collections and the REST searches "
             "keep the full-text ranking."
         ),
         values=("keyword", "hybrid"),

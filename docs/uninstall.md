@@ -11,9 +11,8 @@ open.
 - The indexing queue, the writer's state, the build marker, the site's
   record of its tables and of its vectors, and pending maintenance
   requests are removed from the site.
-- The settings `collective.lancedb.retention_seconds` and
-  `collective.lancedb.optimize_rows`, the Site Setup entry and the browser
-  layer are removed. Records of other packages are not touched.
+- The add-on's settings (`collective.lancedb.*`), the Site Setup entry and
+  the browser layer are removed. Records of other packages are not touched.
 
 ## After the uninstall
 

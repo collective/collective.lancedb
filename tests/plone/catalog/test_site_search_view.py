@@ -99,3 +99,12 @@ def test_search_page_renders_with_the_mark(lance: Lance) -> None:
     assert "kumquat" in page
     # Without vector search the answer is the keyword one, without notice.
     assert lance.declared == []
+
+
+@pytest.mark.parametrize("mode", ["keyword", "hybrid"])
+def test_nothing_to_search_for_stays_none(lance: Lance, mode: str) -> None:
+    # No text and no condition: Plone answers with no results (None).
+    lance.portal.portal_registry[f"{PREFIX}.site_search_mode"] = mode
+    page = view(lance)
+    assert page.filter_query({}) is None
+    assert "Search results" in page()

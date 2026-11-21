@@ -128,9 +128,20 @@ def explain_site_search(site: Any, query: Mapping[str, Any]) -> SearchExplanatio
         _collecting.reset(token)
 
 
+class NotExplained(ValueError):
+    """The answer did not come from the full-text index of this add-on:
+    there is nothing to explain it with."""
+
+
 def _explained(collector: _Collector, uids: list[str]) -> SearchExplanationResult:
     if collector.refused_reason is not None:
         return SearchExplanationResult("keyword", None, collector.refused_reason, ())
+    if not collector.written or collector.keyword is None:
+        if uids:
+            # No full-text search, or another index answered: the results
+            # carry no evidence of the current bodies.
+            raise NotExplained("the full-text index did not answer this query")
+        return SearchExplanationResult("keyword", None, None, ())
     keyword = collector.keyword
     ranks: Mapping[str, int] = keyword.ranks if keyword is not None else {}
     scores: Mapping[str, KeywordScore] = keyword.scores if keyword is not None else {}
@@ -149,6 +160,9 @@ def _explained(collector: _Collector, uids: list[str]) -> SearchExplanationResul
     items = []
     for position, uid in enumerate(uids, start=1):
         detail = details.get(uid)
+        if detail is None and uid not in ranks:
+            # The index answers with these uids only.
+            raise NotExplained("a result the full-text index did not give")
         if ranked is None:
             part = "keyword"
         else:

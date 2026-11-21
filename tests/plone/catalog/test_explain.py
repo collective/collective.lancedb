@@ -9,12 +9,15 @@ import pytest
 from plone.app.testing import logout
 
 from collective.lancedb import reasons
+from collective.lancedb.catalog import index as index_module
 from collective.lancedb.restapi.search import ACCEPTED
 from collective.lancedb.search import explain as explain_module
+from collective.lancedb.search.explain import NotExplained
 from collective.lancedb.search.explain import SearchExplanationResult
 from collective.lancedb.search.explain import explain_site_search
 from collective.lancedb.vector.hybrid import RRF_K
 
+from .conftest import Lance
 from .hybrid_world import MARKED
 from .hybrid_world import World
 
@@ -152,3 +155,79 @@ def test_distance_is_the_current_chunks(world: World) -> None:
 
 def test_rest_service_does_not_take_explain() -> None:
     assert "explain" not in ACCEPTED
+
+
+def test_results_without_the_full_text_index_are_not_explained(world: World) -> None:
+    # Conditions only: the full-text index is not asked, nothing tells of
+    # the current bodies.
+    with pytest.raises(NotExplained):
+        explain_site_search(world.portal, {"portal_type": "Document"})
+    assert explain_module._collecting.get() is None
+
+
+def test_answer_of_another_index_is_not_explained(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Stands for an index that does not tell what it answered.
+    monkeypatch.setattr(index_module, "collector_for", lambda site: None)
+    with pytest.raises(NotExplained):
+        explain(world)
+    assert explain_module._collecting.get() is None
+
+
+def test_an_empty_answer_without_the_index_is_empty(world: World) -> None:
+    result = explain_site_search(world.portal, {"portal_type": "No such type"})
+    assert (result.items, result.fallback_reason, result.refused_reason) == (
+        (),
+        None,
+        None,
+    )
+
+
+def test_scores_are_kept_for_an_explanation_only(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = world.lance.entrance.backend
+    asked: list[bool] = []
+    real = backend.match_uids
+
+    def spy(*args: Any, **kw: Any) -> Any:
+        asked.append(kw.get("with_scores", False))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(backend, "match_uids", spy)
+    world.search()
+    explain(world)
+    assert asked == [False, True]
+
+
+@pytest.mark.slow
+def test_matches_after_the_fusion_and_outside_its_keyword_side(
+    lance: Lance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector.service import DEPTH
+
+    world = World(lance, monkeypatch)
+    # One more keyword match than the fusion takes, then one the meaning
+    # finds too.
+    words = {f"k{number:03d}": "apples" for number in range(DEPTH + 1)}
+    world.add(words)
+    world.add({"both": "search search"})
+    world.embed()
+    world.vector.backend.delete_chunks(
+        world.vector.chunks, [world.uids[n] for n in words]
+    )
+    world.match(*words, "both")
+    items = by_name(world, explain(world))
+    last = f"k{DEPTH:03d}"
+    assert items[last].part == "keyword_rest"
+    assert items[last].keyword_rank == DEPTH + 1
+    assert (items[last].rrf_keyword_rank, items[last].fused_score) == (None, None)
+    assert items["both"].part == "fused"
+    assert items["both"].keyword_rank == DEPTH + 2
+    assert items["both"].rrf_keyword_rank is None
+    assert items["both"].vector_rank == 1
+    assert items["both"].fused_score == pytest.approx(1 / (RRF_K + 1))
+    assert [item.final_rank for item in explain(world).items] == list(
+        range(1, DEPTH + 3)
+    )

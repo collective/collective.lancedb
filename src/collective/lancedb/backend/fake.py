@@ -240,8 +240,10 @@ class FakeBackend:
         *,
         current: CurrentVersions,
         deadline: float | None = None,
+        with_scores: bool = False,
     ) -> FullTextResult:
         """The scripted uids, in their order, that match ``predicate``.
+        No scores: the fake does not rank (``with_scores`` is ignored).
 
         The words of ``node`` are not looked at. A uid matches only through
         a row that ``current`` accepts.

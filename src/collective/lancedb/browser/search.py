@@ -64,4 +64,6 @@ class SiteSearch(plone_search.Search):
         return self.index()
 
     def filter_query(self, query: Any) -> Any:
-        return hybrid_query(self.context, super().filter_query(query))
+        found = super().filter_query(query)
+        # None: nothing to search for, and Plone answers with no results.
+        return found if found is None else hybrid_query(self.context, found)

@@ -106,3 +106,16 @@ def test_upgrade_adds_the_search_page_setting(site: Site) -> None:
     setup.upgradeProfile("collective.lancedb:default")
     assert registry.records[key].value == "keyword"
     assert setup.getLastVersionForProfile("collective.lancedb:default") == ("1001",)
+
+
+def test_upgrade_keeps_the_other_settings(site: Site) -> None:
+    registry = site.portal.portal_registry
+    registry[f"{PREFIX}.vector_enabled"] = True
+    registry[f"{PREFIX}.optimize_rows"] = 2000
+    del registry.records[f"{PREFIX}.site_search_mode"]
+    setup = site.portal.portal_setup
+    setup.setLastVersionForProfile("collective.lancedb:default", "1000")
+    setup.upgradeProfile("collective.lancedb:default")
+    assert registry[f"{PREFIX}.vector_enabled"] is True
+    assert registry[f"{PREFIX}.optimize_rows"] == 2000
+    assert registry[f"{PREFIX}.site_search_mode"] == "keyword"
