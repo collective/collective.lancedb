@@ -14,6 +14,14 @@ Accept: application/json
 The service is available on any content object; without `path`, it
 searches below that object.
 
+Like every plone.restapi service, it needs the permission
+`plone.restapi: Use REST API` first. plone.restapi declares it for
+managers only; its own profile (`plone.restapi:default`) gives it to
+anonymous users. On a site without that profile, `@lancedb-search`,
+`@search` and `@querystring-search` answer `401` to everyone but
+managers. This add-on neither installs that profile nor changes the
+permission; the site's search page (`@@search`) does not need it.
+
 ## Arguments
 
 | Argument | Default | Meaning |
