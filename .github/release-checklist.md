@@ -34,6 +34,9 @@ specification.
 
 - [ ] 1. CI is green with and without the `vector` extra; every supported
       combination runs in CI.
+      Plone 6.1 and 6.0 run only when CI is started by hand: start it
+      (Actions, CI, "Run workflow") on the commit to be released, and check
+      that all four combinations are green.
 - [ ] 2. The evidence of the earlier gates is in `docs/` and their results
       are recorded.
 - [ ] 3. `make ci-container` is green for every supported combination
