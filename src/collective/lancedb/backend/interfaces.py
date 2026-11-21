@@ -107,8 +107,11 @@ class LanceBackend(Protocol):
         *,
         current: CurrentVersions,
         deadline: float | None = None,
+        with_scores: bool = False,
     ) -> FullTextResult:
         """Every row that matches ``node`` and ``predicate``, with its rank.
+        ``with_scores`` also returns what decided each rank, when the
+        backend knows it (for explaining a ranking only).
 
         Only rows that ``current`` accepts are matched, each checked before
         the rows of one uid are merged (see ``security.current``).

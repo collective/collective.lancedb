@@ -67,11 +67,11 @@ how many objects were processed.
 
 ## Upgrades of the profile
 
-Before the first public release (1.0.0b2), the profile has no upgrade
-steps: a development site installed with an earlier state of the package
-is reinstalled or has its profile applied again. After the first release,
-every change of the profile raises its version and comes with an upgrade
-step.
+Every change of the profile raises its version and comes with an upgrade
+step. Profile version 1001 adds the setting
+`collective.lancedb.site_search_mode`: a site installed with 1.0.0b1 runs
+the upgrade step (Site Setup, Add-ons) to get it; the other settings keep
+their values. Until then the search page keeps the keyword ranking.
 
 During the alpha releases, a new version may need the tables to be built
 again. `CHANGES.md` says so when it does, and the status page shows

@@ -56,7 +56,7 @@ class FullTextResult:
     complete: bool
     ranks: Mapping[str, int] = field(default_factory=dict)
     reason: str | None = None
-    #: uid -> what its rank was decided by, when the source tells it: the
+    #: uid -> what its rank was decided by, when it was asked for: the
     #: number of words matched by the ICU tokenizer, their best BM25 score,
     #: the number matched through ngrams only, their best score. For
     #: explaining a ranking; the ranks do not depend on it.
@@ -102,8 +102,15 @@ class _LeafHits:
 
 
 def enumerate_full_text(
-    node: TextQuery, *, source: FullTextSource, deadline: float | None = None
+    node: TextQuery,
+    *,
+    source: FullTextSource,
+    deadline: float | None = None,
+    with_scores: bool = False,
 ) -> FullTextResult:
+    """Every UID that matches ``node``, ranked; ``with_scores`` also keeps
+    what decided each rank (``FullTextResult.scores``), for explaining a
+    ranking: an ordinary search does not hold it."""
     if not isinstance(node, Term | Phrase | Not | All | AnyOf):
         raise ValueError("node must be a text query")
     run = _Run(source, deadline)
@@ -118,7 +125,7 @@ def enumerate_full_text(
             run.leaf(leaf)
     except _Stop as stop:
         return FullTextResult(complete=False, reason=stop.reason)
-    ranks, scores = run.ranks(rows, leaves)
+    ranks, scores = run.ranks(rows, leaves, with_scores=with_scores)
     return FullTextResult(complete=True, ranks=ranks, scores=scores)
 
 
@@ -195,7 +202,7 @@ class _Run:
         return result
 
     def ranks(
-        self, rows: set[str], leaves: list[Leaf]
+        self, rows: set[str], leaves: list[Leaf], *, with_scores: bool = False
     ) -> tuple[dict[str, int], dict[str, KeywordScore]]:
         scores: dict[str, KeywordScore] = {}
 
@@ -218,7 +225,8 @@ class _Run:
                 len(ngram_scores),
                 max(ngram_scores, default=0.0),
             )
-            scores[uid] = score
+            if with_scores:
+                scores[uid] = score
             return (-score[0], -score[1], -score[2], -score[3], uid)
 
         ordered = sorted(rows, key=key)

@@ -504,6 +504,10 @@ def ranked_hits(
     except VersionsUnreadable as exc:
         # Nothing is answered when the current bodies cannot be told.
         raise refuse(reasons.LANCE_ERROR) from exc
+    except BackendError as exc:
+        # Raised by the authorization (rank_candidates keeps it apart from
+        # its own backend's): refused with its reason, as before.
+        raise refuse(reasons.reason_for_error(exc)) from exc
     return ranked
 
 

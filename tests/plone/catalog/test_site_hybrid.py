@@ -283,3 +283,74 @@ def test_both_sides_are_kept_whole(
     found = world.search()
     assert len(found) == 2 * DEPTH
     assert set(found) == {*words, *meaning}
+
+
+def test_backend_error_in_the_authorization_refuses(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Not an unavailable vector search: never answered by keywords.
+    def broken(*args: Any, **kw: Any) -> Any:
+        raise BackendUnavailable("raised while authorizing")
+
+    monkeypatch.setattr(restricted, "requery", broken)
+    assert world.search() == []
+    assert world.lance.declared == [reasons.LANCE_ERROR]
+
+
+def test_a_document_near_by_a_stale_chunk_only_is_not_found_by_meaning(
+    world: World,
+) -> None:
+    # "near" is nearest by a chunk of an older body: no vector candidate.
+    state = world.lance.entrance.backend._table(world.vector.chunks)
+    for row in state.rows:
+        if row["uid"] == world.uids["near"]:
+            row["body_version"] += 1
+    assert world.search() == ["mid", "kw", "far"]
+
+
+class Order:
+    """The catalog's order of the indexes, without a learnt plan: the
+    full-text index first, or after every other index."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, first: bool) -> None:
+        from Products.ZCatalog.Catalog import Catalog
+        from Products.ZCatalog.plan import CatalogPlan
+
+        self.asked: list[str] = []
+        real_order = Catalog._sorted_search_indexes
+        real_search = Catalog._search_index
+
+        def order(catalog: Any, query: Any) -> list[str]:
+            found = real_order(catalog, query)
+            if "SearchableText" not in found:
+                return found
+            others = [name for name in found if name != "SearchableText"]
+            return ["SearchableText", *others] if first else [*others, "SearchableText"]
+
+        def search_index(
+            catalog: Any, cr: Any, index_id: str, query: Any, rs: Any
+        ) -> Any:
+            self.asked.append(index_id)
+            return real_search(catalog, cr, index_id, query, rs)
+
+        monkeypatch.setattr(CatalogPlan, "plan", lambda plan: None)
+        monkeypatch.setattr(Catalog, "_sorted_search_indexes", order)
+        monkeypatch.setattr(Catalog, "_search_index", search_index)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_the_catalogs_order_of_indexes_does_not_change_the_answer(
+    world: World, monkeypatch: pytest.MonkeyPatch, first: bool
+) -> None:
+    # A private document nearer than all: its chunk still says Anonymous.
+    world.add({"secret": "search search search"}, publish=False)
+    world.embed()
+    order = Order(monkeypatch, first)
+    logout()
+    found = world.search(show_inactive=False)
+    # Asked as the search page asks: ACL and dates before or after the
+    # text index.
+    position = order.asked.index("SearchableText")
+    acl = order.asked.index("allowedRolesAndUsers")
+    assert (position < acl) is first
+    assert found == ["mid", "kw", "near", "far"]

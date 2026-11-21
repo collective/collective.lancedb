@@ -264,3 +264,18 @@ def test_unreadable_versions_inside_the_ranking_refuse_as_before(
     with pytest.raises(SearchUnavailable) as refused:
         searching.search("search", "vector")
     assert refused.value.reason == reasons.LANCE_ERROR
+
+
+def test_backend_error_of_the_authorization_is_a_reason_as_before(
+    searching: Searching, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.errors import BackendUnavailable
+    from collective.lancedb.security import authorizer
+
+    def broken(*args: Any, **kw: Any) -> Any:
+        raise BackendUnavailable("raised while authorizing")
+
+    monkeypatch.setattr(authorizer, "restricted_search", broken)
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search", "vector")
+    assert refused.value.reason == reasons.LANCE_UNAVAILABLE

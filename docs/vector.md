@@ -174,9 +174,11 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   the number of documents with the words.
 - Only results sorted by relevance are ranked this way. Sorting the page
   by date or title gives the keyword results (and their count).
-- Live search (the results shown while typing), collections, the REST
-  services and other add-ons that ask the catalog keep the keyword
-  ranking. The results while typing can therefore differ from the page.
+- Live search (the results shown while typing), collections,
+  plone.restapi's `@search` and `@querystring-search`, and other add-ons
+  that ask the catalog keep the keyword ranking (`@lancedb-search` keeps
+  its own `mode`). The results while typing can therefore differ from the
+  page.
 - When vector search cannot answer (not installed, turned off, vectors not
   built, another model, no embedding threads, a model that cannot be
   loaded, a negation, a query too long, the chunks table unreadable), the

@@ -158,12 +158,15 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         # Read in this request's snapshot; an unreadable version store ends
         # in the refusal of any unexpected error (no partial answer).
         current = current_versions(portal_of(catalog))
+        collector = collector_for(portal_of(catalog))
         try:
             result = handle.backend.match_uids(
                 handle.table,
                 index_predicate(handle.site_id, acl),  # type: ignore[arg-type]
                 parsed.node,
                 current=current,
+                # Only an explanation keeps what decided each rank.
+                with_scores=collector is not None,
             )
         except ConflictError:
             raise
@@ -191,7 +194,6 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
             if ranked is not None:
                 first = tuple(hit.uid for hit in ranked.hits)
         answer = (self._answer(catalog, result, first), (self.id,))
-        collector = collector_for(portal_of(catalog))
         if collector is not None:
             collector.write(keyword=result, ranked=ranked, fallback_reason=fallback)
         if gate.notice is not None:

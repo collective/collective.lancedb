@@ -578,6 +578,7 @@ class EmbeddedBackend:
         *,
         current: CurrentVersions,
         deadline: float | None = None,
+        with_scores: bool = False,
     ) -> FullTextResult:
         if not isinstance(node, Term | Phrase | Not | All | AnyOf):
             raise ValueError("node must be a text query")
@@ -591,6 +592,7 @@ class EmbeddedBackend:
                 node,
                 source=LanceFullTextSource(handle, predicate, current),
                 deadline=deadline,
+                with_scores=with_scores,
             ),
         )
 
