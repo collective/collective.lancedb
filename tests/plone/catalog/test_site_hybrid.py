@@ -10,12 +10,7 @@ from typing import Any
 import pytest
 from BTrees.IIBTree import IISet
 from DateTime import DateTime
-from plone.app.testing import TEST_USER_ID
-from plone.app.testing import TEST_USER_NAME
-from plone.app.testing import login
 from plone.app.testing import logout
-from plone.app.testing import setRoles
-from tests.plone.vector.conftest import Site as VectorSite
 from ZODB.POSException import ConflictError
 
 from collective.lancedb import reasons
@@ -26,112 +21,13 @@ from collective.lancedb.security import authorizer as authorizer_module
 from collective.lancedb.security import restricted
 from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.vector.service import DEPTH
-from collective.lancedb.vector.state import state_of
-from plone import api
 
 from .conftest import Lance
+from .hybrid_world import BODIES  # noqa: F401
+from .hybrid_world import MARKED
+from .hybrid_world import World
 
-pytestmark = pytest.mark.plone
-
-BODIES = {
-    "kw": "apples",
-    "near": "search search",
-    "mid": "search results",
-    "far": "search pears plums",
-}
-
-
-class World:
-    """Documents written to the fake backend, embedded with the fake model,
-    and found by the words in the order of ``match``."""
-
-    def __init__(self, lance: Lance, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.lance = lance
-        self.portal = lance.portal
-        self.catalog = lance.catalog
-        api.portal.get_tool("portal_workflow").setDefaultChain(
-            "simple_publication_workflow"
-        )
-        self.vector = VectorSite(self.portal, monkeypatch)
-        # One backend: the one behind the search entrance.
-        self.vector.backend = lance.entrance.backend
-        self.vector.setting("vector_enabled", True)
-        self.vector.setting("site_search_mode", "hybrid")
-        self.uids: dict[str, str] = {}
-
-    def add(
-        self, bodies: Mapping[str, str], *, publish: bool = True, **kw: Any
-    ) -> None:
-        from Products.CMFCore.indexing import processQueue
-
-        for name in bodies:
-            doc = api.content.create(
-                self.portal, kw.get("type", "Document"), id=name, title=name
-            )
-            if publish:
-                api.content.transition(doc, "publish")
-            if "effective" in kw:
-                doc.setEffectiveDate(kw["effective"])
-                doc.reindexObject()
-            self.uids[name] = doc.UID()
-        processQueue()
-        self.vector.write(
-            *(
-                self.vector.doc(self.uids[name], 1, body)
-                for name, body in bodies.items()
-            )
-        )
-
-    def embed(self) -> None:
-        for _ in range(50):
-            self.vector.tick()
-            state = state_of(self.portal)
-            if state is not None and state.state == "ready":
-                break
-        assert state is not None and state.state == "ready"
-
-    def match(self, *names: str) -> None:
-        self.lance.match(*(self.uids[name] for name in names))
-
-    def search(self, text: str = "search", **query: Any) -> list[str]:
-        marked = {"query": text, "lancedb_mode": "hybrid"}
-        return [
-            b.getId for b in self.catalog.searchResults(SearchableText=marked, **query)
-        ]
-
-    def scored(self, text: Any, **query: Any) -> list[tuple[str, int]]:
-        return [
-            (b.getId, b.data_record_score_)
-            for b in self.catalog.searchResults(SearchableText=text, **query)
-        ]
-
-    def ordered(self, text: Any, **query: Any) -> list[str]:
-        """The ids in the catalog's order. The scores themselves are not
-        compared: ZCatalog adds one for every set it intersects them with,
-        and its query plan decides how many come after the text index."""
-        return [
-            b.getId for b in self.catalog.searchResults(SearchableText=text, **query)
-        ]
-
-
-@pytest.fixture(autouse=True)
-def manager_again(lance: Lance) -> Iterator[None]:
-    yield
-    login(lance.portal, TEST_USER_NAME)
-    setRoles(lance.portal, TEST_USER_ID, ["Manager"])
-
-
-@pytest.fixture
-def world(lance: Lance, monkeypatch: pytest.MonkeyPatch) -> World:
-    found = World(lance, monkeypatch)
-    found.add(BODIES)
-    found.embed()
-    found.match("kw", "mid")
-    lance.declared.clear()
-    return found
-
-
-MARKED = {"query": "search", "lancedb_mode": "hybrid"}
+pytestmark = [pytest.mark.plone, pytest.mark.usefixtures("hybrid_login")]
 
 
 def test_hybrid_ranking_fuses_both_sides(world: World) -> None:

@@ -5,3 +5,6 @@ the vector rankings, after the page's permissions, dates and conditions
 were applied to the candidates; otherwise it keeps the keyword ranking.
 Live search, collections and the REST services are unchanged. The upgrade
 step to profile version 1001 adds the setting to existing sites.
+`collective.lancedb.search.explain.explain_site_search` (Python only)
+tells the keyword and vector ranks, the scores and the distance behind
+each result of the page, for the results the user was given.

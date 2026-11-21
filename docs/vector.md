@@ -188,6 +188,20 @@ were applied to their candidates, and merged by reciprocal rank fusion.
 - Plone 6.0 and 6.1 have no `[vector]`: the page keeps the keyword
   ranking.
 
+### Explaining the ranking (Python only)
+
+For people who can run code on the site (tests, scripts, debugging),
+`collective.lancedb.search.explain.explain_site_search(site, query)` runs
+the search page's catalog query once, as the current user, and returns
+for each result its keyword rank and score, its vector rank and distance
+and its fused score, with the reason when the page fell back to the
+keyword ranking or was refused. The page and the limit of the query are
+left out, so every result is explained. Only the results the user was
+given have values: nothing is told about documents the user may not see.
+The values are for comparing and change with the model, the tokenizer
+and the LanceDB version. They are not offered over REST nor shown on a
+page.
+
 ## When it cannot answer
 
 The REST vector modes answer with a reason, never with keyword results instead.

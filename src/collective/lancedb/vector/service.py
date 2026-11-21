@@ -82,6 +82,8 @@ class Ranking(Generic[H]):
     hits: tuple[H, ...]
     #: The order was made from an incomplete side.
     truncated: bool
+    #: uid -> its fused score, for the hits of a hybrid ranking.
+    scores: Mapping[str, float] = MappingProxyType({})
 
 
 def fetch_depth(offset: int, limit: int) -> int:
@@ -117,6 +119,7 @@ def rank_hybrid(keyword: Side[H], vector: Side[H], *, cut: bool = True) -> Ranki
     return Ranking(
         tuple(item.hit for item in kept),
         keyword.truncated or vector.truncated,
+        MappingProxyType({item.hit.uid: item.score for item in kept}),
     )
 
 
@@ -241,6 +244,19 @@ class _Guarded:
 
 
 @dataclass(frozen=True)
+class HitDetail:
+    """What placed one hit of a ranking. Ranks count from 1 among the
+    authorized hits of their side; None when the side does not have it."""
+
+    keyword_rank: int | None
+    vector_rank: int | None
+    #: The distance of its nearest current chunk.
+    vector_distance: float | None
+    #: Its score in the fused ranking (hybrid only).
+    fused_score: float | None
+
+
+@dataclass(frozen=True)
 class RankedHits:
     #: Authorized hits, best first; at most ``DEPTH``, or both sides whole
     #: when the ranking was not cut.
@@ -251,6 +267,8 @@ class RankedHits:
     spans: Mapping[str, tuple[int, int]]
     #: A side ran short of hits without having read everything.
     truncated: bool
+    #: uid -> what placed it, for every hit.
+    details: Mapping[str, HitDetail] = MappingProxyType({})
 
 
 def rank_candidates(
@@ -328,6 +346,7 @@ def rank_candidates(
             current=current,
         )
         vector = Side(found.hits, found.truncated)
+        keyword_hits: Sequence[AuthorizedHit] = ()
         if mode == VECTOR:
             ranking = rank_vector(vector)
             keyword_uids: frozenset[str] = frozenset()
@@ -344,6 +363,7 @@ def rank_candidates(
                 keyword_result,
             )
             ranking = rank_hybrid(keyword, vector, cut=cut)
+            keyword_hits = keyword.hits
             keyword_uids = frozenset(hit.uid for hit in keyword.hits)
     except ConflictError:
         raise
@@ -361,6 +381,27 @@ def rank_candidates(
             }
         ),
         truncated=ranking.truncated,
+        details=_details(ranking, keyword_hits, found),
+    )
+
+
+def _details(
+    ranking: Ranking[AuthorizedHit],
+    keyword: Sequence[AuthorizedHit],
+    vector: Any,
+) -> Mapping[str, HitDetail]:
+    keyword_ranks = {hit.uid: rank for rank, hit in enumerate(keyword, start=1)}
+    vector_ranks = {hit.uid: rank for rank, hit in enumerate(vector.hits, start=1)}
+    return MappingProxyType(
+        {
+            hit.uid: HitDetail(
+                keyword_rank=keyword_ranks.get(hit.uid),
+                vector_rank=vector_ranks.get(hit.uid),
+                vector_distance=vector.distances.get(hit.uid),
+                fused_score=ranking.scores.get(hit.uid),
+            )
+            for hit in ranking.hits
+        }
     )
 
 

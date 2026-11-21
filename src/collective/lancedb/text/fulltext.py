@@ -44,6 +44,11 @@ ROW_BATCH = 1_000
 _clock = time.monotonic
 
 
+#: (ICU words matched, best BM25 score, ngram words matched, best ngram
+#: score). The two scores are on different scales.
+KeywordScore = tuple[int, float, int, float]
+
+
 @dataclass(frozen=True)
 class FullTextResult:
     """``ranks`` maps each UID to its rank, from 1, when ``complete``."""
@@ -51,6 +56,11 @@ class FullTextResult:
     complete: bool
     ranks: Mapping[str, int] = field(default_factory=dict)
     reason: str | None = None
+    #: uid -> what its rank was decided by, when the source tells it: the
+    #: number of words matched by the ICU tokenizer, their best BM25 score,
+    #: the number matched through ngrams only, their best score. For
+    #: explaining a ranking; the ranks do not depend on it.
+    scores: Mapping[str, KeywordScore] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.complete and self.reason is not None:
@@ -108,7 +118,8 @@ def enumerate_full_text(
             run.leaf(leaf)
     except _Stop as stop:
         return FullTextResult(complete=False, reason=stop.reason)
-    return FullTextResult(complete=True, ranks=run.ranks(rows, leaves))
+    ranks, scores = run.ranks(rows, leaves)
+    return FullTextResult(complete=True, ranks=ranks, scores=scores)
 
 
 class _Run:
@@ -183,7 +194,11 @@ class _Run:
                 result -= self.leaf(child.node).rows()
         return result
 
-    def ranks(self, rows: set[str], leaves: list[Leaf]) -> dict[str, int]:
+    def ranks(
+        self, rows: set[str], leaves: list[Leaf]
+    ) -> tuple[dict[str, int], dict[str, KeywordScore]]:
+        scores: dict[str, KeywordScore] = {}
+
         def key(uid: str) -> tuple[int, float, int, float, str]:
             icu_scores = [
                 self.memo[leaf].icu[uid]
@@ -197,13 +212,14 @@ class _Run:
             ]
             # BM25 and the ngram score are on different scales: they are
             # never compared with each other.
-            return (
-                -len(icu_scores),
-                -max(icu_scores, default=0.0),
-                -len(ngram_scores),
-                -max(ngram_scores, default=0.0),
-                uid,
+            score = (
+                len(icu_scores),
+                max(icu_scores, default=0.0),
+                len(ngram_scores),
+                max(ngram_scores, default=0.0),
             )
+            scores[uid] = score
+            return (-score[0], -score[1], -score[2], -score[3], uid)
 
         ordered = sorted(rows, key=key)
-        return {uid: rank for rank, uid in enumerate(ordered, start=1)}
+        return {uid: rank for rank, uid in enumerate(ordered, start=1)}, scores

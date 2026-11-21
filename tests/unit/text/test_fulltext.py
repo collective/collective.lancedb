@@ -368,3 +368,13 @@ def test_phrase_leaf_matches_its_text_in_the_title() -> None:
     node: TextQuery = Phrase("a b")
     assert set(enumerate_full_text(node, source=source).ranks) == {"1"}
     assert Term("ab") != Phrase("ab")
+
+
+def test_scores_tell_what_decided_each_rank() -> None:
+    source = StubSource(
+        icu={"ab": [({"one": 2.5, "two": 0.0}, True)], "cd": [({"two": 1.5}, True)]},
+    )
+    found = run("ab OR cd", source)
+    assert found.ranks == {"two": 1, "one": 2}
+    # The values the ranking compared, signs as they are (zero included).
+    assert dict(found.scores) == {"two": (2, 1.5, 0, 0.0), "one": (1, 2.5, 0, 0.0)}
