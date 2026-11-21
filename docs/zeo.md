@@ -43,7 +43,8 @@ of hosts:
 
 - Exactly one process has the role `writer`. Every other process that uses
   the directory has the role `reader` (or `none`), including processes of
-  other services and processes started by hand (maintenance, copies).
+  other services and processes started by hand (maintenance, copies). The
+  default role is `writer`: set the role on every process.
   Count processes, not hosts or containers: two Zope processes in one
   container are two processes. The lease does not prevent two writers
   here: a writer that stalls after checking its lease and comes back after
@@ -57,19 +58,21 @@ of hosts:
     before it is started again, or in a service of its own; never in a
     service whose deployments run old and new containers side by side.
     Searching processes (`reader`) may stay in such a service.
-  - The service settings alone may not guarantee the order. For example,
-    on Amazon ECS, `desiredCount=1`, `minimumHealthyPercent=0` and
-    `maximumPercent=100` stop the old task before starting a new one in
-    the usual case; if you cannot rely on that, scale the writer service
-    to 0, wait until the old task is stopped, then scale it back to 1.
+  - The service settings alone may not guarantee the order. An example of
+    settings meant for it, on Amazon ECS: `desiredCount=1`,
+    `minimumHealthyPercent=0` and `maximumPercent=100`. If you cannot rely
+    on them, scale the writer service to 0, wait until the old task is
+    stopped, then scale it back to 1.
   - Give the writer time to stop: on `SIGTERM` it gives the lease back
     after its current round of writing, waiting at most 30 seconds. Set the
     stop timeout above that (on ECS, `stopTimeout`), or the next writer
     waits for the lease to expire (60 seconds).
   - When the new writer takes the lease, it logs
     `this process took the writer lease (previous holder: none)`;
-    `expired` instead of `none` means the previous writer stopped without
-    giving the lease back.
+    `expired` instead of `none` means the previous writer did not give the
+    lease back: it stopped abruptly, or it has not stopped. Check that it
+    is gone. (`self` appears when a process takes back its own lease after
+    losing hold of it; it says nothing about a previous writer.)
 - Mount the directory read-only for processes that do not write, where you
   can: a process that was not given the role `reader` then does not become
   a writer (`not_writable`).
@@ -106,8 +109,8 @@ The same checks apply on both:
     fails on a conflict, press it again.
   - It is also refused while this process's worker is stopped for a reason
     other than the directory (`worker_blocked`: `worker.blocked_reason`
-    names it, for example a directory it cannot write): binding again would start every build over with nobody able to
-    write it. Remove what stops the worker first, restart the process if
+    names it, for example a directory it cannot write): binding again
+    would start every build over with nobody able to write it. Remove what stops the worker first, restart the process if
     needed, then press again.
   - Keep the ZODB and the directory together all the same (see
     [operations.md](operations.md)): binding a new store builds every
@@ -130,7 +133,8 @@ page shows the file system type of the directory under
   host given the same directory. On a network file system, start the new
   writer only after the previous one has stopped (see
   [Where the writer runs](#where-the-writer-runs)). Writes that were
-  in progress are written again; a scan for duplicated rows follows (see
+  in progress are written again; after taking over an expired lease, the
+  new writer scans for duplicated rows (see
   [operations.md](operations.md)).
 - Jobs are kept in the ZODB, so nothing saved is lost: the queue is
   written in the transaction that saved the document.

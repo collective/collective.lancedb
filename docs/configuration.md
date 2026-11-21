@@ -33,9 +33,9 @@ than falling back to a role it was not given.
 
 ## `COLLECTIVE_LANCEDB_URI`
 
-The directory of the LanceDB tables. Only local, absolute paths are
-accepted; URLs and object stores (`s3://...`) stop the process at
-start-up. When the variable is not set, the directory recorded in the ZODB
+The directory of the LanceDB tables: an absolute path, on a local disk or
+on a mounted network file system (see [zeo.md](zeo.md)). URLs and object
+stores (`s3://...`) stop the process at start-up. When the variable is not set, the directory recorded in the ZODB
 by the first writer is used, so processes on the same host share one
 directory without naming it.
 
