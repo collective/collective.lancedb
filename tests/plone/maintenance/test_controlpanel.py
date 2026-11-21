@@ -11,9 +11,11 @@ from plone.app.testing import setRoles
 from plone.base.utils import get_installer
 from zope.schema.interfaces import TooSmall
 
+from collective.lancedb import reasons
 from collective.lancedb.interfaces import ILanceDBSettings
 from collective.lancedb.interfaces import retention_minimum
 from collective.lancedb.interfaces import retention_reader_bound
+from collective.lancedb.vector.service import search_unavailable_reason
 
 from .conftest import Site
 
@@ -89,8 +91,14 @@ def test_search_page_ranking_is_a_setting(site: Site) -> None:
     settings.site_search_mode = "hybrid"
     transaction.commit()
     browser.open(f"{site.url}/@@lancedb-controlpanel")
-    assert "Hybrid ranking of the search page: not available" in browser.contents
-    assert "vector_disabled" in browser.contents
+    # Vector search is off by default, or not installed in this
+    # environment: the line names the reason this process has.
+    reason = search_unavailable_reason(site.portal)
+    assert reason in reasons.NOT_OFFERED
+    assert (
+        f"Hybrid ranking of the search page: not available ({reason})"
+        in browser.contents
+    )
 
 
 def test_upgrade_adds_the_search_page_setting(site: Site) -> None:
