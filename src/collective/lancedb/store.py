@@ -39,30 +39,6 @@ MARKER_NAME = "collective.lancedb.store.json"
 STORE_KEY = "collective.lancedb.store"
 MARKER_FORMAT = 1
 
-#: File systems a writer refuses: they may be mounted by other hosts.
-NETWORK_FILESYSTEMS = frozenset(
-    {
-        "nfs",
-        "nfs4",
-        "cifs",
-        "smb3",
-        "smbfs",
-        "ceph",
-        "glusterfs",
-        "lustre",
-        "gpfs",
-        "beegfs",
-        "afs",
-        "9p",
-        "fuse.sshfs",
-        "fuse.s3fs",
-        "fuse.gcsfuse",
-        "fuse.blobfuse",
-        "fuse.rclone",
-        "fuse.glusterfs",
-    }
-)
-
 MOUNTINFO = Path("/proc/self/mountinfo")
 
 
@@ -376,10 +352,6 @@ def filesystem_type(path: Path, *, mountinfo: Path = MOUNTINFO) -> str | None:
             if best is None or length >= best[0]:
                 best = (length, fstype)
     return best[1] if best else None
-
-
-def is_network_filesystem(fstype: str | None) -> bool:
-    return fstype in NETWORK_FILESYSTEMS
 
 
 def probe_writable(path: Path) -> bool:

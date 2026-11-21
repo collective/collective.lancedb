@@ -41,6 +41,7 @@ from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 from collective.lancedb.store import STORE_KEY
+from collective.lancedb.store import StoreCheck
 
 T0 = 1_800_000_000.0
 
@@ -445,16 +446,68 @@ def test_reader_never_acquires(world: World) -> None:
     assert worker.status().blocked_reason == "not_writer"
 
 
-def test_network_filesystem_blocks_writer(
+def test_a_writer_on_a_network_filesystem_writes(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A network file system is not refused: one writer process per directory
+    # is a rule of the deployment (docs/zeo.md), not a check of the worker.
     from collective.lancedb import store
 
     monkeypatch.setattr(store, "filesystem_type", lambda path, **kw: "nfs4")
     world.save("/a", "u1")
     worker = world.worker()
+    assert worker.tick()
+    status = worker.status()
+    assert status.blocked_reason is None
+    # Shown on the status page under worker.store.
+    assert status.store is not None and status.store.filesystem == "nfs4"
+    assert lease.read(world.db) is not None
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+def test_without_a_role_set_a_process_on_a_network_filesystem_writes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The default role is writer, on a network file system too: a process
+    # that must not write has to be given the role reader.
+    from collective.lancedb import store
+    from collective.lancedb.config import URI_ENV
+    from collective.lancedb.config import load_settings
+
+    monkeypatch.setattr(store, "filesystem_type", lambda path, **kw: "nfs4")
+    world.settings = load_settings(
+        {URI_ENV: str(world.settings.uri)}, client_home=world.settings.client_home
+    )
+    assert world.settings.role is Role.WRITER
+    world.save("/a", "u1")
+    worker = world.worker()
+    assert worker.tick()
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+@pytest.mark.parametrize("check", ["store_id_mismatch", "not_writable"])
+def test_a_network_filesystem_keeps_the_other_checks(
+    world: World, monkeypatch: pytest.MonkeyPatch, check: str
+) -> None:
+    import dataclasses
+
+    from collective.lancedb import store
+
+    real = store.check_store
+
+    def on_nfs(db: Any, settings: Any) -> Any:
+        report = dataclasses.replace(real(db, settings), filesystem="nfs4")
+        if check == "store_id_mismatch":
+            report = dataclasses.replace(report, check=StoreCheck.ID_MISMATCH)
+        return report
+
+    monkeypatch.setattr(store, "check_store", on_nfs)
+    if check == "not_writable":
+        monkeypatch.setattr(store, "probe_writable", lambda path: False)
+    world.save("/a", "u1")
+    worker = world.worker()
     assert not worker.tick()
-    assert worker.status().blocked_reason == "network_filesystem"
+    assert worker.status().blocked_reason == check
     assert lease.read(world.db) is None
 
 
@@ -1129,9 +1182,11 @@ def test_aborted_commit_undoes_finish_and_notifies_again(world: World) -> None:
     assert set(world.rows("/a", *uids)) == set(uids)
 
 
-def test_no_probe_file_on_network_filesystem(
+def test_a_network_directory_is_probed_before_writing(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A reader that mounts the directory read-only and was not given the
+    # role reader stops here, as on a local disk.
     import dataclasses
 
     from collective.lancedb import store
@@ -1144,17 +1199,40 @@ def test_no_probe_file_on_network_filesystem(
 
     def probe(path: Any) -> bool:
         probed.append(path)
-        return True
+        return False
 
     monkeypatch.setattr(store, "check_store", on_nfs)
     monkeypatch.setattr(store, "probe_writable", probe)
     world.save("/a", "u1")
     worker = world.worker()
     worker.tick()
-    assert worker.status().blocked_reason == "network_filesystem"
-    # No file is written to a network directory, not even the probe.
-    assert probed == []
+    assert probed
+    assert worker.status().blocked_reason == "not_writable"
     assert world.rows("/a", "u1") == {}
+
+
+@pytest.mark.parametrize(("released", "previous"), [(True, "none"), (False, "expired")])
+def test_taking_the_lease_is_logged_with_the_previous_holder(
+    world: World, caplog: pytest.LogCaptureFixture, released: bool, previous: str
+) -> None:
+    # A deployment can tell from the log whether the writer it replaced gave
+    # the lease back before it stopped.
+    import logging
+
+    leave_lease(world, released=released)
+    worker = world.worker()
+    with caplog.at_level(logging.INFO, logger="collective.lancedb.indexing.worker"):
+        worker.tick()
+        world.clock.now += WorkerSettings().lease_ttl / 2  # extended, not taken
+        worker.tick()
+    taken = [
+        r.getMessage()
+        for r in caplog.records
+        if "took the writer lease" in r.getMessage()
+    ]
+    assert taken == [
+        f"this process took the writer lease (previous holder: {previous})"
+    ]
 
 
 def _bind(world: World, store_id: str) -> None:

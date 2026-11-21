@@ -24,14 +24,62 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
   a writer that lost the lease goes on and writes what it prepared before
   a newer writer wrote. Such a write ends as skipped
   (`worker.skipped_stale` on the status page).
+- Several `writer` processes waiting for the lease are for a directory on
+  a local disk. On a network file system, run exactly one `writer` process
+  (see below).
 
 ## Where the writer runs
 
-- The LanceDB directory must be on a **local disk of one host**, the host
-  of the writer processes. On a network file system (NFS, CIFS, SSHFS and
-  others) the worker does not write, and the status page shows
-  `worker.blocked_reason` as `network_filesystem`: two hosts writing the
-  same directory would break the tables.
+The LanceDB directory is on a local disk of the writer's host, or on a
+network file system (for example Amazon EFS). The worker does not refuse
+either; what is tested on a network file system is listed under
+[File systems](#file-systems).
+
+On a **local disk**, several `writer` processes of that host may share the
+directory: one holds the lease and writes, the others wait (see above).
+
+On a **network file system**, the rules are stricter, whatever the number
+of hosts:
+
+- Exactly one process has the role `writer`. Every other process that uses
+  the directory has the role `reader` (or `none`), including processes of
+  other services and processes started by hand (maintenance, copies).
+  Count processes, not hosts or containers: two Zope processes in one
+  container are two processes. The lease does not prevent two writers
+  here: a writer that stalls after checking its lease and comes back after
+  another took it over still writes, and waiting writers on a network file
+  system were not tested.
+- Start a new writer only after the previous writer process has **stopped**
+  (not just been asked to stop). This holds for deployments, rollbacks and
+  replacements after a failure, whether a person or a deployment tool
+  starts it.
+  - With a container service, keep the writer in a service that is stopped
+    before it is started again, or in a service of its own; never in a
+    service whose deployments run old and new containers side by side.
+    Searching processes (`reader`) may stay in such a service.
+  - The service settings alone may not guarantee the order. For example,
+    on Amazon ECS, `desiredCount=1`, `minimumHealthyPercent=0` and
+    `maximumPercent=100` stop the old task before starting a new one in
+    the usual case; if you cannot rely on that, scale the writer service
+    to 0, wait until the old task is stopped, then scale it back to 1.
+  - Give the writer time to stop: on `SIGTERM` it gives the lease back
+    after its current round of writing, waiting at most 30 seconds. Set the
+    stop timeout above that (on ECS, `stopTimeout`), or the next writer
+    waits for the lease to expire (60 seconds).
+  - When the new writer takes the lease, it logs
+    `this process took the writer lease (previous holder: none)`;
+    `expired` instead of `none` means the previous writer stopped without
+    giving the lease back.
+- Mount the directory read-only for processes that do not write, where you
+  can: a process that was not given the role `reader` then does not become
+  a writer (`not_writable`).
+- Do not run a copy of the ZODB (a restored backup, a staging site) against
+  the same directory: the copy has the same store record and its own
+  lease. Give it its own directory, or mount this one read-only and set
+  the role `reader` or `none`.
+
+The same checks apply on both:
+
 - The first writer records the directory in the ZODB together with a marker
   file in the directory. Before taking the lease, a writer checks that the
   marker matches the record; a process pointed at another directory (an
@@ -58,8 +106,7 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
     fails on a conflict, press it again.
   - It is also refused while this process's worker is stopped for a reason
     other than the directory (`worker_blocked`: `worker.blocked_reason`
-    names it, for example a network file system or a directory it cannot
-    write): binding again would start every build over with nobody able to
+    names it, for example a directory it cannot write): binding again would start every build over with nobody able to
     write it. Remove what stops the worker first, restart the process if
     needed, then press again.
   - Keep the ZODB and the directory together all the same (see
@@ -70,14 +117,19 @@ Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
 
 The tests and the measurements of this project ran on local disks of
 Linux hosts and in CI containers; the file system types were not recorded.
-No network or cluster file system was tested, and the worker does not
-write to one it recognises (see above).
+Network file systems are not refused, but none has been tested yet: delays,
+errors and the behaviour of maintenance on them are not known. The status
+page shows the file system type of the directory under
+`worker.store.filesystem`.
 
 ## After a host stops
 
-- The writer's host stops: another `writer` process (on the same host,
-  once it is back, or on a host given the same directory) takes the lease
-  after it expires and goes on from the queue in the ZODB. Writes that were
+- The writer's host stops: another `writer` process takes the lease after
+  it expires and goes on from the queue in the ZODB. On a local disk, that
+  is a waiting writer of the same host once it is back, or a writer on a
+  host given the same directory. On a network file system, start the new
+  writer only after the previous one has stopped (see
+  [Where the writer runs](#where-the-writer-runs)). Writes that were
   in progress are written again; a scan for duplicated rows follows (see
   [operations.md](operations.md)).
 - Jobs are kept in the ZODB, so nothing saved is lost: the queue is
@@ -104,9 +156,14 @@ lease) answers searches from the tables without writing.
   interval (30 seconds) of its last refresh, and reports `stale_index`
   after the grace (120 seconds).
 
-Readers on **another host** than the writer, through a shared file system,
-are outside what is supported: this was not tested. Run readers on the
-writer's host, or send searches to the writer's processes.
+Readers on **another host** than the writer read the directory through a
+network file system. They pick up versions as above, but the file system
+adds its own delay (attribute caching, for example), and that part is not
+bounded: `stale_index` still appears after the grace. When a file of the
+version a reader has open disappears (a maintenance run removed it, or the
+file system reports a stale file handle), the read is tried once again on
+a newer version. This was not tested yet (see
+[File systems](#file-systems)).
 
 ## Processes forked after LanceDB was opened
 

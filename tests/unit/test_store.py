@@ -18,7 +18,6 @@ from collective.lancedb.store import bind_store
 from collective.lancedb.store import check_store
 from collective.lancedb.store import choose_uri
 from collective.lancedb.store import filesystem_type
-from collective.lancedb.store import is_network_filesystem
 from collective.lancedb.store import is_write_refused
 from collective.lancedb.store import probe_writable
 from collective.lancedb.store import read_marker
@@ -211,18 +210,15 @@ def test_symlinks_are_resolved(tmp_path: Path) -> None:
     assert filesystem_type(link / "db", mountinfo=info) == "cifs"
 
 
-def test_network_filesystem_blocks_writer(tmp_path: Path) -> None:
+def test_filesystem_type_reads_a_network_mount(tmp_path: Path) -> None:
     info = mountinfo(tmp_path, local_data=False)
     base = tmp_path.resolve()
-    assert is_network_filesystem(filesystem_type(base / "data/db", mountinfo=info))
-    assert not is_network_filesystem(
-        filesystem_type(base / "data/local/db", mountinfo=info)
-    )
+    assert filesystem_type(base / "data/db", mountinfo=info) == "nfs4"
+    assert filesystem_type(base / "data/local/db", mountinfo=info) == "xfs"
 
 
-def test_missing_mountinfo_is_reported_not_blocking(tmp_path: Path) -> None:
+def test_missing_mountinfo_reads_as_none(tmp_path: Path) -> None:
     assert filesystem_type(tmp_path, mountinfo=tmp_path / "absent") is None
-    assert not is_network_filesystem(None)
 
 
 def test_probe_writable_false_on_read_only_directory(tmp_path: Path) -> None:
