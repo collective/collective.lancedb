@@ -91,6 +91,7 @@ it; after a failure it tries again after 60 seconds.
 | `collective.lancedb.vector_enabled` | registry, **LanceDB search** settings | off | Embeds the documents and offers `mode=vector` and `mode=hybrid`. |
 | `collective.lancedb.vector_model` | registry, **LanceDB search** settings | `intfloat/multilingual-e5-small` | The embedding model. Checked when saved; in a process without the extra, only the default model is accepted. Changing it needs the vectors to be built again. |
 | `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` | environment, every host | not set | The number of threads used to embed, 1 or more. **Not set: nothing is embedded, and vector and hybrid searches answer `embedding_unavailable`.** A value that is not a whole number of at least 1 is a configuration error: the process does not start, as with a misspelt role, and the download command exits with status 2. |
+| `collective.lancedb.site_search_mode` | registry, **LanceDB search** settings | `keyword` | `hybrid` ranks the site's search page by hybrid search (see "The search page"). |
 | `FASTEMBED_CACHE_PATH` | environment, every host | not set | Where the model files are. |
 
 See also [configuration.md](configuration.md).
@@ -155,9 +156,41 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   read for snippets, or when the text cannot be read. The chunks a search
   uses are of the document's current text, the one that is shown.
 
+## The search page
+
+With `collective.lancedb.site_search_mode` set to `hybrid`, the site's
+search page (`@@search`) ranks its results like `mode=hybrid`, through the
+catalog: the keyword and the vector rankings are made after the
+permissions, the publication dates and the other conditions of the page
+were applied to their candidates, and merged by reciprocal rank fusion.
+
+- The fused results come first, then the keyword matches that are not
+  among them, in keyword order. No keyword match is left out, and the
+  result count is that of the catalog: keyword matches plus at most 101
+  documents found by meaning alone.
+- **A search finds results even where no word matches**, as long as the
+  user may see documents near in meaning: a misspelt word or a word that
+  appears nowhere still lists the nearest documents, and the count is not
+  the number of documents with the words.
+- Only results sorted by relevance are ranked this way. Sorting the page
+  by date or title gives the keyword results (and their count).
+- Live search (the results shown while typing), collections, the REST
+  services and other add-ons that ask the catalog keep the keyword
+  ranking. The results while typing can therefore differ from the page.
+- When vector search cannot answer (not installed, turned off, vectors not
+  built, another model, no embedding threads, a model that cannot be
+  loaded, a negation, a query too long, the chunks table unreadable), the
+  page gives the keyword results, without any notice. The settings page
+  of **LanceDB search** says whether the hybrid ranking is available in
+  that process; the status page shows the reason (`vector.search_reason`).
+- Each process that answers the search page loads the model at its first
+  hybrid search (from local files only), and that search waits for it.
+- Plone 6.0 and 6.1 have no `[vector]`: the page keeps the keyword
+  ranking.
+
 ## When it cannot answer
 
-The vector modes answer with a reason, never with keyword results instead.
+The REST vector modes answer with a reason, never with keyword results instead.
 When the vector side cannot answer, `mode=hybrid` refuses as a whole; a
 client that wants results anyway asks again with `mode=keyword`.
 
@@ -359,8 +392,9 @@ again, it embeds the documents that waited, without starting over.
 
 ## Memory and threads
 
-Each process that embeds or answers vector searches holds one copy of the
-model in memory, loaded on first use. Its size and the time an embedding
+Each process that embeds or answers vector searches, including every
+process that answers the search page with the hybrid ranking, holds one
+copy of the model in memory, loaded on first use. Its size and the time an embedding
 takes were not measured for this version. Choose
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` per host, next to the Zope
 threads. The chunks table is maintained like the documents table, also

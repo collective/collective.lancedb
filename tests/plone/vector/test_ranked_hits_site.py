@@ -241,3 +241,26 @@ def test_a_search_loads_the_model_itself(searching: Searching) -> None:
     ranked = searching.search("search", "vector")
     assert len(ranked.hits) == 3
     assert searching.site.search_model.engine_state == "loaded"
+
+
+def test_unreadable_versions_inside_the_ranking_refuse_as_before(
+    searching: Searching, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Raised by current.accepts while the vector side is collected: the
+    # REST answer stays the refusal it was (lance_error, 503).
+    from collective.lancedb.security.current import CurrentVersions
+    from collective.lancedb.vector import service
+
+    class Unreadable(dict):  # type: ignore[type-arg]
+        def get(self, key: Any, default: Any = None) -> Any:
+            raise OSError("bucket lost")
+
+    real = service.current_versions
+
+    def unreadable(site: Any) -> CurrentVersions:
+        return CurrentVersions(Unreadable(), real(site).contract)
+
+    monkeypatch.setattr(service, "current_versions", unreadable)
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search", "vector")
+    assert refused.value.reason == reasons.LANCE_ERROR

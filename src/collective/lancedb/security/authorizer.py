@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from typing import Protocol
 
 from collective.lancedb.security.restricted import restricted_search
 
@@ -80,6 +81,15 @@ def _path_query(value: Mapping[Any, Any]) -> dict[str, Any]:
     return checked
 
 
+class Authorizer(Protocol):
+    """What ranks candidates hands them to: the authorized hits of
+    ``uids``, in their order."""
+
+    def authorize(
+        self, uids: Sequence[str], *, filters: Mapping[str, Any]
+    ) -> list[AuthorizedHit]: ...
+
+
 class FinalAuthorizer:
     """Keeps the candidate uids that the restricted catalog returns."""
 
@@ -100,5 +110,38 @@ class FinalAuthorizer:
         for start in range(0, len(wanted), AUTH_CHUNK):
             chunk = wanted[start : start + AUTH_CHUNK]
             for brain in restricted_search(self._catalog, UID=chunk, **checked):
+                found.setdefault(brain.UID, brain)
+        return [AuthorizedHit(uid, found[uid]) for uid in wanted if uid in found]
+
+
+class QueryAuthorizer:
+    """Keeps the candidate uids that the restricted catalog returns for the
+    conditions of the query being answered (see ``restricted.requery``).
+
+    For a search that the restricted catalog itself asked of the full-text
+    index: the candidates are checked against all its conditions, not only
+    the filters ``validate_filters`` lets through.
+    """
+
+    def __init__(self, catalog: Any, query: Mapping[str, Any]) -> None:
+        self._catalog = catalog
+        self._query = query
+
+    def authorize(
+        self, uids: Sequence[str], *, filters: Mapping[str, Any]
+    ) -> list[AuthorizedHit]:
+        """The authorized hits, in the order of ``uids``. ``filters`` must
+        be empty: the conditions are the query's."""
+        from collective.lancedb.security.restricted import requery
+
+        if filters:
+            raise InvalidFilter("the conditions come from the query")
+        if len(uids) > MAX_CANDIDATES:
+            raise TooManyCandidates(f"at most {MAX_CANDIDATES} uids per call")
+        wanted = list(dict.fromkeys(uids))
+        found: dict[str, Any] = {}
+        for start in range(0, len(wanted), AUTH_CHUNK):
+            chunk = wanted[start : start + AUTH_CHUNK]
+            for brain in requery(self._catalog, self._query, chunk):
                 found.setdefault(brain.UID, brain)
         return [AuthorizedHit(uid, found[uid]) for uid in wanted if uid in found]

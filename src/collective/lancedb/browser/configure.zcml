@@ -19,6 +19,16 @@
       handler="collective.lancedb.declare.keep_no_store"
       />
 
+  <!-- The search page, with the hybrid ranking when the site asks for it.
+       Live search (@@ajax-search) stays Plone's. -->
+  <browser:page
+      name="search"
+      for="plone.base.interfaces.INavigationRoot"
+      class=".search.SiteSearch"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="zope2.View"
+      />
+
   <!-- Settings and the state of the index, for those who manage the site. -->
   <browser:page
       name="lancedb-controlpanel"

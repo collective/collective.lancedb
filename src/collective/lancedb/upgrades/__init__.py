@@ -1,1 +1,1 @@
-"""Upgrade steps (none yet)."""
+"""Upgrade steps: registered in configure.zcml (profile imports only)."""

@@ -1,1 +1,5 @@
+<p class="lancedb-site-search-state"
+   tal:define="state view/site_search_state"
+   tal:condition="state"
+   tal:content="state">Hybrid ranking of the search page</p>
 <p class="lancedb-status-link"><a tal:attributes="href view/status_url">State of the index and maintenance actions</a></p>

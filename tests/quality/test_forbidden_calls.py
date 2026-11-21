@@ -367,7 +367,9 @@ def test_show_inactive_is_used_by_one_function() -> None:
             for name, _ in used_names(function)
         )
     }
-    assert users == {"restricted_search"}
+    # requery passes it to keep the dates of a query the restricted catalog
+    # already prepared, never to skip them.
+    assert users == {"restricted_search", "requery"}
 
 
 def test_the_gate_sees_a_name_in_a_string() -> None:

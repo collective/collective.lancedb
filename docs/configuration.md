@@ -14,6 +14,7 @@ runs.
 | `collective.lancedb.optimize_rows` | registry | integer, rows | 1000 | the writer |
 | `collective.lancedb.vector_enabled` | registry | on or off | off | the writer and every process that searches |
 | `collective.lancedb.vector_model` | registry | the id of an embedding model | `intfloat/multilingual-e5-small` | the same processes |
+| `collective.lancedb.site_search_mode` | registry | `keyword` or `hybrid` | `keyword` | every process that answers the search page |
 | `FASTEMBED_CACHE_PATH` | environment | absolute local path | not set: a temporary directory | the writer and every process that answers vector or hybrid searches (read by the embedding library) |
 
 ## `COLLECTIVE_LANCEDB_ROLE`
@@ -76,6 +77,15 @@ documents, on hosts that have the extra `[vector]` installed and
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` set. Turning it off stops the
 embedding; what is written meanwhile is embedded when it is turned on
 again.
+
+## `collective.lancedb.site_search_mode`
+
+How the site's search page (`@@search`) ranks its results. `keyword` is
+the full-text ranking. `hybrid` fuses the full-text and the vector
+rankings when vector search is available, and falls back to the
+full-text ranking otherwise (see [vector.md](vector.md), "The search
+page"). It applies to results sorted by relevance only; live search,
+collections and the REST services keep the full-text ranking.
 
 ## `collective.lancedb.vector_model`
 
