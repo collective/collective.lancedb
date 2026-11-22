@@ -173,6 +173,8 @@ IMPORTS: dict[str, set[str]] = {
         "collective.lancedb.backend.readonly",
         "collective.lancedb.backend.maintenance",
         "collective.lancedb.backend.fts",
+        # The kind of the approximate index of the vectors, in one module.
+        "collective.lancedb.backend.vector_index",
     },
     "lance": _MAINTENANCE,
 }

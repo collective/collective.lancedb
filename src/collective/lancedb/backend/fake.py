@@ -25,6 +25,7 @@ from dataclasses import field
 
 import pyarrow as pa
 
+from collective.lancedb.backend import vector_index
 from collective.lancedb.backend.cache import cache_width
 from collective.lancedb.backend.cache import distinct_rows
 from collective.lancedb.backend.cache import require_cache_keys
@@ -79,6 +80,7 @@ from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import cache_schema
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.backend.vector_index import VectorIndexState
 from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
@@ -103,6 +105,8 @@ class _Table:
     segments: dict[str, int] = field(
         default_factory=lambda: {f"{spec.column}_idx": 1 for spec in INDEX_PLAN}
     )
+    #: What a build of the vector index reported (chunks tables only).
+    vector_index: VectorIndexState | None = None
 
     def by_uid(self, uids: Sequence[str]) -> dict[str, list[Row]]:
         wanted = set(uids)
@@ -542,6 +546,28 @@ class FakeBackend:
     def count_chunks(self, table: TableName) -> int:
         state, _ = self._chunks(table)
         return len(state.rows)
+
+    def vector_index_state(self, table: TableName) -> VectorIndexState | None:
+        # The fake has no index: its search compares every row. What a
+        # build would report is kept for the status page's tests.
+        state, _ = self._chunks(table)
+        return state.vector_index
+
+    def build_vector_index(self, table: TableName) -> str:
+        self._writable()
+        with self._lock:
+            state, _ = self._chunks(table)
+            if state.vector_index is None and len(state.rows) < vector_index.MIN_ROWS:
+                return vector_index.BELOW_THRESHOLD
+            made = state.vector_index is None
+            state.vector_index = VectorIndexState(
+                index_type=vector_index.INDEX_TYPE,
+                distance=vector_index.DISTANCE,
+                segments=1,
+                indexed_rows=len(state.rows),
+                unindexed_rows=0,
+            )
+            return vector_index.CREATED if made else vector_index.RETRAINED
 
     def search_vector(
         self,
