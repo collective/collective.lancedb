@@ -714,3 +714,42 @@ def test_null_elements_are_refused_rows(tmp_path: Path) -> None:
     report = cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
     assert (report.inserted, report.refused_rows) == (1, 1)
     assert set(rows_of(tmp_path / "site")) == {text_key("ok")}
+
+
+def _foreign_cache_table(
+    directory: Path, *, width: int, metadata: bytes | None
+) -> None:
+    """A table with the cache table's name for ``current()``, made past the
+    backend: another width of vectors, or no fingerprint."""
+    import lancedb
+
+    fields = [
+        pa.field("text_sha256", pa.string(), nullable=False),
+        pa.field("vector", pa.list_(pa.float32(), width), nullable=False),
+    ]
+    schema = pa.schema(
+        fields, metadata=None if metadata is None else {CACHE_METADATA_KEY: metadata}
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    lancedb.connect(str(directory)).create_table(table_for(current()), schema=schema)
+
+
+def test_a_build_output_with_vectors_of_another_width_is_refused(
+    tmp_path: Path,
+) -> None:
+    source = copy_with(tmp_path / "copy", "/site", record("/site", "a", BODY_A))
+    raw = json.dumps(dict(current(), provider="cpu"), sort_keys=True).encode()
+    _foreign_cache_table(tmp_path / "out", width=DIMENSION + 1, metadata=raw)
+    with pytest.raises(CacheStepRefused) as caught:
+        build(source, tmp_path / "out")
+    assert caught.value.reason == "unreadable"
+
+
+def test_an_import_into_a_table_without_a_fingerprint_is_refused(
+    tmp_path: Path,
+) -> None:
+    file = exported_file(tmp_path)
+    _foreign_cache_table(tmp_path / "site", width=DIMENSION, metadata=None)
+    with pytest.raises(CacheStepRefused) as caught:
+        cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
+    assert caught.value.reason == "unreadable"

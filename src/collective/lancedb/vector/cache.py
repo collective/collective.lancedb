@@ -163,6 +163,21 @@ def cache_vector(raw: object, dimension: int) -> list[float] | None:
         return None
 
 
+def table_mismatch(
+    backend: LanceBackend, table: TableName, fingerprint: Mapping[str, Any]
+) -> str | None:
+    """None when ``table`` holds vectors of ``fingerprint``; otherwise why
+    not: ``UNREADABLE`` (no readable fingerprint, or vectors of another
+    width) or ``FINGERPRINT_MISMATCH``. The worker, a build and an import
+    ask the same before they use a table that is already there."""
+    stored = decode_fingerprint(backend.cache_metadata(table))
+    if stored is None or backend.cache_dimension(table) != fingerprint["dimension"]:
+        return UNREADABLE
+    if compared(stored) != compared(fingerprint):
+        return FINGERPRINT_MISMATCH
+    return None
+
+
 def cosine_distance(left: Sequence[float], right: Sequence[float]) -> float:
     """1 - the cosine of two vectors that are already of length 1."""
     return 1.0 - math.fsum(a * b for a, b in zip(left, right, strict=True))
@@ -226,18 +241,15 @@ class CacheUse:
                 if not backend.table_exists(self.table):
                     self.state = ABSENT
                     return
-                stored = decode_fingerprint(backend.cache_metadata(self.table))
-                dimension = backend.cache_dimension(self.table)
+                mismatch = table_mismatch(backend, self.table, fingerprint)
                 self.rows = backend.count_rows(self.table)
             except ConflictError:
                 raise
             except Exception:
                 self._stop(UNREADABLE)
                 return
-            if stored is None or dimension != self.spec.dimension:
-                self._stop(UNREADABLE)
-            elif compared(stored) != compared(fingerprint):
-                self._stop(FINGERPRINT_MISMATCH)
+            if mismatch is not None:
+                self._stop(mismatch)
             else:
                 self.state = CHECKING
 

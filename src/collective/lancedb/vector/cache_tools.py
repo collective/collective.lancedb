@@ -47,11 +47,11 @@ from pathlib import Path
 from typing import Any
 from typing import TextIO
 
+from collective.lancedb.backend.cache import is_cache_key
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import RETENTION_DEFAULT_SECONDS
 from collective.lancedb.backend.records import MaintenancePolicy
-from collective.lancedb.backend.schema import CACHE_KEY_RE
 from collective.lancedb.backend.schema import CACHE_METADATA_KEY
 from collective.lancedb.backend.schema import CHUNKS_TABLE_PREFIX
 from collective.lancedb.backend.schema import TABLE_PREFIX
@@ -70,6 +70,7 @@ from collective.lancedb.vector.cache import fingerprint_hash
 from collective.lancedb.vector.cache import fingerprint_of
 from collective.lancedb.vector.cache import forget_cache_uses
 from collective.lancedb.vector.cache import table_for
+from collective.lancedb.vector.cache import table_mismatch
 from collective.lancedb.vector.cache import text_key
 from collective.lancedb.vector.chunker import split
 
@@ -223,9 +224,10 @@ def _open_output(output: LanceBackend, fingerprint: dict[str, Any]) -> TableName
     apart afterwards. Make the cache in a new directory then."""
     table = table_for(fingerprint)
     if output.table_exists(table):
-        stored = decode_fingerprint(output.cache_metadata(table))
-        if stored is None or compared(stored) != compared(fingerprint):
-            raise CacheStepRefused("fingerprint_mismatch", "the output table differs")
+        mismatch = table_mismatch(output, table, fingerprint)
+        if mismatch is not None:
+            raise CacheStepRefused(mismatch, "the output table differs")
+        stored = decode_fingerprint(output.cache_metadata(table)) or {}
         if _recorded(stored) != _recorded(fingerprint):
             raise CacheStepRefused(
                 "made_differently",
@@ -576,7 +578,7 @@ def checked_rows(
     kept: list[tuple[str, list[float]]] = []
     refused = 0
     for key, vector in rows:
-        if not isinstance(key, str) or CACHE_KEY_RE.fullmatch(key) is None:
+        if not is_cache_key(key):
             refused += 1
             continue
         checked = cache_vector(vector, dimension)
@@ -605,11 +607,9 @@ def run_import(
     dimension = int(fingerprint["dimension"])
     report = ImportReport(table=table, fingerprint=fingerprint_hash(fingerprint))
     if backend.table_exists(table):
-        stored = decode_fingerprint(backend.cache_metadata(table))
-        if stored is None or compared(stored) != compared(fingerprint):
-            raise CacheStepRefused("fingerprint_mismatch", "the table differs")
-        if backend.cache_dimension(table) != dimension:
-            raise CacheStepRefused("unreadable", "the table has other columns")
+        mismatch = table_mismatch(backend, table, fingerprint)
+        if mismatch is not None:
+            raise CacheStepRefused(mismatch, "the table differs")
     elif not may_continue():
         # The lease may be another process's: nothing is changed.
         report.stopped = True
