@@ -10,10 +10,12 @@ texts of a copy of a LanceDB directory) and ``import_file``. The worker's
 own embeddings are never added. The steps live in ``cache_tools``.
 
 Before the vectors of a table are used, the worker checks a sample of
-them against the model. Until then every hit is embedded again and the
-model's vector is written. A row that fails the checks of the provider is
-treated as not found: the cache only saves time, the model's answer is
-what counts.
+them against the model: ``SAMPLE_SIZE`` hits that agree, at most
+``SAMPLE_PER_DOCUMENT`` from one document. Until then every hit is
+embedded again and the model's vector is written. A row that is not a
+vector (a missing or non-numeric value, or one the provider's checks
+refuse) is treated as not found: the cache only saves time, the model's
+answer is what counts.
 
 This module imports neither Plone nor an embedding library.
 
@@ -61,17 +63,20 @@ SAMPLE_PER_DOCUMENT = 2
 #: run the vectors of one model on a GPU and on the CPU differed by less
 #: than 2e-7, and different texts were more than 0.02 apart.
 SAMPLE_TOLERANCE = 1e-4
-#: Failed lookups in a row after which this process stops looking up. A
-#: provisional number: one failure may be a passing error of the disk.
+#: Failed lookups in a row after which this process stops looking up (the
+#: cache is then refused with the reason ``UNREADABLE``). A provisional
+#: number: one failure may be a passing error of the disk.
 FAILURES_BEFORE_UNREADABLE = 3
 
-#: States of a cache in this process.
+#: States of a cache in this process (``CacheUse.state``); None until the
+#: worker first looked for the table.
 ABSENT = "absent"
 CHECKING = "checking"
 ACTIVE = "active"
 REFUSED = "refused"
 IGNORED = "ignored"
-#: Reasons a table is not used.
+#: Reasons a table is not used (``CacheUse.reason``); the state is then
+#: always ``REFUSED``.
 UNREADABLE = "unreadable"
 FINGERPRINT_MISMATCH = "fingerprint_mismatch"
 REVISION_UNKNOWN = "revision_unknown"
@@ -190,7 +195,7 @@ class CacheUse:
     checked: int = 0
     #: Texts the table did not have.
     missed: int = 0
-    #: Hits whose vector failed the provider's checks.
+    #: Hits that were not a vector (embedded instead).
     rejected: int = 0
     _samples_passed: int = 0
     _pending: list[_Sample] = field(default_factory=list)
@@ -237,6 +242,8 @@ class CacheUse:
                 self.state = CHECKING
 
     def _stop(self, reason: str) -> None:
+        # Whatever the reason, the table is not looked up again in this
+        # process: a new process looks for it afresh.
         self.state = REFUSED
         self.reason = reason
         self._sampled.clear()
