@@ -417,6 +417,11 @@ documents are embedded as when turning it on. A process that cannot embed
 (no extra, setting off, threads not set) does not run it; the result
 names the reason.
 
+Follow it with `vector.chunks`, as the first embedding (see above):
+`worker.rows_written` counts the rows of the documents table only and stays
+where it was while the vectors are built again. It is done when
+`vector.state` is `ready` and `vector.pending` is 0.
+
 Turning vector search off keeps the table and the record: turned on
 again, it embeds the documents that waited, without starting over.
 
