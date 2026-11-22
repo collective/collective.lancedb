@@ -101,6 +101,16 @@ arguments (not their values).
   (`display_unavailable`). A document whose latest text is not written yet
   is not in the results at all (see
   [search-behaviour.md](search-behaviour.md)).
+- A document is listed when the user may access it (Access contents
+  information), as in Plone's catalog. Its snippet comes from its text only
+  when the user may also view it; otherwise `snippet` is `null` and
+  `snippet_unavailable` is `not_viewable`. The title and the description
+  are shown either way. Plone's `@search` answers with catalog metadata by
+  default; `@lancedb-search` adds a snippet of the text only for documents
+  the user may view.
+- A document the user may access but not view is still found by the words
+  of its text, as in Plone's catalog. To hide the text from search, remove
+  Access contents information as well.
 - Responses carry `Cache-Control: no-store`: results depend on the user.
 
 ## Errors
