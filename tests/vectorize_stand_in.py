@@ -28,6 +28,8 @@ class StandIn:
         self.applied: list[tuple[Any, Any, Any]] = []
         self.ticks: list[dict[str, Any]] = []
         self.preloads: list[Any] = []
+        #: ``reader`` of each preload: a reader loads without downloading.
+        self.preload_readers: list[bool] = []
         self.report = NOTHING
         self.rebuilds: list[Any] = []
         self.apply_error: BaseException | None = None
@@ -61,8 +63,9 @@ class StandIn:
             self.on_tick(site, backend, **kwargs)
         return self.report
 
-    def preload_if_enabled(self, db: Any) -> int:
+    def preload_if_enabled(self, db: Any, *, reader: bool = False) -> int:
         self.preloads.append(db)
+        self.preload_readers.append(reader)
         return 0
 
     def request_rescan(self, site: Any) -> bool:

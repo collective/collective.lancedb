@@ -1211,27 +1211,32 @@ def request_rescan(site: Any) -> bool:
     return True
 
 
-def preload_site(site: Any) -> bool:
+def preload_site(site: Any, *, reader: bool = False) -> bool:
     """Start loading the site's model in the background, if it can embed.
 
-    True when a load was started.
+    A writer loads it to embed the documents, and may download it. A
+    reader loads it only for a site whose search page is hybrid (anyone's
+    first search there would load it in the request), and never downloads:
+    a request never does either. True when a load was started.
     """
     enabled, model_id = vector_settings(site)
     if current_blocker(enabled) is not None:
+        return False
+    if reader and site_search_mode(site) != "hybrid":
         return False
     try:
         resolve_spec(model_id)
     except UnknownModel:
         return False
-    return shared_provider(model_id, allow_download=True).start_preload()
+    return shared_provider(model_id, allow_download=not reader).start_preload()
 
 
-def preload_if_enabled(db: Any) -> int:
+def preload_if_enabled(db: Any, *, reader: bool = False) -> int:
     """Start loading the models of every site that can embed.
 
-    For the worker's process, once after it started, in a thread of its
-    own: the first tick then finds the model loaded, or loading. Returns
-    the number of loads started. Nothing is written to the database.
+    For the worker's process, once after it started, and for a reader,
+    once with its first request; in a thread of its own. Returns the
+    number of loads started. Nothing is written to the database.
     """
     import transaction
 
@@ -1243,7 +1248,7 @@ def preload_if_enabled(db: Any) -> int:
     try:
         for site_id in source.site_ids(connection):
             with source.open(connection, site_id) as session:
-                started += preload_site(session.site)
+                started += preload_site(session.site, reader=reader)
     finally:
         transaction.abort()
         connection.close()
