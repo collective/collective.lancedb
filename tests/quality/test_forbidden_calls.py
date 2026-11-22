@@ -53,7 +53,12 @@ RESTRICTED: dict[str, set[str]] = {
         # The worker's session saves the caller's security manager, runs as
         # the system user and restores it; it builds no search tokens.
         "collective.lancedb.indexing.plone",
+        # Whether the user may view a document, before its snippet is made.
+        "collective.lancedb.security.view",
     },
+    # A brain's object without the security checks: resolved in one place,
+    # checked there with the user's security manager, never handed out.
+    "_unrestrictedGetObject": {"collective.lancedb.security.view"},
     # Skipping the publication dates, and Plone's rule for who may, in one
     # place; the date index is queried there too.
     "show_inactive": {"collective.lancedb.security.restricted"},

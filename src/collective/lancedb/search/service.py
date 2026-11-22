@@ -39,6 +39,7 @@ from collective.lancedb.security.current import VersionsUnreadable
 from collective.lancedb.security.current import current_versions
 from collective.lancedb.security.tokens import TokenSourceMissing
 from collective.lancedb.security.tokens import principal_tokens
+from collective.lancedb.security.view import may_view
 from collective.lancedb.snippet.window import DEFAULT_LENGTH
 from collective.lancedb.snippet.window import Snippet
 from collective.lancedb.snippet.window import build_snippet
@@ -60,6 +61,9 @@ VECTOR_MODES = ("vector", "hybrid")
 PLAIN_TEXT_MODE = "vector"
 
 DISPLAY_UNAVAILABLE = "display_unavailable"
+#: The user may list the document (Access contents information) but not
+#: view it: no snippet of its text.
+NOT_VIEWABLE = "not_viewable"
 NOT_REQUESTED = "not_requested"
 INDEX_NOT_REPLACED = "index_not_replaced"
 
@@ -243,10 +247,17 @@ class SearchService:
     ) -> tuple[SearchItem, ...]:
         from collective.lancedb.vector.snippet import span_snippet
 
-        texts = self._read_display(hits)
+        # Checked before any text is read: the text of a document the user
+        # may not view is never read, whatever the mode.
+        viewable = {hit.uid: may_view(hit.brain) for hit in hits}
+        texts = self._read_display([hit for hit in hits if viewable[hit.uid]])
         items = []
         for hit in hits:
-            text = texts.get(hit.uid)
+            seen = viewable[hit.uid]
+            if seen is False:
+                items.append(SearchItem(hit, None, NOT_VIEWABLE))
+                continue
+            text = None if seen is None else texts.get(hit.uid)
             if text is None:
                 items.append(SearchItem(hit, None, DISPLAY_UNAVAILABLE))
                 continue
