@@ -40,6 +40,8 @@ from collective.lancedb.vector.cache import text_key
 from collective.lancedb.vector.cache_tools import CacheStepRefused
 from collective.lancedb.vector.chunker import split
 
+pytestmark = pytest.mark.lancedb
+
 NOW = datetime(2026, 4, 11, tzinfo=UTC)
 DIMENSION = 8
 
