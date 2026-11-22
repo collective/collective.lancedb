@@ -306,7 +306,7 @@ is never loaded by the page):
 | `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search or of the authorization) counts in neither. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
 | `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. The worker's log names them. |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
-| `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table, the `fingerprint` hash of the model, `used` (hits whose vector was used), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |
+| `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table when the worker found it (a table changes only while the writer is stopped), the `fingerprint` hash of the model, `used` (hits whose vector was handed to the worker's round; a document the round had no time left for is counted too), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |
 
 Warnings about this host and its settings are shown only while vector
 search is on, so a site that searches by keyword only shows none:
@@ -439,7 +439,9 @@ was; run on a newer copy, it embeds only the new texts. It opens the copy
 read-only and reads neither `COLLECTIVE_LANCEDB_URI` nor
 `COLLECTIVE_LANCEDB_ROLE`. The output must be a new directory or one that
 holds cache tables only. An output made with other versions of the
-libraries is refused: build into a new directory after changing them.
+libraries, or on another provider (`cpu`, `cuda`), is refused: build into
+a new directory after changing them, also when a small trial on the CPU
+is to be followed by the full build on the GPU.
 `--model ID` names the model when the site does not use the default; the
 fingerprint hash it prints must be the one the site's status page shows.
 The package (and so Plone) must be installed, but no site runs.
@@ -471,9 +473,15 @@ start it after the writer stopped and start the writer after it ended.
 
 A file made by another model, revision or prefix is refused
 (`fingerprint_mismatch`); rows that are not a key and a vector are left
-out and counted. When the import stopped (`stopped`, its lease could not
-be kept), run it again with the same file: rows already there are left
-alone, and the step that indexes them runs at the end.
+out and counted. An import keeps the lease for at most 30 minutes and
+then stops (`stopped`); a large file may take several runs. It also stops,
+before it changes anything more, when it no longer holds the lease. Run it
+again with the same file: rows already there are left alone, and the step
+that indexes them runs at the end. `maintenance` says whether that step
+finished (`done`), was interrupted, or failed; anything but `done` means:
+run the import again. A build reports the same and ends with the exit
+status 1 when its maintenance did not finish, or when no document could be
+cut into chunks.
 
 Start the writer and let it embed (turn vector search on, or **Build the
 vectors again**). The status page shows `cache.state`:
@@ -485,8 +493,10 @@ vectors again**). The status page shows `cache.state`:
 | `active` | Hits are used. |
 | `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
 
-A row that is not a vector (empty, not finite) is embedded instead and
-counted under `rejected`.
+A row that is not a vector (empty, a missing or non-numeric element, not
+finite) is embedded instead and counted under `rejected`; an import leaves
+such rows out. A table or a file whose vectors do not have the width of
+its fingerprint is not used.
 
 ### Before a step that embeds every document again
 
@@ -507,11 +517,14 @@ so it grows with every newer cache imported. While a cache is imported
 and compacted, old and new files lie side by side for a while: leave room
 for the table's size once more. The status page's `cache.rows` times the
 row size gives an estimate; it says nothing about the files of old
-versions. Old versions go after the retention of the maintenance, as for
-the other tables.
+versions. Old versions go after the default retention of the maintenance
+(the site's own retention setting does not apply: only the writer reads
+the cache table).
 
 To start afresh, or to remove a table that was refused, stop the writer
-and drop it, then import again:
+and drop it, then import again. Drop the table also before importing a
+cache that was made again in another environment: an import adds to the
+table, and rows made in two ways would be mixed.
 
 ```shell
 >>> from collective.lancedb.vector.cache_tools import drop
