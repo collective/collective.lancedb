@@ -80,14 +80,16 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.site",
         "collective.lancedb.vector.service",
     },
-    # The process's backend: the worker, the search entrance, and the two
-    # maintenance modules that read the table's state or check a table.
+    # The process's backend: the worker, the search entrance, the two
+    # maintenance modules that read the table's state or check a table, and
+    # the vector cache steps that write while holding the writer lease.
     "get_backend": {
         "collective.lancedb.backend.shared",
         "collective.lancedb.indexing.worker",
         "collective.lancedb.site",
         "collective.lancedb.maintenance.status",
         "collective.lancedb.maintenance.actions",
+        "collective.lancedb.vector.cache_tools",
     },
     # Objects are found by uid in one place, which checks the uid it got.
     "uuidToPhysicalPath": {"collective.lancedb.indexing.plone"},
@@ -100,7 +102,8 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.search.service",
     },
     # The writer's read of whole rows (text included) is for copying a table
-    # in a rebuild and for embedding the bodies; searches read text through
+    # in a rebuild and for embedding the bodies (by the worker, or by the
+    # cache build from a copy of a directory); searches read text through
     # fetch_texts.
     "read_records": {
         "collective.lancedb.backend.interfaces",
@@ -109,12 +112,15 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.backend.fake",
         "collective.lancedb.maintenance.rebuild",
         "collective.lancedb.vector.vectorize",
+        "collective.lancedb.vector.cache_tools",
     },
-    # Keeping no old version is only for a table nobody reads yet.
+    # Keeping no old version is only for a table nobody reads yet (a table
+    # being rebuilt, the output of a cache build).
     "allow_zero_retention": {
         "collective.lancedb.backend.records",
         "collective.lancedb.backend.maintenance",
         "collective.lancedb.maintenance.rebuild",
+        "collective.lancedb.vector.cache_tools",
     },
     # The table numbers change in the maintenance package only.
     **{

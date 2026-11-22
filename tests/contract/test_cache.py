@@ -144,3 +144,9 @@ def test_a_reader_reads_the_cache_and_cannot_write_it(harness: Any, cache: Any) 
         reader.add_cache_rows(TABLE, [(key("b"), [0.0, 1.0, 0.0])])
     with pytest.raises(ReadOnlyError):
         reader.ensure_cache_table(TABLE, DIMENSION, FINGERPRINT)
+
+
+def test_the_site_of_a_documents_table_is_found(harness: Any) -> None:
+    assert harness.backend.first_site_id(harness.table) is None
+    harness.write(harness.record("a"))
+    assert harness.backend.first_site_id(harness.table) == harness.site_id

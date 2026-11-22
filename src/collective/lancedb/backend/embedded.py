@@ -1255,6 +1255,13 @@ class EmbeddedBackend:
 
         return vector_page(self._read(table, read), limit=limit, offset=offset)
 
+    def first_site_id(self, table: TableName) -> str | None:
+        def read(handle: Any) -> str | None:
+            rows = handle.search().select(["site_id"]).limit(1).to_list()
+            return str(rows[0]["site_id"]) if rows else None
+
+        return self._read(table, read)
+
     # -- vector cache ---------------------------------------------------------
 
     def ensure_cache_table(

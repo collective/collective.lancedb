@@ -297,3 +297,31 @@ def test_a_table_with_another_fingerprint_is_not_used(world: World) -> None:
 def test_sample_numbers_are_the_ones_named(world: World) -> None:
     assert cache_module.SAMPLE_SIZE == 16
     assert cache_module.SAMPLE_TOLERANCE == 1e-4
+
+
+def test_the_worker_s_context_finds_the_process_cache_of_its_backend(
+    world: World,
+) -> None:
+    from dataclasses import replace
+
+    from collective.lancedb.vector.cache import forget_cache_uses
+    from collective.lancedb.vector.cache import peek_cache_use
+    from collective.lancedb.vector.vectorize import run_tick
+
+    forget_cache_uses()
+    body = body_of(2, "zeta")
+    make_cache(world, model_rows(world, body))
+    world.cache = None
+    world.ready()
+    world.write(world.doc("z", body=body))
+    context = replace(world.context(), cache_spec=spec_of(world))
+    run_tick(
+        context,
+        world.backend,
+        clock=lambda: world.now,
+        lease_ok=lambda: True,
+        keepalive=world.keepalive,
+    )
+    use = peek_cache_use(world.backend, world.model.model_id)
+    assert use is not None and use.state == "checking" and use.checked == 2
+    forget_cache_uses()
