@@ -610,10 +610,13 @@ vectors again**). The status page shows `cache.state`:
 
 The share of texts the cache had is about
 `(used + checked) / (used + checked + missed)` (all since the process
-started). For documents that did not change since the copy was taken, it
-should be close to 1. Close to 0 means the build cut the texts differently
-from the site: compare the versions of the build's environment with the
-site's (see the copy's step 2).
+started); while nothing was counted, there is no share yet. For
+documents that did not change since the copy was taken, it should be
+close to 1. A low share can mean that documents changed since the copy,
+that the cache covers part of the site only (`--limit`, another copy), or
+that the build cut the texts differently from the site: for the last,
+compare the versions of the build's environment with the site's (see the
+copy's step 2).
 
 A row that is not a vector (empty, a missing or non-numeric element, not
 finite) is embedded instead and counted under `rejected`; an import leaves

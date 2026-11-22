@@ -44,9 +44,9 @@ the action that makes the table again).
 
 | Look at | When | Then |
 |---|---|---|
-| `warnings` | Any warning | See [Warnings](#warnings); each says what to do. `writer_blocked`, `request_not_taken` and `outbox_dead` mean writing does not go on. |
+| `warnings` | Any warning | See [Warnings](#warnings); each says what to do. `writer_blocked` and `request_not_taken` mean writing does not go on; `outbox_dead` means the jobs of some documents stopped. |
 | `outbox.pending` | It keeps growing while `request_not_taken` or `writer_blocked` is shown | **Fix**: no writer takes the work; see those warnings. New saves alone keep it above zero. |
-| `outbox.dead` | Above zero | **Retry**: press **Retry failed jobs** once the cause is fixed (see failed jobs under [Maintenance actions](#maintenance-actions)). Until then those documents are out of the search. |
+| `outbox.dead` | Above zero | **Retry**: press **Retry failed jobs** once the cause is fixed (see failed jobs under [Maintenance actions](#maintenance-actions)). Until then, a document whose row holds an older text than the document is out of the search. |
 | A document is missing from search results | Found by nothing, or not by its current text | It is out of the search until its text is written again: see [How a document comes back](search-behaviour.md#how-a-document-comes-back) for what writes it again and what to press. |
 | `unindexed_rows`, `index_segments` | They stay high after optimizations | **Retry**: press **Optimize the table**; see `segments_high` and `fragments_high`. |
 | `reason_counts` | A reason grows | See [reasons.md](reasons.md) for what it means. |
