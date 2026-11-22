@@ -31,6 +31,7 @@ from collective.lancedb.search.service import SearchRequest
 from collective.lancedb.search.service import SearchService
 from collective.lancedb.search.service import SearchUnavailable
 from collective.lancedb.text.fulltext import INCOMPLETE
+from collective.lancedb.vector.service import site_search_counts
 
 from ..entries.conftest import Site
 
@@ -193,6 +194,7 @@ def test_index_not_replaced_is_refused(
     assert catalog_calls == []
 
 
+@pytest.mark.usefixtures("site_search_counts")
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_vector_modes_without_the_extra_are_not_installed(
     anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
@@ -203,8 +205,11 @@ def test_vector_modes_without_the_extra_are_not_installed(
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)
     assert raised.value.reason == "vector_not_installed"
+    # The REST service refuses: no ranking of the search page is counted.
+    assert site_search_counts() == (0, {})
 
 
+@pytest.mark.usefixtures("site_search_counts")
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_vector_modes_turned_off_are_disabled(
     anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
@@ -218,6 +223,8 @@ def test_vector_modes_turned_off_are_disabled(
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)
     assert raised.value.reason == "vector_disabled"
+    # The REST service refuses: no ranking of the search page is counted.
+    assert site_search_counts() == (0, {})
 
 
 ARGUMENTS: list[tuple[dict[str, Any], bool]] = [

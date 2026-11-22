@@ -179,6 +179,7 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         ranked: Any = None
         fallback: str | None = None
         if mode == HYBRID and _may_rank_hybrid(request, acl, portal_of(catalog)):
+            from collective.lancedb.vector.service import count_site_search
             from collective.lancedb.vector.service import site_ranked_hits
 
             ranked, fallback = site_ranked_hits(
@@ -191,6 +192,7 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
                 result,
                 current,
             )
+            count_site_search(fallback)
             if ranked is not None:
                 first = tuple(hit.uid for hit in ranked.hits)
         answer = (self._answer(catalog, result, first), (self.id,))

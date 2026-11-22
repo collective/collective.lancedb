@@ -536,6 +536,9 @@ def _vector_items(c: _Collector) -> None:
         "model_cache_set": cache_set,
     }
     c.values["vector"] = shown
+    answered, fallbacks = vector_service.site_search_counts()
+    shown["site_search_answered"] = answered
+    shown["site_search_fallbacks"] = fallbacks
     try:
         # What a vector search would answer, without loading the model.
         shown["search_reason"] = vector_service.search_unavailable_reason(c.site)

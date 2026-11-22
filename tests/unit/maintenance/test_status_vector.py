@@ -253,3 +253,27 @@ def test_search_reason_never_loads_the_model(
     ensure_record(site)
     collect(site)
     assert seen and all(not kwargs.get("load") for kwargs in seen)
+
+
+@pytest.mark.usefixtures("site_search_counts")
+@pytest.mark.parametrize("installed", [True, False])
+def test_counts_of_the_search_pages_ranking_are_shown(
+    site: Any, host: dict[str, Any], installed: bool
+) -> None:
+    from collective.lancedb.vector import service
+
+    ensure_record(site)
+    host["installed"] = installed
+    collector = collect(site)
+    shown = collector.values["vector"]
+    # Before any search: nothing counted, and the items can be read.
+    assert shown["site_search_answered"] == 0
+    assert shown["site_search_fallbacks"] == {}
+    assert not any("site_search" in key for key in collector.unreadable)
+    service.count_site_search(None)
+    service.count_site_search("vector_not_installed")
+    service.count_site_search("vector_not_installed")
+    shown = collect(site).values["vector"]
+    assert shown["site_search_answered"] == 1
+    assert shown["site_search_fallbacks"] == {"vector_not_installed": 2}
+    assert not any("site_search" in w for w in collect(site).warnings)
