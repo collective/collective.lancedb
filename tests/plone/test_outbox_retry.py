@@ -1,4 +1,4 @@
-"""Edits through the real publisher while the worker ticks (form d).
+"""Edits through the real publisher while the worker ticks.
 
 The changes go to a FileStorage (the conflict layer), so conflicts resolve
 as in production. Edits are real form submissions through Zope's WSGI

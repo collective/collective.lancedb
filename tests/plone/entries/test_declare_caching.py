@@ -1,4 +1,4 @@
-"""Declared answers under plone.app.caching with a caching proxy (OQ-06b-7)."""
+"""Declared answers under plone.app.caching with a caching proxy."""
 
 from __future__ import annotations
 
