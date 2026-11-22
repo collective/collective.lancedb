@@ -28,6 +28,23 @@ An item that cannot be read is listed under **Could not be read**; the rest
 of the page is still shown. The page never shows uids, document text or
 user names.
 
+### What to watch
+
+The items to look at first, and what to do. The counts are totals since
+the process started: a count above zero is not a fault by itself; read
+how it grows together with the present state.
+
+| Look at | When | Then |
+|---|---|---|
+| `warnings` | Any warning | See [Warnings](#warnings); each says what to do. `writer_blocked`, `request_not_taken` and `outbox_dead` mean writing does not go on. |
+| `outbox.pending` | It keeps growing while `request_not_taken` or `writer_blocked` is shown | No writer takes the work: see those warnings. New saves alone keep it above zero. |
+| `unindexed_rows`, `index_segments` | They stay high after optimizations | Press **Optimize the table**; see `segments_high` and `fragments_high`. |
+| `reason_counts` | A reason grows | See [reasons.md](reasons.md) for what it means. |
+| `vector.search_reason` | Not empty while vector search is on | Vector and hybrid searches do not answer in this process; the reason says why ([vector.md](vector.md)). |
+| `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). |
+| `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | Documents are set aside or wait; see `vector.last_error`. |
+| `vector.truncated_docs` | It grows | Documents were cut at 256 chunks; the worker's log names them ([vector.md](vector.md)). |
+
 ## Warnings
 
 | Warning | Meaning |
