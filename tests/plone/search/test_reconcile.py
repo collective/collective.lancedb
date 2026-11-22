@@ -107,6 +107,31 @@ def test_a_version_changed_without_work_is_written(world: World) -> None:  # noq
     assert stored(world).body_version == current(world)
 
 
+def test_work_waiting_is_left_to_that_work(world: World) -> None:  # noqa: F811
+    # The row is of another version, and a job for the document waits (not
+    # due before the pass): the pass leaves it to that job.
+    import time
+
+    every_range_now(world, page=50)
+    stale = dataclasses.replace(stored(world), body_version=new_body_version())
+    world.backend.apply(
+        world.table, WriteBatch(upserts=(stale,), indexed_at=datetime.now(UTC))
+    )
+    transaction.begin()
+    later = int((time.time() + 3600) * 1_000_000)
+    get_outbox(world.portal).add(world.uid, "upsert", now=later)
+    transaction.commit()
+    assert pending_of(world, world.uid)
+    before = outbox(world).reconcile_ended_at
+    for _ in range(20):
+        world.worker().tick()
+        if outbox(world).reconcile_ended_at != before:
+            break
+    found = outbox(world)
+    assert found.reconcile_ended_at != before
+    assert found.reconcile_last_pass["queued"] == 0
+
+
 def test_failed_body_work_is_not_queued_again(world: World) -> None:  # noqa: F811
     from .test_body_version_binding import dead_after_edit
 

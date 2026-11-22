@@ -8,6 +8,12 @@ uids a range at a time and queues an ordinary upsert for every document
 that has no live row of its current version and contract. It deletes
 nothing; the build's end removes the rows of documents that are gone.
 
+It brings documents back; it is not what keeps old text out of a search,
+which every search does itself (``security.current``), also while no pass
+runs. Documents with work waiting are left to that work, and documents
+whose job failed for good are left alone: their text could not be read,
+and trying it again every pass would fail the same way.
+
 One range per tick, in a short transaction of its own after the tick's:
 the work queued and the cursor's move commit together, so an abort reads
 the range again and loses nothing. Every read is bounded: the catalog

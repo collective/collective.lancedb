@@ -8,6 +8,12 @@ them checks each row this way before it puts rows of one document
 together: a duplicated row of an older body is then never what a match or
 a snippet comes from.
 
+This hides rows; it brings nothing back. A document whose rows are all of
+another body is out of the search until its rows are written again: by
+the queue's next tick after an edit, by the periodic reconciliation
+(``indexing.reconcile``), by the comparison of the vectors, or by an
+administrator's retry or rebuild.
+
 This module imports neither Plone nor lancedb.
 """
 
