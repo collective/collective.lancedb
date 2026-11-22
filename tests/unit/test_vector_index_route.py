@@ -184,3 +184,99 @@ def test_an_index_search_always_asks_for_the_same_rows() -> None:
         assert (
             wanted_rows(Route.BYPASS, limit=limit, offset=offset) == offset + limit + 1
         )
+
+
+def test_a_conflict_while_reading_the_indexes_goes_up() -> None:
+    from ZODB.POSException import ConflictError
+
+    with pytest.raises(ConflictError):
+        vector_route(Handle(error=ConflictError()), "t")
+
+
+def test_a_conflict_while_making_the_index_goes_up() -> None:
+    from ZODB.POSException import ConflictError
+
+    class Table:
+        def list_indices(self) -> list[Any]:
+            return [config()]
+
+        def count_rows(self) -> int:
+            return 10
+
+        def create_index(self, *args: Any, **kwargs: Any) -> None:
+            raise ConflictError()
+
+        def checkout_latest(self) -> None:
+            raise AssertionError("not reached")
+
+    with pytest.raises(ConflictError):
+        vector_index.build_vector_index(Table())
+
+
+class BuildTable:
+    """A table whose list of indexes, creation and refresh are scripted."""
+
+    def __init__(
+        self, lists: list[Any], *, create: BaseException | None = None
+    ) -> None:
+        self.lists = list(lists)
+        self.create = create
+        self.refresh: BaseException | None = None
+
+    def list_indices(self) -> list[Any]:
+        found = self.lists.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return found
+
+    def count_rows(self) -> int:
+        return 10**6
+
+    def create_index(self, *args: Any, **kwargs: Any) -> None:
+        if self.create is not None:
+            raise self.create
+
+    def checkout_latest(self) -> None:
+        if self.refresh is not None:
+            raise self.refresh
+
+
+def with_uuid(uuid: str) -> list[Any]:
+    found = config()
+    found.index_uuid = uuid
+    return [found]
+
+
+def test_a_conflict_while_refreshing_after_the_build_goes_up() -> None:
+    from ZODB.POSException import ConflictError
+
+    table = BuildTable([with_uuid("a"), with_uuid("b")])
+    table.refresh = ConflictError()
+    with pytest.raises(ConflictError):
+        vector_index.build_vector_index(table)
+
+
+def test_an_unreadable_list_then_a_failed_build_is_no_success() -> None:
+    # The old index was there all along: reading it afterwards proves
+    # nothing was made.
+    table = BuildTable([RuntimeError("io"), with_uuid("old")], create=RuntimeError("x"))
+    assert vector_index.build_vector_index(table) == "RuntimeError"
+
+
+def test_an_unreadable_list_does_not_stop_a_build_that_completes() -> None:
+    table = BuildTable([RuntimeError("io"), with_uuid("new")])
+    assert vector_index.build_vector_index(table) in ("created", "retrained")
+
+
+def test_an_index_that_cannot_be_seen_afterwards_is_no_success() -> None:
+    table = BuildTable([with_uuid("old"), RuntimeError("io")])
+    assert vector_index.build_vector_index(table) == "not_committed"
+    failed = BuildTable([[], RuntimeError("io")], create=RuntimeError("x"))
+    assert vector_index.build_vector_index(failed) == "RuntimeError"
+
+
+def test_a_new_index_seen_after_a_failed_call_is_a_success() -> None:
+    table = BuildTable([with_uuid("old"), with_uuid("new")], create=RuntimeError("x"))
+    assert vector_index.build_vector_index(table) == "retrained"
+    table = BuildTable([[], with_uuid("new")], create=RuntimeError("x"))
+    assert vector_index.build_vector_index(table) == "created"

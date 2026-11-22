@@ -208,13 +208,21 @@ def vector_index_state(table: Any) -> VectorIndexState | None:
     )
 
 
-def _uuid(table: Any) -> str | None:
-    """The id of the index of the vectors, or None (also when the list
-    cannot be read: the index can still be made again)."""
+class _Unknown:
+    """The list of indexes could not be read: whether there was an index
+    is not known."""
+
+
+UNKNOWN = _Unknown()
+
+
+def _uuid(table: Any) -> str | _Unknown | None:
+    """The id of the index of the vectors, None without one, ``UNKNOWN``
+    when the list cannot be read (the index can still be made again)."""
     try:
         config, _ = _vector_configs(_configs(table))
     except VectorIndexUnreadable:
-        return None
+        return UNKNOWN
     return None if config is None else str(getattr(config, "index_uuid", "") or "")
 
 
@@ -223,7 +231,10 @@ def build_vector_index(table: Any) -> str:
     partitions are trained afresh). Returns the result's word.
 
     The result is what the table says afterwards: a call that failed may
-    have committed the index, and one that returned may not have.
+    have committed the index, and one that returned may not have. Only an
+    index seen afterwards that is not the one seen before counts as made;
+    when the index before could not be read, only a call that returned
+    does. A ConflictError goes up.
     """
     from lancedb.index import IvfSq
 
@@ -235,15 +246,24 @@ def build_vector_index(table: Any) -> str:
         table.create_index(
             VECTOR_COLUMN, config=IvfSq(distance_type=DISTANCE), replace=True
         )
+    except ConflictError:
+        raise
     except Exception as exc:
         error = exc
     try:
         table.checkout_latest()
+    except ConflictError:
+        raise
     except Exception:
         logger.warning("the chunks table could not be read after the index was made")
     after = _uuid(table)
-    if after is not None and after != before:
-        return CREATED if before is None else RETRAINED
+    if isinstance(after, str):
+        if before is None:
+            return CREATED
+        if isinstance(before, str) and after != before:
+            return RETRAINED
+        if isinstance(before, _Unknown) and error is None:
+            return CREATED
     if error is not None:
         return type(error).__name__
     return NOT_COMMITTED

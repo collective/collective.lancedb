@@ -371,8 +371,7 @@ failure there does not stop the keyword index; it is counted in
 Without an index, a vector search compares the query with every chunk the
 user may see, so it takes longer as the table grows. **Build the vector
 index** (confirmed) asks the worker to make an approximate index of the
-vectors (IVF with scalar quantization, cosine distance), or to make it
-again. Searches use it from then on; readers pick it up with their next
+vectors, or to make it again. Searches use it from then on; readers pick it up with their next
 refresh of the chunks table.
 
 - It is made only by this action: never on its own, and not below 30,000
@@ -667,8 +666,9 @@ search page answers by keywords (`embedding_unavailable` in
 `vector.site_search_fallbacks`); a search that comes before the load
 starts may load it in its request. After switching the search page to
 hybrid, restart the readers to have the model loaded at start-up. Its
-size and the time an embedding takes were not measured for this version.
-Choose
+size and the time an embedding takes were not measured for this version:
+allow memory for the model in each such process and measure it in your
+deployment. Choose
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` per host, next to the Zope
 threads. The chunks table is maintained like the documents table, also
 after permission changes alone; on the writer's memory and the fragments

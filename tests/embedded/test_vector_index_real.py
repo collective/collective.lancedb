@@ -4,6 +4,7 @@ kept on it."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -59,6 +60,9 @@ class Table:
         self.raw = lancedb.connect(str(path)).open_table(CHUNKS)
         self.next = 0
         self.versions: dict[str, int] = {}
+        #: (uid, chunk) -> stored vector; uid -> ACL tokens.
+        self.vectors: dict[tuple[str, int], np.ndarray] = {}
+        self.acls: dict[str, tuple[str, ...]] = {}
         self.add(docs, chunks=chunks)
 
     def add(
@@ -79,7 +83,9 @@ class Table:
             base = centre if near is None else near
             vectors = unit(base + 0.3 * self.rng.normal(size=(total, self.dim)))
             self.versions[uid] = 1
+            self.acls[uid] = tuple(acl)
             for index, vector in enumerate(vectors):
+                self.vectors[(uid, index)] = vector
                 rows.append(
                     chunk_row(
                         SITE,
@@ -354,21 +360,44 @@ def _doc_recall(truth_hits: list[Any], got_hits: list[Any]) -> float | None:
 
 @pytest.mark.slow
 def test_the_index_meets_the_quality_criteria(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Near the threshold, as a site that just reached it; the vectors of the
     # model's dimension. The product's path: the fixed number of candidates.
     big = Table(tmp_path / "db", 3_200, dim=384, chunks=20, seed=11)
     assert 30_000 <= big.backend.count_chunks(CHUNKS) < 40_000
-    assert big.backend.build_vector_index(CHUNKS) == "created"
     queries = [big.query() for _ in range(10)]
+    real_apply = vector_index.apply_route
+    used: list[Route] = []
+
+    def spy(builder: Any, route: Route) -> Any:
+        used.append(route)
+        return real_apply(builder, route)
+
+    monkeypatch.setattr(vector_index, "apply_route", spy)
+    measured_values: dict[str, Any] = {}
+    # The training is not seeded: two indexes trained apart must both pass.
+    for build, expected in ((1, "created"), (2, "retrained")):
+        assert big.backend.build_vector_index(CHUNKS) == expected
+        measured_values[f"build{build}"] = _quality(big, queries, monkeypatch, used)
+    with capsys.disabled():
+        print("\nquality", json.dumps(measured_values))
+
+
+def _quality(
+    big: Table, queries: list[Any], monkeypatch: pytest.MonkeyPatch, used: list[Route]
+) -> dict[str, Any]:
     real_route = vector_index.vector_route
-    for name, predicate in (
-        ("all", EVERYTHING),
-        ("narrow", acl("narrow")),
-        ("tiny", acl("tiny")),
+    measured_values: dict[str, Any] = {}
+    for name, predicate, token in (
+        ("all", EVERYTHING, None),
+        ("narrow", acl("narrow"), "narrow"),
+        ("tiny", acl("tiny"), "tiny"),
+        # Sees nothing: the truth is empty, and so must the answer be.
+        ("nobody", acl("nobody"), "nobody"),
     ):
         chunk, document = [], []
+        worst = 0.0
         for query in queries:
             # The truth compares every row: on a table with an index only the
             # bypass does (a search without arguments would use the index).
@@ -377,18 +406,27 @@ def test_the_index_meets_the_quality_criteria(
                 big.backend.search_vector(CHUNKS, predicate, query, limit=303).hits
             )
             monkeypatch.setattr(vector_index, "vector_route", real_route)
+            used.clear()
             got = list(
                 big.backend.search_vector(CHUNKS, predicate, query, limit=303).hits
             )
-            # Distances are those of the stored vectors.
-            stored = {(h.uid, h.chunk_index): h.distance for h in truth}
+            assert used == [Route.INDEX], name
+            q = np.asarray(query, dtype=np.float64)
             for hit in got:
-                if (hit.uid, hit.chunk_index) in stored:
-                    assert (
-                        abs(stored[(hit.uid, hit.chunk_index)] - hit.distance) <= 1e-4
-                    )
+                # Distances are those of the stored vectors, for every row.
+                stored = big.vectors[(hit.uid, hit.chunk_index)].astype(np.float64)
+                exact = 1.0 - float(q @ stored / np.linalg.norm(stored))
+                worst = max(worst, abs(exact - hit.distance))
+                # No row the user may not see.
+                if token is not None:
+                    assert token in big.acls[hit.uid], (name, hit.uid)
             chunk.append(_chunk_recall(truth, got))
             document.append(_doc_recall(truth, got))
+        assert worst <= 1e-4, (name, worst)
+        if name == "nobody":
+            assert chunk == document == [None] * len(queries)
+            measured_values[name] = {"empty": True}
+            continue
         for values in (chunk, document):
             assert -1.0 not in values, name
             measured = [v for v in values if v is not None]
@@ -397,6 +435,12 @@ def test_the_index_meets_the_quality_criteria(
             assert min(measured) >= 0.90, (name, values)
         if name == "tiny":
             assert all(v == 1.0 for v in chunk if v is not None)
+        measured_values[name] = {
+            "chunk": [None if v is None else round(v, 4) for v in chunk],
+            "document": [None if v is None else round(v, 4) for v in document],
+            "max_distance_error": worst,
+        }
+    return measured_values
 
 
 def test_building_the_vectors_again_removes_the_index(table: Table) -> None:
