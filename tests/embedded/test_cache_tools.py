@@ -468,8 +468,11 @@ def test_build_reads_no_site_settings(
     production.mkdir()
 
     class Loaded(FakeEmbeddingProvider):
-        def __init__(self, spec: Any, *, threads: int, allow_download: bool) -> None:
+        def __init__(
+            self, spec: Any, *, threads: int, allow_download: bool, gpu: bool = False
+        ) -> None:
             assert allow_download is False
+            assert gpu is False
             super().__init__(dimension=DIMENSION, max_tokens=6, prefix_tokens=2)
 
     monkeypatch.setattr(provider_module, "FastEmbedProvider", Loaded)
