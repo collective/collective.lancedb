@@ -3,3 +3,6 @@
 # versions would follow the 10-day window and change from day to day.
 # pytest-plone, pytest and zope.pytestlayer are set in mx.ini.in.
 pytest-cov==6.3.0
+# Required by pytest-plone 1.1.0; not in the Plone 6.0 constraints.
+plone.distribution==4.0.0
+plone.exportimport==2.3.0
