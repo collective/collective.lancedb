@@ -450,8 +450,12 @@ directory and the model directory:
    a file system snapshot. A directory copied file by file while it is
    written to can lack files.
 2. Copy the site's model directory (`FASTEMBED_CACHE_PATH`), so that the
-   revision is the same. Use the same version of this package, of LanceDB
-   and of the embedding library as the site.
+   revision is the same. Install the same versions of this package,
+   `fastembed`, `tokenizers`, `lancedb` and `pylance` as the site. The
+   fingerprint covers the model only, not how the texts are cut: a cache
+   whose texts were cut by another tokenizer is accepted, and then its
+   texts may not match the site's at all. Nothing fails; the site embeds
+   every text itself (see the hit rate below).
 3. Make a small cache first and check it on the site (below), then all of
    it:
 
@@ -462,14 +466,27 @@ directory and the model directory:
    python -m collective.lancedb.vector.cache export /path/to/cache cache.parquet
    ```
 
-With ONNX Runtime's GPU build, `--provider cuda` embeds on the GPU. Install
-it in an environment of its own for the build, after
-`collective.lancedb[vector]`: `pip install "onnxruntime-gpu[cuda,cudnn]"`
-(its files take the place of the CPU build's; never install it where the
-site runs). The build stops when the model does not get the GPU, since ONNX
-Runtime would otherwise fall back to the CPU with only a warning; it prints
-the provider it used. A site's own processes always embed on the CPU. In
-a synthetic run, the vectors of the GPU and of the CPU differed by a cosine
+With ONNX Runtime's GPU build, `--provider cuda` embeds on the GPU. Make an
+environment of its own for the build, never the one the site runs in:
+
+1. Use a Python that the GPU build has wheels for: `onnxruntime-gpu`
+   1.22.0, which was tested here, has wheels for CPython 3.10 to 3.13
+   only.
+2. Install `collective.lancedb[vector]` (with the site's versions, as
+   above).
+3. Remove the CPU build that came with it, then install the GPU build:
+   `pip uninstall -y onnxruntime` and
+   `pip install "onnxruntime-gpu[cuda,cudnn]==1.22.0"`. Both builds install
+   the same `onnxruntime` package directory; left side by side, the one
+   installed last wins and removing either breaks the other.
+4. Check which one is imported and what it offers:
+   `python -c "import onnxruntime as o; print(o.__version__, o.get_available_providers())"`
+   should name the GPU build's version and `CUDAExecutionProvider`.
+
+The build stops when the model does not get the GPU, since ONNX Runtime
+would otherwise fall back to the CPU with only a warning; it prints the
+provider it used. A site's own processes always embed on the CPU. In a
+synthetic run, the vectors of the GPU and of the CPU differed by a cosine
 distance of less than 2e-7, far below what the site's sample check accepts
 (1e-4).
 
@@ -486,6 +503,43 @@ is to be followed by the full build on the GPU.
 `--model ID` names the model when the site does not use the default; the
 fingerprint hash it prints must be the one the site's status page shows.
 The package (and so Plone) must be installed, but no site runs.
+
+What `build` prints at the end:
+
+| Line | Meaning |
+|---|---|
+| `documents`, `texts` | Documents read and the chunk texts cut from them. |
+| `embedded` | Texts embedded by this run and written to the output. |
+| `already` | Texts whose key the output already had: from an earlier run or an earlier batch of this one. Not a failure. |
+| `repeated` | Texts that came twice in one batch (the same text in two documents, or twice in one). Written once. Not a failure. |
+| `unreadable_documents` | Documents that could not be cut into chunks. |
+| `fingerprint`, `provider` | The fingerprint hash of the model (compare it with the site's `vector.cache.fingerprint`) and `cpu` or `cuda`. |
+| `seconds`, `maintenance` | How long the run took, and whether the output table's maintenance finished (`done`). |
+
+`embedded + already + repeated = texts`.
+
+To estimate how long a full build takes, run a small one first (`--limit`
+with a few hundred documents) into an output of its own, on the machine and
+provider of the full build: `texts / seconds` is the rate, and the texts of
+the whole copy divided by it the time. The texts of the whole copy can be
+estimated from the documents (`texts / documents` of the small run).
+
+When a build stops, the last line says why. Exit status 2 is a wrong call
+or environment (nothing was done); 1 is a build that could not be done or
+did not finish:
+
+| Message | Exit | Cause | Next step |
+|---|---|---|---|
+| `FASTEMBED_CACHE_PATH is not set: ...`, `COLLECTIVE_LANCEDB_EMBEDDING_THREADS is not set`, `not a directory: ...` | 2 | The environment or the copy's path. | Set it and run again. |
+| `refused: output_in_source: ...`, `refused: output_is_a_store: ...` | 2 | The output is the copy, inside it, or holds a site's tables. | Use a new directory. |
+| `cannot load <model>: the GPU provider is not available (...)` | 1 | `--provider cuda` with ONNX Runtime's CPU build. | Install the GPU build as above, or drop `--provider cuda`. |
+| `cannot load <model>: the model did not get the GPU (providers: [...])` | 1 | The GPU build is there, but CUDA could not be used (libraries, driver, no visible GPU). | Check the versions and `get_available_providers()` as above. |
+| `cannot load <model>: ...` (other) | 1 | The model's files are not in `FASTEMBED_CACHE_PATH` (the build never downloads), or cannot be read. | Copy the site's model directory and point `FASTEMBED_CACHE_PATH` to it. |
+| `refused: the revision of the loaded model is not known` | 1 | The model directory does not say which revision it holds. | Use a model directory fetched by `collective.lancedb.embedding.download` (or the site's). |
+| `refused: fingerprint_mismatch: ...`, `refused: made_differently: ...` | 1 | The output already holds a table of another model, or made by other library versions or another provider. | Build into a new directory. |
+| `failed: <error>: ...` | 1 | A table of the copy or of the output could not be read or written. | Check the copy (take it again while the writer is stopped) and the disk. A partial output is kept: running again goes on from it. |
+| `failed: no document could be cut into chunks` | 1 | The tokenizer of the model failed on every document. | Check the model directory and the versions. |
+| `failed: maintenance interrupted` or `failed: maintenance failed: ...` | 1 | The rows are in, but the output table was not indexed or cleaned up. | Run the same build again: it embeds nothing new and maintains the table. |
 
 Do not run `export` while a build, an import or a drop changes the same
 directory.
@@ -533,6 +587,13 @@ vectors again**). The status page shows `cache.state`:
 | `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. A small trial of fewer than eight documents may stay here: that is not a failure. |
 | `active` | Hits are used. |
 | `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
+
+The share of texts the cache had is about
+`(used + checked) / (used + checked + missed)` (all since the process
+started). For documents that did not change since the copy was taken, it
+should be close to 1. Close to 0 means the build cut the texts differently
+from the site: compare the versions of the build's environment with the
+site's (see the copy's step 2).
 
 A row that is not a vector (empty, a missing or non-numeric element, not
 finite) is embedded instead and counted under `rejected`; an import leaves
