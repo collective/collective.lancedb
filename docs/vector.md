@@ -418,9 +418,11 @@ documents are embedded as when turning it on. A process that cannot embed
 names the reason.
 
 Follow it with `vector.chunks`, as the first embedding (see above):
-`worker.rows_written` counts the rows of the documents table only and stays
-where it was while the vectors are built again. It is done when
-`vector.state` is `ready` and `vector.pending` is 0.
+`worker.rows_written` counts the rows of the documents table only, so the
+embedding does not raise it (saves of other documents still do). It is
+done when `vector.state` is `ready` and `vector.pending` is 0; when
+`vector.failed` is above zero then, some documents are left over: fix the
+cause (`vector.last_error`) and press **Retry failed embeddings**.
 
 Turning vector search off keeps the table and the record: turned on
 again, it embeds the documents that waited, without starting over.
