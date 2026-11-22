@@ -391,7 +391,7 @@ again, it embeds the documents that waited, without starting over.
   those of their last embedding, and every result still goes through the
   catalog's check. A document whose permissions change before it is
   embedded again leaves the vector results until it is. The comparison
-  itself reads every document: for 60,000 documents that is about 120
+  itself reads every document: for 50,000 documents that is about 100
   rounds of the worker (500 documents each). How long a round takes was
   not measured; measure it when vector search is first set up.
 - **A rebuild of the documents table** (see
