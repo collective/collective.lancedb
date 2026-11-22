@@ -150,12 +150,14 @@ def test_a_conflict_alone_keeps_the_lease_and_goes_on(
     world.sites.after = conflicting_with(world, None)
     worker = world.worker()
     world.save("/a", "u1")
+    world.save("/b", "u2")
     worker.tick()
     status = worker.status()
     assert status.after_commit_conflicts == 1
     assert status.keepalive_exceeded == 0
     assert status.holds_lease is True
-    assert worker._halted is False
+    # The tick goes on: the next site is written.
+    assert set(world.rows("/b", "u2")) == {"u2"}
 
 
 def test_a_conflict_after_an_exceeded_keepalive_still_stops_the_tick(
@@ -166,11 +168,13 @@ def test_a_conflict_after_an_exceeded_keepalive_still_stops_the_tick(
     world.sites.after = conflicting_with(world, "exceeded")
     worker = world.worker()
     world.save("/a", "u1")
+    world.save("/b", "u2")
     worker.tick()
     status = worker.status()
     assert status.after_commit_conflicts == 1
     assert status.keepalive_exceeded == 1
-    assert worker._halted is True
+    # The tick writes nothing more: the next site waits.
+    assert world.rows("/b", "u2") == {}
 
 
 def test_a_conflict_after_a_lost_lease_gives_the_lease_up(
@@ -179,10 +183,11 @@ def test_a_conflict_after_a_lost_lease_gives_the_lease_up(
     world.sites.after = conflicting_with(world, "lost")
     worker = world.worker()
     world.save("/a", "u1")
+    world.save("/b", "u2")
     worker.tick()
     assert worker.status().after_commit_conflicts == 1
     assert worker.status().holds_lease is False
-    assert worker._halted is True
+    assert world.rows("/b", "u2") == {}
 
 
 def test_an_error_after_a_lost_lease_gives_the_lease_up(
