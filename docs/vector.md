@@ -306,6 +306,7 @@ is never loaded by the page):
 | `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search or of the authorization) counts in neither. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
 | `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. The worker's log names them. |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
+| `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table, the `fingerprint` hash of the model, `used` (hits whose vector was used), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |
 
 Warnings about this host and its settings are shown only while vector
 search is on, so a site that searches by keyword only shows none:
@@ -377,6 +378,152 @@ names the reason.
 
 Turning vector search off keeps the table and the record: turned on
 again, it embeds the documents that waited, without starting over.
+
+## The vector cache
+
+Embedding every document takes long on a large site. The vector cache
+lets the vectors be made elsewhere, on another machine, from a copy of
+the site's LanceDB directory, and brought to the site. It also prepares a
+site for a step that embeds every document again (**Index every document
+again**, **Go back to the previous table**, **Build the vectors again**).
+
+A cache table maps the sha256 of a chunk's text to the vector of that
+text. There is one per model fingerprint (the model, its revision, its
+prefix, pooling, file, dimension and token limit) in the LanceDB
+directory, shared by the sites of the directory. Before the worker gives
+the texts of a round to the model, it looks them up there and embeds only
+the texts it does not find. Documents keep their own permissions, dates
+and versions: the cache only gives vectors.
+
+Only two explicit steps put rows into the table: **build** and
+**import**. The worker never adds its own vectors. A text that changed
+after the cache was made is not found and is embedded as before; so is a
+document whose body is extracted differently since.
+
+### Making a cache from a copy
+
+The copy needs neither the ZODB nor a running site, only the LanceDB
+directory and the model directory:
+
+1. Copy the site's LanceDB directory while the writer is stopped, or from
+   a file system snapshot. A directory copied file by file while it is
+   written to can lack files.
+2. Copy the site's model directory (`FASTEMBED_CACHE_PATH`), so that the
+   revision is the same. Use the same version of this package, of LanceDB
+   and of the embedding library as the site.
+3. Make a small cache first and check it on the site (below), then all of
+   it:
+
+   ```shell
+   FASTEMBED_CACHE_PATH=/path/to/models \
+   COLLECTIVE_LANCEDB_EMBEDDING_THREADS=4 \
+   python -m collective.lancedb.vector.cache build /path/to/copy /path/to/cache [--limit 100]
+   python -m collective.lancedb.vector.cache export /path/to/cache cache.parquet
+   ```
+
+`build` reads every documents table of the copy (`--table NAME` reads only
+the ones named), cuts the bodies as the worker does and embeds what the
+output does not have yet: stopped and started again, it goes on where it
+was; run on a newer copy, it embeds only the new texts. It opens the copy
+read-only and reads neither `COLLECTIVE_LANCEDB_URI` nor
+`COLLECTIVE_LANCEDB_ROLE`. The output must be a new directory or one that
+holds cache tables only. An output made with other versions of the
+libraries is refused: build into a new directory after changing them.
+`--model ID` names the model when the site does not use the default; the
+fingerprint hash it prints must be the one the site's status page shows.
+The package (and so Plone) must be installed, but no site runs.
+
+Do not run `export` while a build, an import or a drop changes the same
+directory.
+
+### Bringing it to the site
+
+Carry the file by a path you trust. Then, with the writer stopped:
+
+```shell
+COLLECTIVE_LANCEDB_ROLE=writer bin/zconsole debug etc/zope.conf
+>>> from collective.lancedb.vector.cache_tools import import_file
+>>> import_file(app, "/path/to/cache.parquet")
+```
+
+Pass `model_id="..."` when the site does not use the default model.
+`import_file` runs only in a process with the role `writer` (scripts
+otherwise use `none`), only on the directory recorded in the ZODB (import
+after the add-on is installed and the writer ran once), and takes the
+writer lease for the time it runs: `writer_running` means another process
+holds the lease. Right after a writer was killed its lease lasts up to 60
+seconds; wait and try again. Not getting `writer_running` does not prove
+that the writer is stopped: a writer that has not served a request yet
+holds no lease. On a network file system, follow the rules of
+[zeo.md](zeo.md#where-the-writer-runs): this process counts as a writer,
+start it after the writer stopped and start the writer after it ended.
+
+A file made by another model, revision or prefix is refused
+(`fingerprint_mismatch`); rows that are not a key and a vector are left
+out and counted. When the import stopped (`stopped`, its lease could not
+be kept), run it again with the same file: rows already there are left
+alone, and the step that indexes them runs at the end.
+
+Start the writer and let it embed (turn vector search on, or **Build the
+vectors again**). The status page shows `cache.state`:
+
+| State | Meaning |
+|---|---|
+| `absent` | No cache table for this model's fingerprint. Compare the fingerprint hash with the one `build` printed. |
+| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. A small trial of fewer than eight documents may stay here: that is not a failure. |
+| `active` | Hits are used. |
+| `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
+
+A row that is not a vector (empty, not finite) is embedded instead and
+counted under `rejected`.
+
+### Before a step that embeds every document again
+
+These steps embed every document again, also those whose text did not
+change. To spare the site that work, make a cache from a copy of the site
+as it is now and import it first. The first cache embeds every text on
+the other machine; keep its output directory, and the next build there
+embeds only the texts that changed.
+
+### Size, and removing a cache
+
+A row takes about `64 + 4 x dimension` bytes: 1,600 bytes with the
+default model (about 1,616 bytes per row on disk in a synthetic run, once
+old versions were removed). That is about the size of the vectors of the
+chunks table again; the vectors of the directory take about twice the
+space. Texts of documents that were deleted or changed stay in the table,
+so it grows with every newer cache imported. While a cache is imported
+and compacted, old and new files lie side by side for a while: leave room
+for the table's size once more. The status page's `cache.rows` times the
+row size gives an estimate; it says nothing about the files of old
+versions. Old versions go after the retention of the maintenance, as for
+the other tables.
+
+To start afresh, or to remove a table that was refused, stop the writer
+and drop it, then import again:
+
+```shell
+>>> from collective.lancedb.vector.cache_tools import drop
+>>> drop(app)                 # the table of the site's model (model_id=...)
+>>> drop(app, name="vector_cache__...")   # another fingerprint's table
+```
+
+After the model's files changed (a new revision), only **Build the
+vectors again** makes the vectors of the chunks table those of the new
+revision. The cache table of the old revision is no longer looked up;
+drop it. **Delete tables no longer used** does not remove cache tables.
+
+### Handling cache data
+
+Treat the cache table, an exported file and a copy of the directory like
+the site's text: vectors can be turned back into text that resembles the
+original (embedding inversion), and the keys, hashes of the texts, give
+away short or common texts. The cache holds no permissions; the texts of
+deleted documents stay in it until it is dropped. The cache table is part
+of backups of the directory. A cache whose rows were changed can change
+the ranking of results, never what a user may see: permissions come from
+the site's own rows. The sample check finds a cache of another model, not
+every wrong row.
 
 ## When the documents table changes
 
