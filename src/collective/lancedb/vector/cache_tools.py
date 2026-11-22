@@ -1,7 +1,7 @@
 """The explicit steps that put vectors into a cache table, or take them out.
 
     python -m collective.lancedb.vector.cache build SOURCE OUTPUT
-        [--table NAME]... [--model ID] [--limit DOCUMENTS]
+        [--table NAME]... [--model ID] [--limit DOCUMENTS] [--provider cpu|cuda]
     python -m collective.lancedb.vector.cache export DIRECTORY FILE [--table NAME]
 
 ``build`` reads the documents tables of a copy of a LanceDB directory,
@@ -12,6 +12,11 @@ ZODB, and it reads neither ``COLLECTIVE_LANCEDB_URI`` nor
 is opened read-only; OUTPUT must be a new directory or one that holds
 cache tables only. ``FASTEMBED_CACHE_PATH`` must name the model directory
 the production site uses, so that the revision is the same.
+
+``--provider cuda`` embeds on the GPU. This is the only place that may:
+a Plone process always embeds on the CPU. The model must get the GPU, or
+the build stops, since ONNX Runtime would fall back to the CPU with no
+more than a warning.
 
 ``export`` writes a cache table to a parquet file, with its fingerprint.
 
@@ -351,7 +356,8 @@ def build(
             file=out,
         )
         return 1
-    provider = FastEmbedProvider(spec, threads=threads, allow_download=False)
+    gpu = argv_options.provider == "cuda"
+    provider = FastEmbedProvider(spec, threads=threads, allow_download=False, gpu=gpu)
     try:
         provider.preload()
     except EmbeddingUnavailable as exc:
@@ -367,7 +373,7 @@ def build(
             EmbeddedBackend(output_path),
             provider,
             spec,
-            provider_name="cpu",
+            provider_name=argv_options.provider,
             tables=argv_options.table or (),
             limit=argv_options.limit,
         )
@@ -702,6 +708,13 @@ def _parser() -> argparse.ArgumentParser:
     making.add_argument("--table", action="append")
     making.add_argument("--model", default=DEFAULT_MODEL)
     making.add_argument("--limit", type=int)
+    making.add_argument(
+        "--provider",
+        choices=["cpu", "cuda"],
+        default="cpu",
+        help="cuda: embed on the GPU (ONNX Runtime's GPU build installed in "
+        "this environment; refused when the model does not get the GPU)",
+    )
     writing = steps.add_parser("export", help="write a cache table to a parquet file")
     writing.add_argument("directory")
     writing.add_argument("file")

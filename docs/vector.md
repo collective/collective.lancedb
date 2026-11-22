@@ -421,6 +421,17 @@ directory and the model directory:
    python -m collective.lancedb.vector.cache export /path/to/cache cache.parquet
    ```
 
+With ONNX Runtime's GPU build, `--provider cuda` embeds on the GPU. Install
+it in an environment of its own for the build, after
+`collective.lancedb[vector]`: `pip install "onnxruntime-gpu[cuda,cudnn]"`
+(its files take the place of the CPU build's; never install it where the
+site runs). The build stops when the model does not get the GPU, since ONNX
+Runtime would otherwise fall back to the CPU with only a warning; it prints
+the provider it used. A site's own processes always embed on the CPU. In
+a synthetic run, the vectors of the GPU and of the CPU differed by a cosine
+distance of less than 2e-7, far below what the site's sample check accepts
+(1e-4).
+
 `build` reads every documents table of the copy (`--table NAME` reads only
 the ones named), cuts the bodies as the worker does and embeds what the
 output does not have yet: stopped and started again, it goes on where it

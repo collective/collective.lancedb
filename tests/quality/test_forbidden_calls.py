@@ -114,6 +114,12 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.vector.vectorize",
         "collective.lancedb.vector.cache_tools",
     },
+    # The GPU is for the cache build outside Plone; a site's processes embed
+    # on the CPU.
+    "gpu": {
+        "collective.lancedb.embedding.provider",
+        "collective.lancedb.vector.cache_tools",
+    },
     # Keeping no old version is only for a table nobody reads yet (a table
     # being rebuilt, the output of a cache build).
     "allow_zero_retention": {
