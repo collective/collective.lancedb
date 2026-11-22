@@ -34,8 +34,12 @@ def cache_width(schema: pa.Schema) -> int | None:
     return int(vector.list_size)
 
 
+def is_cache_key(key: object) -> bool:
+    return isinstance(key, str) and CACHE_KEY_RE.fullmatch(key) is not None
+
+
 def require_cache_key(key: object) -> str:
-    if not isinstance(key, str) or CACHE_KEY_RE.fullmatch(key) is None:
+    if not isinstance(key, str) or not is_cache_key(key):
         raise ValueError("a cache key is 64 lower-case hex digits")
     return key
 
