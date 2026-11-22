@@ -114,7 +114,8 @@ def test_install_creates_structure_before_first_write() -> None:
 
 
 def test_first_key_delete_conflicts_with_a_concurrent_add(file_db: Any) -> None:
-    """The BTrees property form d works around (recorded, not required)."""
+    """The BTrees property the queue works around by leaving the removal of
+    keys to the sweep (recorded, not required)."""
     from BTrees.OOBTree import OOBTree
 
     setup = open_conn(file_db)

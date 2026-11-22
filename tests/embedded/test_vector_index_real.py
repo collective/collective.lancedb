@@ -364,6 +364,11 @@ def test_the_index_meets_the_quality_criteria(
 ) -> None:
     # Near the threshold, as a site that just reached it; the vectors of the
     # model's dimension. The product's path: the fixed number of candidates.
+    # At this size the index has fewer partitions than the search probes at
+    # least, so every partition is searched and nothing is approximated
+    # beyond the quantization, which the refine step undoes: this guards the
+    # route (the index used, the candidates, the stored distances, the
+    # ACL), not the quality of an approximated answer.
     big = Table(tmp_path / "db", 3_200, dim=384, chunks=20, seed=11)
     assert 30_000 <= big.backend.count_chunks(CHUNKS) < 40_000
     queries = [big.query() for _ in range(10)]
