@@ -377,7 +377,7 @@ def _lance_items(c: _Collector) -> None:
     c.item("unindexed_rows", lambda: backend.unindexed_rows(active))
 
     def read_segments() -> object:
-        segments = backend.index_segments(active)  # type: ignore[attr-defined]
+        segments = backend.index_segments(active)
         if any(count > SEGMENTS_HIGH for count in segments.values()):
             c.warn("segments_high")
         return dict(segments)

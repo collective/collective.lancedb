@@ -73,6 +73,7 @@ def test_reads_match_the_writable_backend(harness: Any) -> None:
     )
     assert reader.count_rows(table) == backend.count_rows(table)
     assert reader.unindexed_rows(table) == backend.unindexed_rows(table)
+    assert reader.index_segments(table) == backend.index_segments(table)
     assert reader.fragment_count(table) == backend.fragment_count(table)
     assert reader.find_duplicate_uids(table, limit=5) == backend.find_duplicate_uids(
         table, limit=5

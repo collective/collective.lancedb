@@ -17,6 +17,7 @@ It lists, for the process that served the page:
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
+| `index_segments` | For each index of the documents table in use, its number of segments. An optimization adds a segment for the rows it indexes and merges an index that has more than 8. |
 | `manifest` | The versions of the code that built the table, and which ones differ from the running code. |
 | `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
@@ -44,7 +45,7 @@ user names.
 | `writer_blocked` | The worker of this process does not write (`worker.blocked_reason`, or this site in `worker.site_blocked`). For `reset_target_is_previous`, press **Build the index again from empty** once more (see [Building the index again from empty](#building-the-index-again-from-empty)). |
 | `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |
-| `segments_high` | A full-text index has many segments; an optimization merges them. Not shown in this version: the segment counts cannot be read yet. |
+| `segments_high` | An index of the documents table has more than 50 segments (`index_segments`): optimizations do not run, or do not finish. Look at the last result next to **Optimize the table**, and press it. |
 | `fragments_high` | A table (the documents table, or the chunks table of vector search) has more fragments (`tables.fragments`) than its optimization usually leaves plus two rounds of the writes that start one. A guide, not a proof: an optimization may have been missed or may not finish. Look at the last result next to **Optimize the table**, and press it. |
 | `reader_stale` | This process reads an older version of the table than the writer published, for longer than the grace. Waiting a little longer (`catching_up`) is not a warning. |
 | `duplicates_found` | The last duplicate scan found uids with more than one row. |

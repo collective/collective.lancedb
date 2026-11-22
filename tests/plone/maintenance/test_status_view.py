@@ -311,6 +311,49 @@ def test_unreadable_fragments_do_not_break_the_page(
     assert "rows" not in report.unreadable
 
 
+@pytest.mark.parametrize(("count", "warned"), [(51, True), (50, False)])
+def test_index_segments_are_shown_and_many_are_warned(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, count: int, warned: bool
+) -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    active = manifest.active_table(site.portal)
+    backend.ensure_table(active)
+    report = _status_with(site, backend, tmp_path)
+    assert "index_segments" not in report.unreadable
+    assert report.values["index_segments"] == backend.index_segments(active)
+    assert "segments_high" not in report.warnings
+
+    def segments(table: Any) -> dict[str, int]:
+        return {"uid_idx": 1, "body_icu_idx": count}
+
+    monkeypatch.setattr(backend, "index_segments", segments)
+    report = _status_with(site, backend, tmp_path)
+    assert ("segments_high" in report.warnings) is warned
+
+
+def test_unreadable_index_segments_do_not_break_the_page(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.errors import BackendReadError
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    backend.ensure_table(manifest.active_table(site.portal))
+
+    def unreadable(table: Any) -> dict[str, int]:
+        raise BackendReadError(table)
+
+    monkeypatch.setattr(backend, "index_segments", unreadable)
+    report = _status_with(site, backend, tmp_path)
+    assert "index_segments" in report.unreadable
+    assert "rows" not in report.unreadable
+    assert "unindexed_rows" not in report.unreadable
+
+
 @pytest.mark.parametrize(("bound", "warned"), [(901, True), (900, False)])
 def test_retention_below_what_readers_need_is_warned(
     site: Site, monkeypatch: pytest.MonkeyPatch, bound: int, warned: bool
