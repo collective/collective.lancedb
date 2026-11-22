@@ -14,6 +14,7 @@ waits.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -54,9 +55,12 @@ from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import embed_blocker
+from collective.lancedb.vector.chunker import MAX_CHUNKS_PER_DOCUMENT
 from collective.lancedb.vector.chunker import split
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.state import state_of
+
+logger = logging.getLogger(__name__)
 
 #: Documents embedded in one tick.
 DOCS_PER_TICK = 8
@@ -367,6 +371,15 @@ def run_tick(
                     continue
                 state.embedded(document.uid)
                 state.count_truncated(1 if document.truncated else 0)
+                if document.truncated:
+                    # For the operator to find which document it was: the uid
+                    # only, never the text.
+                    logger.info(
+                        "document %s was cut at %d chunks; the remaining text "
+                        "was not embedded",
+                        document.uid,
+                        MAX_CHUNKS_PER_DOCUMENT,
+                    )
                 done += 1
         if orphans and keep.may_continue() and lease_ok():
             try:

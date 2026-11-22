@@ -13,7 +13,9 @@ with a **reason**. Searches never fall back to listing every document.
 
 Each process also counts the reasons it reported; the status page shows
 the counts (`reason_counts`, see [operations.md](operations.md)). The query
-text, uids and result counts are never logged with a reason.
+text, uids and result counts are never logged with a reason. This is about
+searches: the indexing worker logs the uid of a document it cuts at the
+chunk limit of vector search (see [vector.md](vector.md)).
 
 ## Reasons by kind
 
