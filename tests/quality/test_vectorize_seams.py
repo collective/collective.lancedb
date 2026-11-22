@@ -51,6 +51,7 @@ def test_request_rebuild_takes_what_the_session_passes() -> None:
 
 def test_preload_takes_what_the_runner_passes() -> None:
     bind("preload_if_enabled", "db")
+    bind("preload_if_enabled", "db", reader=True)
 
 
 def test_the_report_has_what_the_session_reads() -> None:

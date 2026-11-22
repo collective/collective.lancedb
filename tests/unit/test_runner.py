@@ -39,6 +39,7 @@ def clean(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner, "_worker", None)
     monkeypatch.setattr(runner, "_warned_fork", False)
     monkeypatch.setattr(runner, "_warned_pair", False)
+    monkeypatch.setattr(runner, "_reader_preloaded", False)
     StubWorker.started = StubWorker.stopped = 0
 
 
