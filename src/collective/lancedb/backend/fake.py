@@ -563,6 +563,10 @@ class FakeBackend:
             offset=offset,
         )
 
+    def first_site_id(self, table: TableName) -> str | None:
+        rows = self._table(table).rows
+        return str(rows[0]["site_id"]) if rows else None
+
     # -- vector cache ---------------------------------------------------------
 
     def _cache(self, table: TableName) -> tuple[_Table, int]:

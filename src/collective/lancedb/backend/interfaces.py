@@ -184,6 +184,13 @@ class LanceBackend(Protocol):
         """
         ...
 
+    def first_site_id(self, table: TableName) -> str | None:
+        """The site id of some row of a documents table; None when it has
+        none. A documents table holds the rows of one site (its name is
+        made from the site id), so this finds whose rows a table holds
+        without the ZODB."""
+        ...
+
     def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
         """(uid, generation) of every live document of ``site_id``, in uid
         order: what a copy of the table must hold. No text."""
