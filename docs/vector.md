@@ -113,10 +113,33 @@ See also [configuration.md](configuration.md).
 While the first embedding runs, the worker spends part of each round on
 it, so saved documents can take longer to reach keyword search too.
 
+To follow the first embedding, read `vector.chunks` on the status page
+twice, some tens of minutes apart: the later value minus the earlier one,
+divided by the time between them, is the rate in that stretch. It counts the rows of
+the chunks table, not the work done, and grows only while new chunks are
+written; when it does not grow, it gives no finishing time. Each document
+makes its own chunks (an empty text none, a short one one, a long one at
+most 256), so the total follows from how long the documents are, not from
+their total length divided by a chunk size. The rate depends on
+`COLLECTIVE_LANCEDB_EMBEDDING_THREADS`, the CPU cores, the writes to the
+table and the size of the data, and can change along the way.
+`vector.cursor` only says whether a saved position exists (it can be false
+right after a pass starts): read it with `vector.state` and
+`vector.scanning`.
+
+Restarting the writer's process does not lose the progress: the state of
+the embedding and how far it got are kept in the site's database,
+committed each round, and the next writer continues from the last
+committed point. Work of the round under way may be checked or done
+again. A pass over every document after the table changed, or **Build the
+vectors again**, starts from the first document; a restart does not.
+
 A document is split into chunks of sentences that fit the model's token
-limit; at most 256 chunks of a document are embedded. The status page
-counts the documents cut that way (`vector.truncated_docs`); the end of
-such a document is not found by vector search. The worker logs each
+limit; at most 256 chunks of a document are embedded. With the default
+model a chunk has at most 507 tokens, so the 256 chunks of a document hold
+at most about 130,000 tokens; how many characters that is depends on the
+language and the text. The status page counts the documents cut that way
+(`vector.truncated_docs`); the rest of such a document is not embedded. The worker logs each
 document cut that way, with its uid, at level info, each time it is
 embedded (and again if the write is retried): a history, not the list of
 documents cut at present.

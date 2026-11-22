@@ -35,8 +35,14 @@ permission; the site's search page (`@@search`) does not need it.
 | `path.depth` | (none) | The depth below `path`, as in the catalog. |
 | `portal_type`, `review_state`, `Language`, `Subject` | (none) | Catalog filters; may be given more than once. |
 
+Coming from plone.restapi's `@search`: the text goes in `q`, not in
+`SearchableText`, and only the arguments of the table are accepted. The
+other arguments of `@search` (`SearchableText`, `sort_on`,
+`metadata_fields` and others) are refused with `400`.
+
 Any other argument is refused with `400`: sorting, dates and roles cannot
-be set by a request.
+be set by a request. The error names the refused
+arguments (not their values).
 
 ## Response
 
