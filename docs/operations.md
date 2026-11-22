@@ -188,6 +188,7 @@ table. The status page lists the tables under `tables`:
 | `previous` | The table that was current before the last switch, kept for **Go back to the previous table**. Empty when there is none. |
 | `build` | The table a rebuild is copying into. Empty when no rebuild is recorded. |
 | `unused` | This site's other tables on disk. Nothing reads or writes them; **Delete tables no longer used** removes them. |
+| `vector_caches` | The [vector cache](vector.md#the-vector-cache) tables of the directory, shared by its sites. **Delete tables no longer used** leaves them; they are removed with `drop`. |
 | `rollback_until` | The time of the last switch or rollback plus seven days. Shown for information only: nothing happens when it passes, and going back is still possible afterwards. |
 
 Tables are numbered. The first table has the name
