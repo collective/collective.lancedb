@@ -40,6 +40,10 @@ class StandIn:
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
         self.rescans: list[Any] = []
+        self.index_builds: list[Any] = []
+        self.index_answer = "created"
+        #: When a list, the calls of the steps are appended in order.
+        self.order: list[str] | None = None
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> Any:
         self.applied.append((site, batch, result))
@@ -59,6 +63,8 @@ class StandIn:
 
     def tick(self, site: Any, backend: Any, **kwargs: Any) -> VectorizeReport:
         self.ticks.append({"site": site, **kwargs})
+        if self.order is not None:
+            self.order.append("tick")
         if self.on_tick is not None:
             self.on_tick(site, backend, **kwargs)
         return self.report
@@ -72,6 +78,17 @@ class StandIn:
         self.rescans.append(site)
         return True
 
+    def build_vector_index(
+        self, site: Any, backend: Any, *, lease_ok: Any, keepalive: Any
+    ) -> str:
+        self.index_builds.append(site)
+        if self.order is not None:
+            self.order.append("build_vector_index")
+        # As the real module: the rebuild asked for first holds it back.
+        return "skipped_rebuilding" if self.rebuilds else self.index_answer
+
     def request_rebuild(self, site: Any) -> tuple[bool, str]:
         self.rebuilds.append(site)
+        if self.order is not None:
+            self.order.append("request_rebuild")
         return self.rebuild_answer

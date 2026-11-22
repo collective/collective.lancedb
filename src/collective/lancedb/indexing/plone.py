@@ -186,6 +186,10 @@ def extract_document(
     )
 
 
+#: The results of the action ``vector_index`` that made an index.
+_INDEX_MADE = frozenset({"created", "retrained"})
+
+
 @dataclass
 class PloneSession:
     """One site during one tick."""
@@ -404,6 +408,16 @@ class PloneSession:
             ok, detail = _vectorize().request_rebuild(self.site)
             self.record_result("vector_rebuild", ok=ok, detail=detail)
             did = True
+        if "vector_index" in requested:
+            # After the rebuild's first step: a rebuild asked for in the same
+            # tick holds the index back (no training on chunks to replace).
+            detail = _vectorize().build_vector_index(
+                self.site, backend, lease_ok=lease_ok, keepalive=keepalive
+            )
+            self.record_result("vector_index", ok=detail in _INDEX_MADE, detail=detail)
+            # A long step that cannot be stopped ran: the chunks table is not
+            # written after it in this pass; the next tick comes at once.
+            return AfterCommitResult(did=True)
         # Called while writes are held too: tick itself does nothing then.
         # Unlike the rebuild above, which must be called exactly then to
         # reach its switch, embedding has nothing to do while writes are

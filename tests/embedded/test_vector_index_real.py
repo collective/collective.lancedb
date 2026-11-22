@@ -97,6 +97,8 @@ class Table:
                         ),
                     )
                 )
+        # The table may have been made again since (an overwrite).
+        self.raw.checkout_latest()
         self.raw.add(pa.Table.from_pylist(rows, schema=self.raw.schema))
         self.backend.refresh(CHUNKS)
 
@@ -395,3 +397,18 @@ def test_the_index_meets_the_quality_criteria(
             assert min(measured) >= 0.90, (name, values)
         if name == "tiny":
             assert all(v == 1.0 for v in chunk if v is not None)
+
+
+def test_building_the_vectors_again_removes_the_index(table: Table) -> None:
+    # The chunks table is made again with its own indexes only: the search
+    # compares every row until the index is made again by hand.
+    table.backend.build_vector_index(CHUNKS)
+    table.backend.reset_chunks_table(CHUNKS, DIM)
+    assert table.backend.vector_index_state(CHUNKS) is None
+    table.add(10)
+    assert (
+        len(
+            table.backend.search_vector(CHUNKS, EVERYTHING, table.query(), limit=5).hits
+        )
+        == 5
+    )

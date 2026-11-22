@@ -49,6 +49,16 @@ def test_request_rebuild_takes_what_the_session_passes() -> None:
     bind("request_rebuild", "site")
 
 
+def test_build_vector_index_takes_what_the_session_passes() -> None:
+    bind(
+        "build_vector_index",
+        "site",
+        "backend",
+        lease_ok=lambda: True,
+        keepalive=lambda: None,
+    )
+
+
 def test_preload_takes_what_the_runner_passes() -> None:
     bind("preload_if_enabled", "db")
     bind("preload_if_enabled", "db", reader=True)

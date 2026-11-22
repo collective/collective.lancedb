@@ -328,3 +328,89 @@ def test_a_process_that_does_not_embed_ignores_the_cache(
     with config.use_settings(settings):
         shown = collect(site).values["vector"]["cache"]
     assert shown["state"] == "ignored"
+
+
+# -- the approximate index of the vectors ---------------------------------------------
+
+
+@pytest.fixture
+def chunks(monkeypatch: pytest.MonkeyPatch, site: Any) -> Any:
+    """A fake backend with the site's chunks table of three rows; the
+    threshold of the index is two rows."""
+    from collective.lancedb.backend import shared
+    from collective.lancedb.backend import vector_index
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.site import site_id_of
+
+    backend = FakeBackend()
+    table = chunks_table_name(site_id_of(site))
+    backend.ensure_table(documents_table_name(site_id_of(site)))
+    backend.ensure_chunks_table(table, 2)
+    # Only counted here.
+    backend._tables[table].rows.extend({"uid": "u", "chunk_index": n} for n in range(3))
+    monkeypatch.setattr(shared, "get_backend", lambda root: backend)
+    monkeypatch.setattr(vector_index, "MIN_ROWS", 2)
+    site._p_jar = type("Jar", (), {"root": lambda self: {}})()
+    return backend, table
+
+
+def ready_record(site: Any) -> Any:
+    record = ensure_record(site)
+    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
+    record.finish_building()
+    return record
+
+
+def test_an_index_is_due_on_a_ready_table_of_enough_rows(
+    site: Any, host: dict[str, Any], chunks: Any
+) -> None:
+    backend, table = chunks
+    ready_record(site)
+    shown = collect(site).values["vector"]
+    assert (shown["chunks"], shown["index"], shown["index_due"]) == (3, None, True)
+    # Made: shown as the table reports it, and no longer due.
+    backend.build_vector_index(table)
+    shown = collect(site).values["vector"]
+    assert shown["index_due"] is False
+    assert shown["index"] == {
+        "index_type": "IvfSq",
+        "distance": "cosine",
+        "segments": 1,
+        "indexed_rows": 3,
+        "unindexed_rows": 0,
+    }
+    # Not a warning: the page only says the action is due.
+    assert "index" not in " ".join(collect(site).warnings)
+
+
+def test_no_index_is_due_while_the_vectors_are_built(
+    site: Any, host: dict[str, Any], chunks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend import vector_index
+
+    record = ensure_record(site)
+    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
+    assert collect(site).values["vector"]["index_due"] is False
+    record.finish_building()
+    monkeypatch.setattr(vector_index, "MIN_ROWS", 4)
+    assert collect(site).values["vector"]["index_due"] is False
+
+
+def test_an_unreadable_index_is_said_and_the_count_still_shown(
+    site: Any, host: dict[str, Any], chunks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.vector_index import VectorIndexUnreadable
+
+    backend, _ = chunks
+    ready_record(site)
+
+    def unreadable(table: Any) -> Any:
+        raise VectorIndexUnreadable("no list")
+
+    monkeypatch.setattr(backend, "vector_index_state", unreadable)
+    collector = collect(site)
+    assert collector.unreadable == ["vector.index"]
+    assert collector.values["vector"]["chunks"] == 3
+    assert collector.values["vector"]["index_due"] is False

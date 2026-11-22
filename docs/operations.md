@@ -137,6 +137,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Adopt the directory** | Records the directory as the store, keeping its tables, when they are the right ones (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
 | **Build the vectors again** | Asks the worker to empty the chunks table of vector search and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
+| **Build the vector index** | Asks the worker to make the approximate index of the vectors of the chunks table, or to make it again (see [vector.md](vector.md)). Nothing is made below 30,000 chunks (`below_threshold`), nor while the vectors are built again (`skipped_rebuilding`). The worker writes nothing else while it runs: press it when few documents are edited. | yes |
 
 Next to each button, the page shows a request the worker has not taken
 yet, or the last result, in words; see

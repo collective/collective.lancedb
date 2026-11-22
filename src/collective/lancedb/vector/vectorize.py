@@ -55,6 +55,7 @@ from collective.lancedb.embedding.provider import fastembed_available
 from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.vector.availability import ABSENT
+from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import embed_blocker
 from collective.lancedb.vector.cache import CacheUse
 from collective.lancedb.vector.cache import cache_use
@@ -1181,6 +1182,50 @@ def request_rebuild(site: Any) -> tuple[bool, str]:
         return False, NO_RECORD
     enabled, _ = vector_settings(site)
     return schedule_rebuild(state, current_blocker(enabled))
+
+
+#: The action that makes the approximate index of the vectors, and the
+#: results it records besides those of ``backend.build_vector_index``.
+INDEX_ACTION = "vector_index"
+INDEX_VECTOR_OFF = "vector_off"
+INDEX_NO_CHUNKS = "no_chunks_table"
+INDEX_SKIPPED_REBUILDING = "skipped_rebuilding"
+INDEX_INTERRUPTED = "interrupted"
+
+
+def build_vector_index(
+    site: Any,
+    backend: LanceBackend,
+    *,
+    lease_ok: Callable[[], bool],
+    keepalive: Callable[[], AbstractContextManager[KeepAliveLike]],
+) -> str:
+    """The action ``vector_index`` for ``site``: make the chunks table's
+    approximate index, or make it again. Returns the result's word.
+
+    Not on chunks about to be replaced: neither while the vectors are
+    built again nor while writes are held. The call cannot be stopped
+    halfway; it runs while the lease is kept alive, and the worker writes
+    nothing more in that tick when the keepalive ended meanwhile.
+    """
+    from collective.lancedb.maintenance import manifest
+    from collective.lancedb.site import site_id_of
+
+    state = state_of(site)
+    enabled, _ = vector_settings(site)
+    if state is None or state.state == ABSENT or current_blocker(enabled) is not None:
+        return INDEX_VECTOR_OFF
+    # A rebuild asked for makes the state building at once, before the
+    # table is emptied.
+    if manifest.writes_held(site) is not None or state.state == BUILDING:
+        return INDEX_SKIPPED_REBUILDING
+    chunks = chunks_table_name(site_id_of(site))
+    if not backend.table_exists(chunks):
+        return INDEX_NO_CHUNKS
+    if not lease_ok():
+        return INDEX_INTERRUPTED
+    with keepalive():
+        return backend.build_vector_index(chunks)
 
 
 def retry_failed(site: Any) -> int:

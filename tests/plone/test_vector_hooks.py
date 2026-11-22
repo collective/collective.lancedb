@@ -321,3 +321,48 @@ def test_chunk_rows_after_apply_wrote_reach_maintenance(
         transaction.commit()
         rig.tick()
     assert chunks in maintained
+
+
+def test_vector_index_request_runs_and_records_once(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    ask(rig, "vector_index")
+    rig.tick()
+    assert len(vectorize.index_builds) == 1
+    result = result_of(rig, "vector_index")
+    assert (result["ok"], result["detail"]) == (True, "created")
+    rig.tick()
+    assert len(vectorize.index_builds) == 1  # taken once
+
+
+def test_a_vector_index_not_made_is_recorded_as_not_ok(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    vectorize.index_answer = "below_threshold"
+    ask(rig, "vector_index")
+    rig.tick()
+    result = result_of(rig, "vector_index")
+    assert (result["ok"], result["detail"]) == (False, "below_threshold")
+
+
+def test_the_rebuild_comes_first_and_no_embedding_follows_the_index(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    from collective.lancedb.maintenance import requests
+
+    vectorize.order = []
+    requests.request(rig.portal, "vector_index", now=time.time())
+    requests.request(rig.portal, "vector_rebuild", now=time.time())
+    transaction.commit()
+    rig.tick()
+    # Asked in the same tick: the rebuild is recorded first and holds the
+    # index back; nothing writes the chunks table after the index's step.
+    assert vectorize.order == ["request_rebuild", "build_vector_index"]
+    assert result_of(rig, "vector_index")["detail"] == "skipped_rebuilding"
+    assert result_of(rig, "vector_rebuild")["detail"] == "scheduled"
+    vectorize.order = []
+    rig.tick()
+    assert vectorize.order == ["tick"]
