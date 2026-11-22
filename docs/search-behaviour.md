@@ -77,8 +77,10 @@ again:
 | Its vectors are of an older text | The comparison of the vectors, asked at the end of each reconciliation pass and after a table is taken back ([vector.md](vector.md#when-the-documents-table-changes)) | Wait, or **Build the vectors again** |
 | Only its permissions changed while an older table was in use | Nothing by itself: its row keeps the older roles (nobody is shown what they may not see, but someone given access does not find it) | **Index every document again** |
 
-A permission change on the current table needs nothing of this: the
-catalog checks every result again at once (see [Delays](#delays)).
+A permission change on the current table needs nothing of this: access
+taken away hides a document at once, since the catalog checks every
+result again, and access given finds it once the worker has written its
+new roles (see [Delays](#delays)).
 
 ## What the body version does not cover
 
