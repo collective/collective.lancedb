@@ -27,6 +27,7 @@ from typing import TypeVar
 import pyarrow as pa
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.backend import vector_index
 from collective.lancedb.backend.cache import LOOKUP_SLICE
 from collective.lancedb.backend.cache import cache_width
 from collective.lancedb.backend.cache import distinct_rows
@@ -1214,6 +1215,20 @@ class EmbeddedBackend:
 
         return sorted({str(row["uid"]) for row in self._read(table, read)})
 
+    def vector_index_state(
+        self, table: TableName
+    ) -> vector_index.VectorIndexState | None:
+        return self._read(table, vector_index.vector_index_state)
+
+    def build_vector_index(self, table: TableName) -> str:
+        with self._write_lock:
+            handle = self._writer(table)
+            try:
+                return vector_index.build_vector_index(handle)
+            finally:
+                # Searches of this process use the index from now on.
+                self._swap(table)
+
     def count_chunks(self, table: TableName) -> int:
         self._dimension(self._handle(table), table)
         return self.count_rows(table)
@@ -1231,16 +1246,22 @@ class EmbeddedBackend:
         require_search_arguments(query, dimension, limit, offset)
         where = compile_chunk_predicate(predicate)
         vector = [float(value) for value in query]
-        # One more than the page, to say whether there is more. The rows are
-        # ordered here: lance orders by distance alone, and rows at the same
-        # distance must come in the same order every time.
-        wanted = offset + limit + 1
 
-        def read(handle: Any) -> list[tuple[float, Row]]:
-            rows: list[Row] = (
+        def read(handle: Any) -> tuple[vector_index.Route, list[tuple[float, Row]]]:
+            # The route is read from the handle the rows come from: a handle
+            # taken again after its files vanished decides it again.
+            route = vector_index.vector_route(handle, table)
+            # One more than the page, to say whether there is more. The rows
+            # are ordered here: lance orders by distance alone, and rows at
+            # the same distance must come in the same order every time.
+            wanted = vector_index.wanted_rows(route, limit=limit, offset=offset)
+            builder = (
                 handle.search(vector)
                 .distance_type(DISTANCE)
                 .where(where, prefilter=True)
+            )
+            rows: list[Row] = (
+                vector_index.apply_route(builder, route)
                 .select([*CHUNK_HIT_COLUMNS, "_distance"])
                 .limit(wanted)
                 .to_list()
@@ -1252,9 +1273,12 @@ class EmbeddedBackend:
                     # Never answered as distance 0, the best there is.
                     raise BackendError(f"search of {table} returned no distance")
                 scored.append((float(distance), row))
-            return scored
+            return route, scored
 
-        return vector_page(self._read(table, read), limit=limit, offset=offset)
+        route, scored = self._read(table, read)
+        if route is vector_index.Route.INDEX:
+            return vector_index.index_page(scored, limit=limit, offset=offset)
+        return vector_page(scored, limit=limit, offset=offset)
 
     def first_site_id(self, table: TableName) -> str | None:
         def read(handle: Any) -> str | None:

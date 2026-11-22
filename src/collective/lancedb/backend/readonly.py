@@ -112,6 +112,9 @@ class ReadOnlyBackend(EmbeddedBackend):
     def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
         raise ReadOnlyError("a reader does not create tables")
 
+    def build_vector_index(self, table: TableName) -> str:
+        raise ReadOnlyError("a reader does not make indexes")
+
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
         raise ReadOnlyError("a reader does not reset tables")
 

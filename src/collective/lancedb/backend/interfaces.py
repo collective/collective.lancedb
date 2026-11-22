@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from collective.lancedb.backend.records import UidPage
     from collective.lancedb.backend.records import VectorPage
     from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.backend.vector_index import VectorIndexState
     from collective.lancedb.security.current import CurrentVersions
     from collective.lancedb.text.ast import TextQuery
     from collective.lancedb.text.fulltext import FullTextResult
@@ -317,6 +318,18 @@ class LanceBackend(Protocol):
         """Number of rows of the chunks table."""
         ...
 
+    def vector_index_state(self, table: TableName) -> VectorIndexState | None:
+        """The chunks table's index of the vectors, or None without one.
+        ``VectorIndexUnreadable`` when its list of indexes cannot be read."""
+        ...
+
+    def build_vector_index(self, table: TableName) -> str:
+        """Make the chunks table's index of the vectors, or make it again.
+        Returns ``below_threshold``, ``created``, ``retrained``,
+        ``not_committed`` or the type name of the error the call raised
+        (the result is read from the table afterwards). Writers only."""
+        ...
+
     def search_vector(
         self,
         table: TableName,
@@ -328,10 +341,13 @@ class LanceBackend(Protocol):
     ) -> VectorPage:
         """The chunks nearest to ``query`` among those matching ``predicate``.
 
-        Cosine distance over every matching row (the filter is applied
-        first, and there is no approximate index), ordered by (distance,
-        uid, chunk_index). Follows the rules for search methods above. A
-        query of another dimension is a ``ValueError``.
+        Cosine distance over the matching rows (the filter is applied
+        first), ordered by (distance, uid, chunk_index). With the table's
+        approximate index (``backend.vector_index``) the candidates are
+        a fixed number of the nearest rows it finds; without it, or with
+        an index of another kind, every matching row is compared. Follows
+        the rules for search methods above. A query of another dimension
+        is a ``ValueError``.
         """
         ...
 
