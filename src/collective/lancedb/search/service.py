@@ -13,6 +13,7 @@ This is the only module that reads text from the backend.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -71,6 +72,14 @@ class SearchUnavailable(Exception):
 
 class InvalidRequest(ValueError):
     """An argument the service does not take."""
+
+
+class UnknownArguments(InvalidRequest):
+    """Arguments the service does not know, by name."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self.names = tuple(sorted(names))
+        super().__init__("unknown arguments")
 
 
 @dataclass(frozen=True)

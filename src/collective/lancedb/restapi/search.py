@@ -20,6 +20,7 @@ from collective.lancedb.search.service import SearchItem
 from collective.lancedb.search.service import SearchRequest
 from collective.lancedb.search.service import SearchService
 from collective.lancedb.search.service import SearchUnavailable
+from collective.lancedb.search.service import UnknownArguments
 
 FILTER_NAMES = ("portal_type", "review_state", "Language", "Subject")
 ACCEPTED = frozenset(
@@ -55,6 +56,9 @@ class LanceSearchGet(Service):
         try:
             search_request = self._search_request()
             result = SearchService(self._site()).search(search_request)
+        except UnknownArguments as exc:
+            response.setStatus(400)
+            return error_body(400, INVALID_REQUEST, refused=exc.names)
         except InvalidRequest:
             response.setStatus(400)
             return error_body(400, INVALID_REQUEST)
@@ -96,7 +100,7 @@ class LanceSearchGet(Service):
         form = self.request.form
         unknown = set(form) - ACCEPTED
         if unknown:
-            raise InvalidRequest("unknown arguments")
+            raise UnknownArguments(unknown)
         text = _one(form, "q")
         if not text:
             raise InvalidRequest("q is required")
