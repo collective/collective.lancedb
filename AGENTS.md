@@ -17,7 +17,8 @@ layer.
   hybrid search (extra `[vector]`, Plone 6.2 only), ZEO deployments with one
   writer.
 - Out of scope: image search, automatic tagging, fuzzy search, GPU
-  embedding, object storage, replacing ZCatalog as a whole.
+  embedding inside Plone processes (the offline vector cache build may use
+  a GPU), object storage, replacing ZCatalog as a whole.
 
 ## Commands
 
