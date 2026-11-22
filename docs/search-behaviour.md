@@ -61,6 +61,25 @@ never does.
   that someone may no longer see is hidden immediately; a document that
   someone may now see is found once the worker has written its new roles.
 
+## How a document comes back
+
+A search never uses a stored row of another text than the document's
+current one: such a document is out of the search, never found by its
+older text. It comes back once its text is written again. What writes it
+again:
+
+| What happened | What writes the text again | You |
+|---|---|---|
+| The document was edited | The worker's next round | Wait |
+| Its text could not be read (a failed job) | **Retry failed jobs** (the periodic reconciliation leaves failed jobs alone) | Press it once the cause is fixed |
+| An undo or a restored backup, a table taken back, a write lost when the writer stopped | The [periodic reconciliation](operations.md#periodic-reconciliation), a range of the catalog at a time | Wait, or **Index every document again** for all at once |
+| The writer found the table behind what it had published | A build of the whole index, which the writer starts | Wait |
+| Its vectors are of an older text | The comparison of the vectors, asked at the end of each reconciliation pass and after a table is taken back ([vector.md](vector.md#when-the-documents-table-changes)) | Wait, or **Build the vectors again** |
+| Only its permissions changed while an older table was in use | Nothing by itself: its row keeps the older roles (nobody is shown what they may not see, but someone given access does not find it) | **Index every document again** |
+
+A permission change on the current table needs nothing of this: the
+catalog checks every result again at once (see [Delays](#delays)).
+
 ## What the body version does not cover
 
 The body version is set when Plone reindexes a document's text. It cannot
