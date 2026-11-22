@@ -126,6 +126,8 @@ class World:
         self.embed_sizes: list[int] = []
         #: Run right after the n-th call to the model (from 1).
         self.after_call: dict[int, Any] = {}
+        #: The vector cache the tick looks up; None: no cache.
+        self.cache: Any = None
 
     # -- time and the lease -----------------------------------------------------
 
@@ -208,6 +210,7 @@ class World:
             contract=self.contract,
             epoch=self.epoch,
             provider=self.model,
+            cache=self.cache,
         )
 
     def tick(self) -> VectorizeReport:

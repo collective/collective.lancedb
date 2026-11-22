@@ -318,6 +318,7 @@ def _manifest_items(c: _Collector) -> None:
 
 def _lance_items(c: _Collector) -> None:
     from collective.lancedb.backend.schema import documents_table_seq
+    from collective.lancedb.backend.schema import is_cache_table_name
     from collective.lancedb.backend.shared import freshness_tracker
     from collective.lancedb.backend.shared import get_backend
     from collective.lancedb.site import site_id_of
@@ -353,7 +354,10 @@ def _lance_items(c: _Collector) -> None:
 
     def read_unused() -> object:
         site_id = site_id_of(c.site)
-        found = manifest.unused_tables(c.site, backend)
+        names = backend.list_tables()
+        # The vector caches of the directory: not this site's, not unused.
+        tables["vector_caches"] = [name for name in names if is_cache_table_name(name)]
+        found = manifest.unused_tables(c.site, backend, names=names)
         nothing_recorded = record is None or record.active == 0
         for name in found:
             seq = documents_table_seq(name, site_id)
@@ -534,6 +538,7 @@ def _vector_items(c: _Collector) -> None:
         "engine_failure": None,
         "model_revision": None,
         "model_cache_set": cache_set,
+        "cache": _vector_cache(c, model_id),
     }
     c.values["vector"] = shown
     answered, fallbacks = vector_service.site_search_counts()
@@ -609,6 +614,53 @@ def _vector_items(c: _Collector) -> None:
     if shown["backlog_stalled"]:
         c.warn("vector_backlog_stalled")
     _vector_chunks(c, shown)
+
+
+def _vector_cache(c: _Collector, model_id: str) -> dict[str, object]:
+    """The vector cache as this process uses it. Only the writer embeds,
+    so only the writer looks it up."""
+    from collective.lancedb.backend.schema import cache_table_name
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import current_settings
+    from collective.lancedb.vector.cache import IGNORED
+    from collective.lancedb.vector.cache import peek_cache_use
+
+    shown: dict[str, object] = {
+        "state": None,
+        "reason": None,
+        "rows": None,
+        "fingerprint": None,
+        "used": 0,
+        "checked": 0,
+        "missed": 0,
+        "rejected": 0,
+    }
+    try:
+        role = current_settings().role
+    except Exception:
+        c.unreadable.append("vector.cache")
+        return shown
+    if role is not Role.WRITER:
+        shown["state"] = IGNORED
+    else:
+        from collective.lancedb.backend.shared import peek_backend
+
+        use = peek_cache_use(peek_backend(), model_id)
+        if use is not None:
+            shown.update(use.shown())
+    tables = c.values.get("tables")
+    caches = tables.get("vector_caches") if isinstance(tables, Mapping) else None
+    own = shown.get("fingerprint")
+    shown["other_tables"] = (
+        None
+        if not isinstance(caches, list)
+        else sum(
+            1
+            for name in caches
+            if not (isinstance(own, str) and name == cache_table_name(own))
+        )
+    )
+    return shown
 
 
 def _vector_chunks(c: _Collector, shown: dict[str, object]) -> None:
