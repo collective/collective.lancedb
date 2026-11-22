@@ -413,7 +413,11 @@ the model (`model_mismatch`).
 It runs in two rounds of the worker. After the first, the result is
 `scheduled` and vector and hybrid searches answer `chunks_not_built`;
 after the second, the table is empty and the result is `done`. Then the
-documents are embedded as when turning it on. A process that cannot embed
+documents are embedded as when turning it on. Neither result says that
+the vectors are built: `scheduled` says the request was taken and `done`
+that the table was emptied. The build is done when `vector.state` is
+`ready` and `vector.pending` is 0 (look at `vector.failed` too, see
+below). A process that cannot embed
 (no extra, setting off, threads not set) does not run it; the result
 names the reason.
 
@@ -610,7 +614,9 @@ vectors again**). The status page shows `cache.state`:
 
 The share of texts the cache had is about
 `(used + checked) / (used + checked + missed)` (all since the process
-started); while nothing was counted, there is no share yet. For
+started); while nothing was counted, there is no share yet. The counts
+are this process's only and start again at 0 each time it starts: read
+the share before the writer is restarted or replaced. For
 documents that did not change since the copy was taken, it should be
 close to 1. A low share can mean that documents changed since the copy,
 that the cache covers part of the site only (`--limit`, another copy), or
