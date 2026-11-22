@@ -3,6 +3,7 @@ the document itself; None when that cannot be told."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -131,3 +132,25 @@ def test_a_conflict_goes_up(
         monkeypatch.setattr(view, "_check", conflict)
     with pytest.raises(ConflictError):
         may_view(brain)
+
+
+def test_a_failing_check_is_logged_by_its_type_only(
+    site: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Snippets that keep vanishing must have a visible cause; the object's
+    # path or title never goes to the log.
+    brain = brain_of(site, "open")
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("/plone/open secret")
+
+    monkeypatch.setattr(view, "_check", fail)
+    with caplog.at_level(logging.WARNING, logger=view.__name__):
+        assert may_view(brain) is None
+    records = [r for r in caplog.records if r.name == view.__name__]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    message = records[0].getMessage()
+    assert "RuntimeError" in message
+    assert "/plone/open" not in message and "secret" not in message
+    assert records[0].exc_info is None
