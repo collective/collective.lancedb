@@ -325,3 +325,24 @@ def test_the_worker_s_context_finds_the_process_cache_of_its_backend(
     use = peek_cache_use(world.backend, world.model.model_id)
     assert use is not None and use.state == "checking" and use.checked == 2
     forget_cache_uses()
+
+
+def test_only_failures_in_a_row_stop_the_lookups(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = make_cache(world, [])
+    world.ready()
+    activate(world, cache)
+    real = world.backend.lookup_cache
+    answers = iter([False, False, True, False, False, True])
+
+    def flaky(table: Any, keys: Any) -> Any:
+        if not next(answers):
+            raise BackendError("the cache table cannot be read")
+        return real(table, keys)
+
+    monkeypatch.setattr(world.backend, "lookup_cache", flaky)
+    for number in range(6):
+        world.write(world.doc(f"y{number}", body=body_of(1, f"y{number}")))
+        world.tick()
+    assert cache.state == "active"

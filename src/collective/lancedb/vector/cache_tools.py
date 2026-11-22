@@ -386,6 +386,9 @@ def build(
         print(f"failed: {type(exc).__name__}: {exc}", file=out)
         return 1
     _print_report(report, out)
+    if report.documents and report.unreadable_documents == report.documents:
+        print("failed: no document could be cut into chunks", file=out)
+        return 1
     return 0
 
 
@@ -500,6 +503,7 @@ class ImportReport:
 
 
 def file_fingerprint(path: Path) -> tuple[bytes, dict[str, Any]]:
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
     schema = pq.read_schema(str(path))
@@ -510,6 +514,16 @@ def file_fingerprint(path: Path) -> tuple[bytes, dict[str, Any]]:
     names = schema.names
     if names[:2] != ["text_sha256", "vector"]:
         raise CacheStepRefused("unreadable", "the file has other columns")
+    vector = schema.field("vector").type
+    dimension = fingerprint.get("dimension")
+    if (
+        not pa.types.is_fixed_size_list(vector)
+        or vector.list_size != dimension
+        or not pa.types.is_float32(vector.value_type)
+    ):
+        raise CacheStepRefused(
+            "unreadable", "the vectors of the file do not have the fingerprint's width"
+        )
     return bytes(raw), fingerprint
 
 
@@ -566,6 +580,7 @@ def run_import(
     else:
         backend.ensure_cache_table(table, dimension, raw)
     report = ImportReport(table=table, fingerprint=fingerprint_hash(fingerprint))
+    since_maintenance = 0
     for batch in file_rows(path):
         if not may_continue():
             report.stopped = True
@@ -578,17 +593,27 @@ def run_import(
         report.inserted += written.inserted
         report.present += written.present
         report.repeated += written.duplicates
+        since_maintenance += written.inserted
+        if since_maintenance >= ROWS_BETWEEN_MAINTENANCE and may_continue():
+            # As in a build: keys looked up among rows outside the index
+            # are slow.
+            backend.maintain(table, _site_policy())
+            since_maintenance = 0
     if not report.stopped and may_continue():
-        backend.maintain(
-            table, MaintenancePolicy(retention_seconds=RETENTION_DEFAULT_SECONDS)
-        )
+        backend.maintain(table, _site_policy())
     report.seconds = round(clock() - started, 1)
     return report
 
 
+def _site_policy() -> MaintenancePolicy:
+    # The default retention: only the writer reads a site's cache table.
+    return MaintenancePolicy(retention_seconds=RETENTION_DEFAULT_SECONDS)
+
+
 class _Writing:
     """The checks before a production step writes, and the lease while it
-    does: the role, the directory against the ZODB, then the lease."""
+    does: the role, the directory against the ZODB and the backend first;
+    the lease last (``take``), so that it is held only while writing."""
 
     def __init__(self, app: Any) -> None:
         from collective.lancedb.backend.shared import get_backend
@@ -607,7 +632,13 @@ class _Writing:
         report = check_store(self.db, settings)
         if report.check is not StoreCheck.OK:
             raise CacheStepRefused(report.check.value)
+        self.backend = get_backend(app._p_jar.root())
         self.owner = lease.new_writer_id()
+        self.held = False
+
+    def take(self) -> None:
+        from collective.lancedb.indexing import lease
+
         got = lease.acquire(self.db, self.owner, now=time.time(), ttl=_LEASE_TTL)
         if got is None:
             raise CacheStepRefused(
@@ -615,10 +646,10 @@ class _Writing:
                 "another process holds the writer lease; stop the writer and "
                 "wait for its lease to expire",
             )
+        self.held = True
         logger.info(
             "this process took the writer lease (previous holder: %s)", got.previous
         )
-        self.backend = get_backend(app._p_jar.root())
 
     def keepalive(self) -> Any:
         from collective.lancedb.indexing import lease
@@ -630,7 +661,9 @@ class _Writing:
     def release(self) -> None:
         from collective.lancedb.indexing import lease
 
-        lease.release(self.db, self.owner)
+        if self.held:
+            lease.release(self.db, self.owner)
+            self.held = False
         # The worker of this process, if any, looks for the tables again.
         forget_cache_uses()
 
@@ -667,8 +700,12 @@ def import_file(
     site's model (the default unless the site was set otherwise).
     """
     writing = _Writing(app)
+    # The model is loaded before the lease is taken: loading may take
+    # longer than the lease lasts.
+    current = _site_fingerprint(model_id)
+    file_fingerprint(Path(path))
+    writing.take()
     try:
-        current = _site_fingerprint(model_id)
         with writing.keepalive() as keep:
             return run_import(
                 writing.backend, Path(path), current, may_continue=keep.may_continue
@@ -683,13 +720,14 @@ def drop(app: Any, *, name: str | None = None, model_id: str = DEFAULT_MODEL) ->
     For ``zconsole``, with the same checks as ``import_file``.
     """
     writing = _Writing(app)
+    if name is None:
+        table = table_for(_site_fingerprint(model_id))
+    elif is_cache_table_name(name):
+        table = TableName(name)
+    else:
+        raise CacheStepRefused("not_a_cache_table", name)
+    writing.take()
     try:
-        if name is None:
-            table = table_for(_site_fingerprint(model_id))
-        elif is_cache_table_name(name):
-            table = TableName(name)
-        else:
-            raise CacheStepRefused("not_a_cache_table", name)
         writing.backend.drop_table(table)
         return table
     finally:

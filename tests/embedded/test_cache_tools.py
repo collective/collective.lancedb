@@ -499,3 +499,119 @@ def test_build_reads_no_site_settings(
         )
         or {}
     )
+
+
+def test_a_file_of_another_width_is_refused_before_a_table_is_made(
+    tmp_path: Path,
+) -> None:
+    raw = json.dumps(dict(current(), provider="cpu"), sort_keys=True).encode()
+    schema = pa.schema(
+        [
+            pa.field("text_sha256", pa.string()),
+            pa.field("vector", pa.list_(pa.float32(), DIMENSION + 1)),
+        ],
+        metadata={CACHE_METADATA_KEY: raw},
+    )
+    file = tmp_path / "wide.parquet"
+    pq.write_table(
+        pa.Table.from_arrays(
+            [
+                pa.array([text_key("a")]),
+                pa.FixedSizeListArray.from_arrays(
+                    pa.array([1.0] * (DIMENSION + 1), pa.float32()), DIMENSION + 1
+                ),
+            ],
+            schema=schema,
+        ),
+        str(file),
+    )
+    (tmp_path / "site").mkdir()
+    site = EmbeddedBackend(tmp_path / "site")
+    with pytest.raises(CacheStepRefused) as caught:
+        cache_tools.run_import(site, file, current())
+    assert caught.value.reason == "unreadable"
+    assert site.list_tables() == []
+
+
+def test_an_import_maintains_its_table_on_the_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = copy_with(
+        tmp_path / "copy",
+        "/site",
+        *(record("/site", f"u{n}", f"w{n} x{n} y{n} z{n}") for n in range(5)),
+    )
+    build(source, tmp_path / "out")
+    file = tmp_path / "cache.parquet"
+    cache_tools.run_export(ReadOnlyBackend(tmp_path / "out"), file)
+    (tmp_path / "site").mkdir()
+    site = EmbeddedBackend(tmp_path / "site")
+    runs: list[Any] = []
+    real = site.maintain
+
+    def counted(table: Any, policy: Any, **kwargs: Any) -> Any:
+        runs.append(policy.retention_seconds)
+        return real(table, policy, **kwargs)
+
+    monkeypatch.setattr(site, "maintain", counted)
+    monkeypatch.setattr(cache_tools, "ROWS_PER_READ", 1)
+    monkeypatch.setattr(cache_tools, "ROWS_BETWEEN_MAINTENANCE", 2)
+    report = cache_tools.run_import(site, file, current())
+    assert report.inserted == 5
+    # Twice on the way (after 2 and 4 rows) and once at the end, never with
+    # a retention of zero.
+    assert len(runs) == 3
+    assert all(seconds > 0 for seconds in runs)
+
+
+@pytest.mark.usefixtures("site_model")
+def test_drop_needs_the_lease_too(production: Any) -> None:
+    import time
+
+    app, _, _ = production
+    lease.acquire(app._p_jar.db(), "the-writer", now=time.time(), ttl=60)
+    with pytest.raises(CacheStepRefused) as caught:
+        cache_tools.drop(app)
+    assert caught.value.reason == "writer_running"
+
+
+def test_the_model_is_loaded_before_the_lease_is_taken(
+    production: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _, _ = production
+    held: list[Any] = []
+
+    def loading(model_id: str) -> dict[str, Any]:
+        held.append(lease.read(app._p_jar.db()))
+        return current()
+
+    monkeypatch.setattr(cache_tools, "_site_fingerprint", loading)
+    cache_tools.import_file(app, exported_file(tmp_path))
+    assert held == [None]
+    assert lease.read(app._p_jar.db()) is None
+
+
+def test_a_build_that_could_cut_no_document_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.embedding import provider as provider_module
+
+    copy = copy_with(tmp_path / "copy", "/site", record("/site", "a", BODY_A))
+
+    class Broken(FakeEmbeddingProvider):
+        def __init__(
+            self, spec: Any, *, threads: int, allow_download: bool, gpu: bool = False
+        ) -> None:
+            super().__init__(dimension=DIMENSION, max_tokens=6, prefix_tokens=2)
+
+        def offsets(self, text: str) -> list[tuple[int, int]]:
+            raise RuntimeError("the tokenizer is broken")
+
+    monkeypatch.setattr(provider_module, "FastEmbedProvider", Broken)
+    monkeypatch.setattr(provider_module, "fastembed_available", lambda: True)
+    monkeypatch.setattr(provider_module, "resolve_spec", lambda model_id: spec())
+    out = io.StringIO()
+    environ = {"FASTEMBED_CACHE_PATH": "x", "COLLECTIVE_LANCEDB_EMBEDDING_THREADS": "1"}
+    args = ["build", str(copy), str(tmp_path / "out")]
+    assert cache_tools.main(args, environ=environ, out=out) == 1
+    assert "unreadable_documents: 1" in out.getvalue()
