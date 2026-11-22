@@ -243,12 +243,23 @@ def test_400_names_at_most_ten_short_names(site: Site) -> None:
     browser = get(site, "q=kumquat&" + "&".join(f"{name}=1" for name in names))
     assert status(browser) == 400
     message = body(browser)["error"]["message"]
-    shown = message.split(": ", 1)[1].removesuffix(".").split(", ")
-    # Ten names, each cut with a mark, and a mark for the two left out.
-    assert len(shown) == 11
-    assert shown[-1] == "..."
-    assert all(len(name) == 53 and name.endswith("...") for name in shown[:10])
+    listed, left_out = message.split(": ", 1)[1].removesuffix(".").split(" and ")
+    shown = listed.split(", ")
+    # Ten names, each cut with a mark, and how many were left out.
+    assert len(shown) == 10
+    assert left_out == "2 more"
+    assert all(len(name) == 53 and name.endswith("...") for name in shown)
     assert "x" * 50 not in message
+
+
+def test_use_q_is_said_also_when_searchabletext_is_left_out(site: Site) -> None:
+    site.match("pub2")
+    # Upper case sorts first: SearchableText comes eleventh.
+    names = [f"A{n:02d}" for n in range(10)] + ["SearchableText"]
+    browser = get(site, "q=kumquat&" + "&".join(f"{name}=1" for name in names))
+    message = body(browser)["error"]["message"]
+    assert "SearchableText" not in message.split(": ", 1)[1].split(" and ")[0]
+    assert "use q" in message
 
 
 def test_400_with_odd_names_is_still_json(site: Site) -> None:

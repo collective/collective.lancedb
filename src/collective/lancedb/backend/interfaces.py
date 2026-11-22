@@ -140,8 +140,9 @@ class LanceBackend(Protocol):
 
     def index_segments(self, table: TableName) -> dict[str, int]:
         """Index name -> number of segments, for every index of the table.
-        An optimization adds a segment for the rows it indexes and merges
-        an index that has too many. An index whose statistics cannot be
+        An optimization usually adds a segment for the rows it indexes and
+        merges an index that has too many; LanceDB can change the count
+        while it writes too. An index whose statistics cannot be
         read is an error: no partial answer."""
         ...
 

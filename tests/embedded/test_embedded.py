@@ -316,3 +316,25 @@ def test_read_records_without_body_selects_no_text_column(tmp_path: Path) -> Non
     assert whole[0].title == "T"
     assert any(set(TEXT_COLUMNS) <= set(columns or ()) for columns in selected)
     backend.close()
+
+
+def test_index_segments_with_an_index_without_statistics_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+
+    backend = EmbeddedBackend(tmp_path / "lancedb")
+    table = documents_table_name("/sites/Plone")
+    backend.ensure_table(table)
+    handle = backend._handle(table)
+    real = handle.index_stats
+    lost = handle.list_indices()[1].name
+
+    def stats(name: str) -> Any:
+        return None if name == lost else real(name)
+
+    monkeypatch.setattr(handle, "index_stats", stats)
+    # No partial answer: the other indexes are not given without it.
+    with pytest.raises(BackendReadError):
+        backend.index_segments(table)
+    backend.close()

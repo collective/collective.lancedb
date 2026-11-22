@@ -95,7 +95,8 @@ def test_unindexed_rows_is_zero_after_maintain(harness: Any) -> None:
 
 def test_index_segments_has_every_index_of_a_new_table(harness: Any) -> None:
     segments = harness.backend.index_segments(harness.table)
-    assert len(segments) == len(INDEX_PLAN)
+    # The names shown on the status page: LanceDB's, which the fake copies.
+    assert set(segments) == {f"{spec.column}_idx" for spec in INDEX_PLAN}
     assert all(count >= 1 for count in segments.values())
 
 
