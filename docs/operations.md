@@ -383,21 +383,32 @@ also deletes the rows of documents deleted since the switch (the catalog
 no longer has them, and the final authorization never shows them). It is
 not required for safety; run it to be back to the current state soon.
 
-Until it reaches a document edited since the switch (or the
-reconciliation does), that document stays out of the search: its older
-text is never shown, and it is not found. The window is as long as the
-whole build, and grows with the number of documents, not with the
-number edited. To estimate it, read `outbox.build.done` twice some
-minutes apart while it runs: the documents per second between the two,
-divided into the documents of the site, give the time of the whole
-build. Meanwhile:
+A document edited since the switch stays out of the search until its
+row is written again and the readers have the new version: its older
+text is never shown, and it is not found. What writes it is the whole
+build when its cursor reaches the document, a job already waiting for
+it, or a job the reconciliation queued for it (the reconciliation only
+queues the job, and it does not run while a whole build runs without an
+error). Documents the build reaches early come back early, later ones
+later, and waiting jobs or failures change the order. The build's time
+is neither the wait of each document nor a bound on it; it grows with
+the documents of the site, not with the number edited.
+
+To estimate the build's time, read `outbox.build.done` twice some
+minutes apart while it runs. It counts the documents the cursor passed,
+not those written: the documents per second between the two readings,
+divided into the documents of the site, are a rough time only while
+nothing fails or stops. When `done` does not grow, there is no estimate.
+Meanwhile:
 
 - `outbox.build` shows the build while it runs (`done`, `failed`,
-  `error`) and is empty once it ended;
-- then, with vector search on, `vector.pending` holds the documents the
-  build wrote, which go through the vector queue again (see
-  [vector.md](vector.md#when-the-documents-table-changes)); vector and
-  hybrid searches answer from the chunks already there meanwhile.
+  `error`) and is empty once it ended; look at `outbox.dead` too;
+- with vector search on, each document the build writes goes through
+  the vector queue again as it is written (`vector.pending`, see
+  [vector.md](vector.md#when-the-documents-table-changes)); when the
+  build ended, look at what is left in `vector.pending` and
+  `vector.failed`. Vector and hybrid searches answer from the chunks
+  already there meanwhile, through the same checks as every result.
 
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or
