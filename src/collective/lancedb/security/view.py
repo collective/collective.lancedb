@@ -10,10 +10,13 @@ check runs on it with the request's own security manager.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from AccessControl import getSecurityManager
 from ZODB.POSException import ConflictError
+
+logger = logging.getLogger(__name__)
 
 VIEW = "View"
 
@@ -33,7 +36,13 @@ def may_view(brain: Any) -> bool | None:
         return _check(obj)
     except ConflictError:
         raise
-    except Exception:
+    except Exception as exc:
+        # The type only: a message may carry paths or titles. Every snippet
+        # is missing while this repeats, so its cause must show.
+        logger.warning(
+            "whether a document may be viewed could not be checked (%s)",
+            type(exc).__name__,
+        )
         return None
 
 
