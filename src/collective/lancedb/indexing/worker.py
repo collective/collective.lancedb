@@ -1,11 +1,22 @@
 """The worker: the one thread that writes to LanceDB.
 
 It runs in processes with the role ``writer`` and writes only while it
-holds the lease. Each tick handles every site, one ZODB transaction per
-site: claim work from the outbox, read the objects as they are now, write
-to LanceDB once, complete the work, publish the version, commit. The
-LanceDB write is not part of the transaction; when the commit fails, the
-outbox is as it was and the next tick writes the same generations again.
+holds the lease. Each tick handles every site, each step in a ZODB
+transaction of its own, so that a conflict undoes that step only:
+
+1. after taking the lease, once per site: the recovery checks;
+2. the tick: take the administrator's requests, claim work from the
+   outbox, read the objects as they are now, write to LanceDB once,
+   complete the work, publish the version, commit (a table to make again
+   is made in a tick of its own);
+3. the sweep of finished keys, and one range of the reconciliation;
+4. the session's own work (``after_commit``): the requests taken in the
+   tick, the steps of a rebuild, embedding;
+5. maintenance of one table, then publishing its version.
+
+The LanceDB writes are not part of the transactions; when a commit fails,
+the outbox is as it was and the next tick writes the same generations
+again.
 
 The worker keeps no backend: it asks ``backend_for(root)`` on every tick,
 so that the directory it checked before taking the lease is the one it
@@ -706,6 +717,10 @@ class IndexWorker:
         return True
 
     def _tick_site(self, connection: Any, manager: Any, site_id: str) -> bool:
+        """One site's steps 2 to 5 (see the module): the tick's commit comes
+        first, and the steps after it run only once it committed. The
+        requests are taken in the tick's transaction, so that an action
+        that runs long after it is taken once."""
         settings = self.worker_settings
         counters = self._counters
         limit = counters.site_batch.get(site_id, settings.batch_limit)
