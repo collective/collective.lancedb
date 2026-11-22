@@ -66,9 +66,9 @@ def error_body(
                 else name[:REFUSED_NAME_LENGTH] + "..."
                 for name in refused[:REFUSED_NAMES]
             ]
-            if len(refused) > REFUSED_NAMES:
-                shown.append("...")
             names = ", ".join(shown)
+            if len(refused) > REFUSED_NAMES:
+                names += f" and {len(refused) - REFUSED_NAMES} more"
             hint = "; use q for the text" if "SearchableText" in refused else ""
             message = f"{message} Not accepted: {names}{hint}."
     return {"error": {"type": error_type, "message": message, "reason": reason}}

@@ -17,7 +17,7 @@ It lists, for the process that served the page:
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
-| `index_segments` | For each index of the documents table in use, its number of segments. An optimization adds a segment for the rows it indexes and merges an index that has more than 8. |
+| `index_segments` | For each index of the documents table in use, its number of segments. An optimization usually adds a segment for the rows it indexes, and merges an index that has more than 8; LanceDB can also change the count while it writes. |
 | `manifest` | The versions of the code that built the table, and which ones differ from the running code. |
 | `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
@@ -30,9 +30,11 @@ user names.
 
 ### What to watch
 
-The items to look at first, and what to do. The counts are totals since
-the process started: a count above zero is not a fault by itself; read
-how it grows together with the present state.
+The items to look at first, and what to do. `reason_counts`,
+`vector.site_search_fallbacks` (both since the process started) and
+`vector.truncated_docs` (kept with the site) are running totals: a count
+above zero is not a fault by itself; read how it grows together with the
+present state. The other items show the present state.
 
 | Look at | When | Then |
 |---|---|---|

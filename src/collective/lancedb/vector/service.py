@@ -63,6 +63,7 @@ logger = logging.getLogger(__name__)
 #: the keyword ranking by reason. Counted where the index asks for the
 #: ranking, so they count the index's work, not pages served.
 _site_search_lock = threading.Lock()
+#: A list so that it can be changed in place without ``global``.
 _site_search_answered = [0]
 _site_search_fallbacks: dict[str, int] = {}
 
