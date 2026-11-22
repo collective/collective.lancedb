@@ -539,6 +539,8 @@ def _vector_items(c: _Collector) -> None:
         "model_revision": None,
         "model_cache_set": cache_set,
         "cache": _vector_cache(c, model_id),
+        "index": None,
+        "index_due": False,
     }
     c.values["vector"] = shown
     answered, fallbacks = vector_service.site_search_counts()
@@ -677,7 +679,35 @@ def _vector_chunks(c: _Collector, shown: dict[str, object]) -> None:
         except TableMissing:
             # Made the first time vector search runs.
             shown["chunks"] = 0
+            return
     except ConflictError:
         raise
     except Exception:
         c.unreadable.append("vector.chunks")
+        return
+    _vector_index(c, shown, backend, table)
+
+
+def _vector_index(
+    c: _Collector, shown: dict[str, object], backend: Any, table: Any
+) -> None:
+    """The approximate index of the vectors, and whether the action that
+    makes it is due: no index, a ready table, enough rows. Not a warning;
+    after Build the vectors again, the index is made again by hand."""
+    from collective.lancedb.backend import vector_index
+
+    try:
+        found = backend.vector_index_state(table)
+    except ConflictError:
+        raise
+    except Exception:
+        c.unreadable.append("vector.index")
+        return
+    shown["index"] = None if found is None else dataclasses.asdict(found)
+    chunks = shown["chunks"]
+    shown["index_due"] = (
+        found is None
+        and shown["state"] == "ready"
+        and isinstance(chunks, int)
+        and chunks >= vector_index.MIN_ROWS
+    )

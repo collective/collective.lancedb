@@ -314,6 +314,20 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                 outcome_in="vector.state and vector.reset_pending",
             ),
             Action(
+                "vector_index",
+                "Build the vector index",
+                True,
+                "worker",
+                _ask("vector_index"),
+                note=(
+                    "Makes the approximate index of the vectors (a chunks"
+                    " table of 30,000 rows or more), or makes it again. The"
+                    " worker writes nothing else meanwhile: press it when few"
+                    " documents are edited."
+                ),
+                outcome_in="vector.index",
+            ),
+            Action(
                 "vector_retry_failed",
                 "Retry failed embeddings",
                 False,

@@ -121,3 +121,83 @@ def test_maintaining_the_chunks_table_keeps_the_published_documents_version(
     assert published is not None
     assert published.table == documents_table_name("/a")
     assert published.version == counting.version(documents_table_name("/a"))
+
+
+def conflicting_with(world: World, mark: str | None) -> Any:  # noqa: F811
+    """An after_commit whose keepalive ended ``mark`` (lost, exceeded or
+    neither) and whose transaction then conflicts with an edit."""
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> Any:
+        if session.site_id != "/a":
+            return AfterCommitResult()
+        with kwargs["keepalive"]() as keep:
+            # A long step outlived the keepalive while it ran.
+            if mark == "lost":
+                keep._lost.set()
+            elif mark == "exceeded":
+                keep._exceeded.set()
+        session.site["mark"] = 1
+        with world.edit() as sites:
+            sites["/a"]["mark"] = 2
+        return AfterCommitResult(did=True)
+
+    return after
+
+
+def test_a_conflict_alone_keeps_the_lease_and_goes_on(
+    world: World,  # noqa: F811
+) -> None:
+    world.sites.after = conflicting_with(world, None)
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    status = worker.status()
+    assert status.after_commit_conflicts == 1
+    assert status.keepalive_exceeded == 0
+    assert status.holds_lease is True
+    assert worker._halted is False
+
+
+def test_a_conflict_after_an_exceeded_keepalive_still_stops_the_tick(
+    world: World,  # noqa: F811
+) -> None:
+    # The keepalive stopped extending the lease: that it was not lost says
+    # nothing of who holds it now, conflict or not.
+    world.sites.after = conflicting_with(world, "exceeded")
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    status = worker.status()
+    assert status.after_commit_conflicts == 1
+    assert status.keepalive_exceeded == 1
+    assert worker._halted is True
+
+
+def test_a_conflict_after_a_lost_lease_gives_the_lease_up(
+    world: World,  # noqa: F811
+) -> None:
+    world.sites.after = conflicting_with(world, "lost")
+    worker = world.worker()
+    world.save("/a", "u1")
+    worker.tick()
+    assert worker.status().after_commit_conflicts == 1
+    assert worker.status().holds_lease is False
+    assert worker._halted is True
+
+
+def test_an_error_after_a_lost_lease_gives_the_lease_up(
+    world: World,  # noqa: F811
+) -> None:
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> Any:
+        if session.site_id != "/a":
+            return AfterCommitResult()
+        with kwargs["keepalive"]() as keep:
+            keep._lost.set()
+        raise RuntimeError("after the long step")
+
+    world.sites.after = after
+    worker = world.worker()
+    world.save("/a", "u1")
+    # The worker logs a failed site and goes on.
+    worker.tick()
+    assert worker.status().holds_lease is False

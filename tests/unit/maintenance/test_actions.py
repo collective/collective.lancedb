@@ -24,6 +24,7 @@ EXPECTED = {
     "rollback": (True, "request"),
     "vector_retry_failed": (False, "request"),
     "vector_rebuild": (True, "worker"),
+    "vector_index": (True, "worker"),
     "store_rebind_new": (True, "request"),
     "store_adopt": (True, "request"),
 }
@@ -42,6 +43,7 @@ def test_every_action_has_runner_and_confirm_flag() -> None:
         "scan_duplicates",
         "drop_unused",
         "vector_rebuild",
+        "vector_index",
     } == actions.WORKER_ACTIONS
     assert not set(actions.LATER) & set(actions.ACTIONS)
 

@@ -308,7 +308,7 @@ UNKNOWN_ACTION = "unknown_action"
 #: Written for a request handed to ``after_commit`` that could not run.
 INTERRUPTED = "interrupted"
 #: Requests run by the session's ``after_commit``; it records their results.
-AFTER_COMMIT_REQUESTS = frozenset({"drop_unused", "vector_rebuild"})
+AFTER_COMMIT_REQUESTS = frozenset({"drop_unused", "vector_rebuild", "vector_index"})
 #: Requests a later version runs; this one records them and drops them.
 LATER_REQUESTS: frozenset[str] = frozenset()
 #: Attempts at writing an ``interrupted`` result when its commit conflicts.
@@ -977,6 +977,16 @@ class IndexWorker:
         except BaseException:
             manager.abort()
             raise
+        finally:
+            # Whatever became of the transaction: a long step may have
+            # outlived its keepalive, and a conflict or an error after it
+            # changes nothing of that.
+            self._settle_keepalives(keeps)
+        if isinstance(did, AfterCommitResult):
+            return did
+        return AfterCommitResult(did=bool(did))
+
+    def _settle_keepalives(self, keeps: Sequence[lease.KeepAlive]) -> None:
         for keep in keeps:
             if keep.exceeded:
                 self._counters.keepalive_exceeded += 1
@@ -986,9 +996,6 @@ class IndexWorker:
                 # As with a lost or exceeded keepalive anywhere else: this
                 # tick writes nothing more.
                 self._halted = True
-        if isinstance(did, AfterCommitResult):
-            return did
-        return AfterCommitResult(did=bool(did))
 
     def _record_interrupted(
         self,
