@@ -6,6 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.embedding.fake import FakeEmbeddingProvider
 from collective.lancedb.embedding.models import ModelSpec
@@ -15,6 +17,8 @@ from collective.lancedb.vector.cache import encode_fingerprint
 from collective.lancedb.vector.cache import fingerprint_of
 from collective.lancedb.vector.cache import table_for
 from collective.lancedb.vector.cache import text_key
+
+pytestmark = pytest.mark.lancedb
 
 DIMENSION = 8
 SPEC = ModelSpec(

@@ -35,6 +35,8 @@ from collective.lancedb.vector.vectorize import TickContext
 from collective.lancedb.vector.vectorize import after_apply_changes
 from collective.lancedb.vector.vectorize import run_tick
 
+pytestmark = pytest.mark.lancedb
+
 SITE = "/site"
 NOW = datetime(2026, 4, 11, tzinfo=UTC)
 DIMENSION = 8
