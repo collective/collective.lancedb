@@ -86,3 +86,19 @@ def reimport(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[Any]]:
         return [importlib.import_module(name) for name in names]
 
     return run
+
+
+@pytest.fixture
+def site_search_counts() -> Iterator[None]:
+    """Start from no counts of the search page's hybrid ranking (they are
+    kept for the whole process)."""
+    from collective.lancedb.vector import service
+
+    def clear() -> None:
+        with service._site_search_lock:
+            service._site_search_answered[0] = 0
+            service._site_search_fallbacks.clear()
+
+    clear()
+    yield
+    clear()

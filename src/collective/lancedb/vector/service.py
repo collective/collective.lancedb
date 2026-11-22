@@ -14,6 +14,7 @@ This module imports neither Plone nor LanceDB.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -56,6 +57,33 @@ from collective.lancedb.vector.hybrid import fuse
 from collective.lancedb.vector.search import collect_vector
 
 logger = logging.getLogger(__name__)
+
+#: What the full-text index did with the hybrid ranking of the search page
+#: in this process, for all its sites: rankings returned, and fallbacks to
+#: the keyword ranking by reason. Counted where the index asks for the
+#: ranking, so they count the index's work, not pages served.
+_site_search_lock = threading.Lock()
+_site_search_answered = [0]
+_site_search_fallbacks: dict[str, int] = {}
+
+
+def count_site_search(fallback: str | None) -> None:
+    """Count one hybrid ranking of the search page: returned (no
+    ``fallback``) or answered by keywords for ``fallback``."""
+    with _site_search_lock:
+        if fallback is None:
+            _site_search_answered[0] += 1
+        else:
+            _site_search_fallbacks[fallback] = (
+                _site_search_fallbacks.get(fallback, 0) + 1
+            )
+
+
+def site_search_counts() -> tuple[int, dict[str, int]]:
+    """(rankings returned, fallbacks by reason) since the process started."""
+    with _site_search_lock:
+        return _site_search_answered[0], dict(_site_search_fallbacks)
+
 
 #: ``offset + limit`` may not go beyond this in vector and hybrid mode.
 MAX_DEPTH = 100
