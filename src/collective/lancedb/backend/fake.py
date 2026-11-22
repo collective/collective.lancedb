@@ -69,6 +69,7 @@ from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.security.current import CurrentVersions
@@ -89,6 +90,12 @@ class _Table:
     unindexed: int = 0
     #: As LanceDB: each write of rows adds one, compaction makes one.
     fragments: int = 0
+    #: Index name -> segments, as LanceDB names them: an optimization adds
+    #: one to every index when rows wait, and merges an index above the
+    #: policy's limit.
+    segments: dict[str, int] = field(
+        default_factory=lambda: {f"{spec.column}_idx": 1 for spec in INDEX_PLAN}
+    )
 
     def by_uid(self, uids: Sequence[str]) -> dict[str, list[Row]]:
         wanted = set(uids)
@@ -281,6 +288,9 @@ class FakeBackend:
 
     def unindexed_rows(self, table: TableName) -> int:
         return self._table(table).unindexed
+
+    def index_segments(self, table: TableName) -> dict[str, int]:
+        return dict(self._table(table).segments)
 
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
         state = self._table(table)
@@ -582,6 +592,16 @@ class FakeBackend:
                 if name == "index" and ran:
                     state.unindexed = 0
                     state.version += 1
+                    for index in state.segments:
+                        state.segments[index] += 1
+                if name == "merge":
+                    for index, count in state.segments.items():
+                        if count > policy.merge_segments_above:
+                            ran = True
+                            merged = min(count, policy.merge_segments)
+                            state.segments[index] = count - merged + 1
+                    if ran:
+                        state.version += 1
                 if (
                     name == "compact"
                     and state.fragments > policy.compact_fragments_above

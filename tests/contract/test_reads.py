@@ -10,6 +10,7 @@ from collective.lancedb.backend.predicate import UNRESTRICTED
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.backend.records import MaintenancePolicy
+from collective.lancedb.backend.schema import INDEX_PLAN
 
 
 def test_row_states_omits_missing_uids(harness: Any) -> None:
@@ -90,6 +91,42 @@ def test_unindexed_rows_is_zero_after_maintain(harness: Any) -> None:
     assert report.unindexed_after == 0
     assert harness.backend.unindexed_rows(harness.table) == 0
     assert report.version_after == harness.backend.version(harness.table)
+
+
+def test_index_segments_has_every_index_of_a_new_table(harness: Any) -> None:
+    segments = harness.backend.index_segments(harness.table)
+    assert len(segments) == len(INDEX_PLAN)
+    assert all(count >= 1 for count in segments.values())
+
+
+#: Never merges: the segments of each round stay.
+NO_MERGE = MaintenancePolicy(retention_seconds=900, merge_segments_above=1000)
+
+
+def test_index_segments_grow_with_indexing_rounds(harness: Any) -> None:
+    for number in range(4):
+        harness.write(harness.record(f"u{number}"))
+        harness.backend.maintain(harness.table, NO_MERGE)
+    segments = harness.backend.index_segments(harness.table)
+    assert len(segments) == len(INDEX_PLAN)
+    assert all(count > 1 for count in segments.values()), segments
+
+
+def test_maintain_merges_an_index_with_more_segments_than_the_policy(
+    harness: Any,
+) -> None:
+    # One maintenance merges up to merge_segments of an index into one.
+    policy = MaintenancePolicy(
+        retention_seconds=900, merge_segments_above=2, merge_segments=100
+    )
+    for number in range(4):
+        harness.write(harness.record(f"u{number}"))
+        harness.backend.maintain(harness.table, NO_MERGE)
+    assert max(harness.backend.index_segments(harness.table).values()) > 2
+    harness.write(harness.record("u-last"))
+    harness.backend.maintain(harness.table, policy)
+    segments = harness.backend.index_segments(harness.table)
+    assert all(count <= 2 for count in segments.values()), segments
 
 
 def test_refresh_returns_the_current_version(harness: Any) -> None:

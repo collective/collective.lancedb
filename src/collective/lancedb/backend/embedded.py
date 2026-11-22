@@ -624,6 +624,20 @@ class EmbeddedBackend:
 
         return self._read(table, read)
 
+    def index_segments(self, table: TableName) -> dict[str, int]:
+        def read(handle: Any) -> dict[str, int]:
+            counts: dict[str, int] = {}
+            for config in handle.list_indices():
+                stats = handle.index_stats(config.name)
+                if stats is None:
+                    raise BackendReadError(
+                        f"index {config.name} of {table} has no statistics"
+                    )
+                counts[str(config.name)] = int(stats.num_indices)
+            return counts
+
+        return self._read(table, read)
+
     def fragment_count(self, table: TableName) -> int:
         # The table's own statistics: a read, allowed to readers too.
         return self._read(

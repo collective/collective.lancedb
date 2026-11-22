@@ -138,6 +138,13 @@ class LanceBackend(Protocol):
         """Rows not yet in an index (the largest count over the indexes)."""
         ...
 
+    def index_segments(self, table: TableName) -> dict[str, int]:
+        """Index name -> number of segments, for every index of the table.
+        An optimization adds a segment for the rows it indexes and merges
+        an index that has too many. An index whose statistics cannot be
+        read is an error: no partial answer."""
+        ...
+
     def fragment_count(self, table: TableName) -> int:
         """The table's fragments: each write adds one, maintenance compacts
         them. ``TableMissing`` without the table."""
