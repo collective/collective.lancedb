@@ -249,3 +249,49 @@ def chunks_schema(dimension: int) -> pa.Schema:
             pa.field("chunk_total", pa.int32(), nullable=True),
         ]
     )
+
+
+# -- vector cache -----------------------------------------------------------------
+
+CACHE_TABLE_PREFIX = "vector_cache__"
+
+#: The schema metadata key that holds the fingerprint of a cache table.
+CACHE_METADATA_KEY = b"collective.lancedb.vector_cache"
+
+#: A cache key: the sha256 of a chunk's text, as 64 lower-case hex digits.
+CACHE_KEY_RE = re.compile(r"[0-9a-f]{64}")
+
+#: The part of the fingerprint hash a cache table name carries.
+CACHE_NAME_DIGITS = 32
+
+_CACHE_NAME_RE = re.compile(rf"{CACHE_TABLE_PREFIX}[0-9a-f]{{{CACHE_NAME_DIGITS}}}")
+
+CACHE_INDEX_PLAN: tuple[IndexSpec, ...] = (IndexSpec("text_sha256", "BTREE"),)
+
+
+def cache_table_name(fingerprint_hash: str) -> TableName:
+    """The name of the cache table of a fingerprint (its sha256, in hex)."""
+    if not re.fullmatch(r"[0-9a-f]{64}", fingerprint_hash):
+        raise ValueError("a fingerprint hash is 64 lower-case hex digits")
+    return TableName(f"{CACHE_TABLE_PREFIX}{fingerprint_hash[:CACHE_NAME_DIGITS]}")
+
+
+def is_cache_table_name(name: str) -> bool:
+    return _CACHE_NAME_RE.fullmatch(name) is not None
+
+
+def cache_schema(dimension: int, metadata: bytes) -> pa.Schema:
+    """The schema of a cache table: the key, the vector, and the
+    fingerprint of the vectors as schema metadata. It holds no site, uid
+    or permission: a row says only which vector a text has."""
+    if isinstance(dimension, bool) or not isinstance(dimension, int) or dimension < 1:
+        raise ValueError("dimension must be an integer of 1 or more")
+    if not metadata:
+        raise ValueError("a cache table needs its fingerprint")
+    return pa.schema(
+        [
+            pa.field("text_sha256", pa.string(), nullable=False),
+            pa.field("vector", pa.list_(pa.float32(), dimension), nullable=False),
+        ],
+        metadata={CACHE_METADATA_KEY: metadata},
+    )

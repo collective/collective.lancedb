@@ -405,3 +405,15 @@ class ChunkKeyPage:
     rows: tuple[ChunkKey, ...]
     #: The limit stopped the read: the last uid may have more rows.
     cut: bool
+
+
+@dataclass(frozen=True)
+class CacheWrite:
+    """The result of ``add_cache_rows``."""
+
+    #: Rows added to the table.
+    inserted: int
+    #: Rows whose key the table already had: left as they were.
+    present: int
+    #: Rows dropped because an earlier row of the same call had their key.
+    duplicates: int

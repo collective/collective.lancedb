@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 
 import pyarrow as pa
 
+from collective.lancedb.backend.cache import distinct_rows
+from collective.lancedb.backend.cache import require_cache_keys
 from collective.lancedb.backend.chunks import cosine_distance
 from collective.lancedb.backend.chunks import generations_by_uid
 from collective.lancedb.backend.chunks import plan_chunk_sets
@@ -40,6 +43,7 @@ from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
 from collective.lancedb.backend.predicate import predicate_matches
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import CacheWrite
 from collective.lancedb.backend.records import ChunkKeyPage
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
@@ -69,7 +73,9 @@ from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import CACHE_METADATA_KEY
 from collective.lancedb.backend.schema import INDEX_PLAN
+from collective.lancedb.backend.schema import cache_schema
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.security.current import CurrentVersions
@@ -556,6 +562,73 @@ class FakeBackend:
             limit=limit,
             offset=offset,
         )
+
+    # -- vector cache ---------------------------------------------------------
+
+    def _cache(self, table: TableName) -> tuple[_Table, int]:
+        state = self._table(table)
+        if "text_sha256" not in state.schema.names:
+            raise SchemaMismatch(f"table {table} is not a cache table")
+        return state, int(state.schema.field("vector").type.list_size)
+
+    def ensure_cache_table(
+        self, table: TableName, dimension: int, metadata: bytes
+    ) -> bool:
+        self._writable()
+        schema = cache_schema(require_dimension(dimension), metadata)
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                self._tables[table] = _Table(schema=schema)
+                return True
+            if not existing.schema.equals(schema, check_metadata=True):
+                raise SchemaMismatch(f"table {table} has other columns or vectors")
+            return False
+
+    def cache_metadata(self, table: TableName) -> bytes | None:
+        value = (self._table(table).schema.metadata or {}).get(CACHE_METADATA_KEY)
+        return None if value is None else bytes(value)
+
+    def lookup_cache(
+        self, table: TableName, keys: Sequence[str]
+    ) -> dict[str, list[float]]:
+        wanted = set(require_cache_keys(keys))
+        state, _ = self._cache(table)
+        return {
+            row["text_sha256"]: list(row["vector"])
+            for row in state.rows
+            if row["text_sha256"] in wanted
+        }
+
+    def add_cache_rows(
+        self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]
+    ) -> CacheWrite:
+        self._writable()
+        with self._lock:
+            state, dimension = self._cache(table)
+            kept, duplicates = distinct_rows(rows, dimension)
+            present = {row["text_sha256"] for row in state.rows}
+            new = [(key, vector) for key, vector in kept if key not in present]
+            if new:
+                state.rows.extend(
+                    {"text_sha256": key, "vector": vector} for key, vector in new
+                )
+                state.version += 1
+                state.fragments += 1
+                state.unindexed += len(new)
+        return CacheWrite(
+            inserted=len(new), present=len(kept) - len(new), duplicates=duplicates
+        )
+
+    def cache_batches(
+        self, table: TableName, *, batch_size: int
+    ) -> Iterator[list[tuple[str, list[float]]]]:
+        if batch_size < 1:
+            raise ValueError("batch_size must be 1 or more")
+        state, _ = self._cache(table)
+        rows = [(row["text_sha256"], list(row["vector"])) for row in state.rows]
+        for start in range(0, len(rows), batch_size):
+            yield rows[start : start + batch_size]
 
     # -- versions -------------------------------------------------------------
 
