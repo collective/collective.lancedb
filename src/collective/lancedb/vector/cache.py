@@ -142,6 +142,22 @@ def decode_fingerprint(raw: bytes | None) -> dict[str, Any] | None:
     return value
 
 
+def cache_vector(raw: object, dimension: int) -> list[float] | None:
+    """A cached vector checked and normalized as the provider does with
+    the model's; None when it is not one (an empty value, a missing or non
+    numeric element, another length, no direction)."""
+    if not isinstance(raw, Sequence) or isinstance(raw, str | bytes):
+        return None
+    if any(
+        isinstance(value, bool) or not isinstance(value, int | float) for value in raw
+    ):
+        return None
+    try:
+        return finish_vector(raw, dimension=dimension)
+    except _BAD_VECTOR:
+        return None
+
+
 def cosine_distance(left: Sequence[float], right: Sequence[float]) -> float:
     """1 - the cosine of two vectors that are already of length 1."""
     return 1.0 - math.fsum(a * b for a, b in zip(left, right, strict=True))
@@ -165,7 +181,8 @@ class CacheUse:
     table: TableName | None = None
     fingerprint: dict[str, Any] | None = None
     rows: int | None = None
-    #: Hits whose vector was used.
+    #: Hits whose vector was handed to the tick (a document the tick did
+    #: not get to in its time is counted too).
     used: int = 0
     #: Hits embedded again while the sample was being checked.
     checked: int = 0
@@ -175,6 +192,9 @@ class CacheUse:
     rejected: int = 0
     _samples_passed: int = 0
     _pending: list[_Sample] = field(default_factory=list)
+    #: Hits taken for the sample, by document, across ticks: at most
+    #: ``SAMPLE_PER_DOCUMENT`` from one document, however often it comes.
+    _sampled: dict[Any, int] = field(default_factory=dict)
     _failures: int = 0
     _warned: bool = False
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
@@ -197,13 +217,14 @@ class CacheUse:
                     self.state = ABSENT
                     return
                 stored = decode_fingerprint(backend.cache_metadata(self.table))
+                dimension = backend.cache_dimension(self.table)
                 self.rows = backend.count_rows(self.table)
             except ConflictError:
                 raise
             except Exception:
                 self._stop(UNREADABLE)
                 return
-            if stored is None:
+            if stored is None or dimension != self.spec.dimension:
                 self._stop(UNREADABLE)
             elif compared(stored) != compared(fingerprint):
                 self._stop(FINGERPRINT_MISMATCH)
@@ -213,6 +234,7 @@ class CacheUse:
     def _stop(self, reason: str) -> None:
         self.state = REFUSED
         self.reason = reason
+        self._sampled.clear()
         logger.warning("the vector cache is not used: %s", reason)
 
     @property
@@ -226,10 +248,13 @@ class CacheUse:
         backend: LanceBackend,
         holders: Sequence[Any],
         texts: Sequence[Sequence[str]],
+        documents: Sequence[Any] | None = None,
     ) -> list[dict[int, Vector]]:
         """For each document (``holders[i]`` with ``texts[i]``), the vectors
         to use by position. While the sample is checked, nothing is used:
-        some hits are kept to compare with the model (``settle``)."""
+        some hits are kept to compare with the model (``settle``).
+        ``documents[i]`` names the document (its site and uid) for counting
+        the sample by document; without it each holder counts on its own."""
         empty: list[dict[int, Vector]] = [{} for _ in texts]
         with self._lock:
             if not self.looks_up or self.table is None:
@@ -249,17 +274,18 @@ class CacheUse:
             self._failures = 0
             dimension = self.spec.dimension
             result = []
-            for holder, group in zip(holders, texts, strict=True):
+            names = (
+                list(documents) if documents is not None else [id(h) for h in holders]
+            )
+            for holder, group, name in zip(holders, texts, names, strict=True):
                 usable: dict[int, Vector] = {}
-                sampled = 0
                 for position, text in enumerate(group):
                     raw = found.get(text_key(text))
                     if raw is None:
                         self.missed += 1
                         continue
-                    try:
-                        vector = finish_vector(raw, dimension=dimension)
-                    except _BAD_VECTOR:
+                    vector = cache_vector(raw, dimension)
+                    if vector is None:
                         self.rejected += 1
                         continue
                     if self.state == ACTIVE:
@@ -268,9 +294,10 @@ class CacheUse:
                         continue
                     self.checked += 1
                     wanted = SAMPLE_SIZE - self._samples_passed - len(self._pending)
-                    if sampled < SAMPLE_PER_DOCUMENT and wanted > 0:
+                    taken = self._sampled.get(name, 0)
+                    if taken < SAMPLE_PER_DOCUMENT and wanted > 0:
                         self._pending.append(_Sample(holder, position, vector))
-                        sampled += 1
+                        self._sampled[name] = taken + 1
                 result.append(usable)
             if self.rejected and not self._warned:
                 self._warned = True
@@ -302,6 +329,7 @@ class CacheUse:
                 self._samples_passed += 1
             if self._samples_passed >= SAMPLE_SIZE:
                 self.state = ACTIVE
+                self._sampled.clear()
 
     def shown(self) -> dict[str, Any]:
         """What the status page shows of this cache."""

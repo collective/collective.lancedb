@@ -215,8 +215,13 @@ def test_a_small_cache_stays_checking_and_costs_only_embeddings(world: World) ->
 
 @pytest.mark.parametrize(
     "bad",
-    [[0.0] * DIMENSION, [math.nan] + [0.0] * (DIMENSION - 1), [1.0] * (DIMENSION - 1)],
-    ids=["zero", "nan", "short"],
+    [
+        [0.0] * DIMENSION,
+        [math.nan] + [0.0] * (DIMENSION - 1),
+        [1.0] * (DIMENSION - 1),
+        [1.0, None] + [0.0] * (DIMENSION - 2),
+    ],
+    ids=["zero", "nan", "short", "null-element"],
 )
 def test_a_row_that_is_not_a_vector_is_embedded_instead(
     world: World, bad: list[float]
@@ -346,3 +351,15 @@ def test_only_failures_in_a_row_stop_the_lookups(
         world.write(world.doc(f"y{number}", body=body_of(1, f"y{number}")))
         world.tick()
     assert cache.state == "active"
+
+
+def test_one_document_again_and_again_does_not_pass_the_sample(world: World) -> None:
+    body = "s1 s2 s3 s4 t1 t2 t3 t4 u1 u2 u3 u4"
+    cache = make_cache(world, model_rows(world, body))
+    world.ready()
+    for generation in range(1, 12):
+        world.write(world.doc("same", generation, body=body))
+        world.tick()
+    # Two hits of one document, however often it comes: still checking.
+    assert cache.state == "checking"
+    assert cache.checked >= 16

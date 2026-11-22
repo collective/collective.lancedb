@@ -351,6 +351,11 @@ class LanceBackend(Protocol):
         """The fingerprint stored with the cache table; None if it has none."""
         ...
 
+    def cache_dimension(self, table: TableName) -> int | None:
+        """The width of the cache table's vectors; None when its columns are
+        not those of a cache table (a key and fixed-width float32 vectors)."""
+        ...
+
     def lookup_cache(
         self, table: TableName, keys: Sequence[str]
     ) -> dict[str, list[float]]:

@@ -555,6 +555,18 @@ def session_providers(model: Any) -> list[str] | None:
     return list(found)
 
 
+def runtime_version() -> str | None:
+    """The version of the ONNX Runtime that is imported. With the GPU build
+    installed over the CPU build, both distributions are listed, and only
+    one is used."""
+    try:
+        import onnxruntime
+    except ImportError:
+        return None
+    version = getattr(onnxruntime, "__version__", None)
+    return version if isinstance(version, str) else None
+
+
 def _find_cuda_libraries() -> None:
     """Load the CUDA libraries that pip installs with ONNX Runtime's GPU
     build (the extras ``cuda`` and ``cudnn``); without this they are not

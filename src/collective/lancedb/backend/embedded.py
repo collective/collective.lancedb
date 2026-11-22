@@ -28,6 +28,7 @@ import pyarrow as pa
 from ZODB.POSException import ConflictError
 
 from collective.lancedb.backend.cache import LOOKUP_SLICE
+from collective.lancedb.backend.cache import cache_width
 from collective.lancedb.backend.cache import distinct_rows
 from collective.lancedb.backend.cache import require_cache_keys
 from collective.lancedb.backend.chunks import CHUNK_HIT_COLUMNS
@@ -1304,6 +1305,9 @@ class EmbeddedBackend:
 
     def cache_metadata(self, table: TableName) -> bytes | None:
         return self._read(table, lambda handle: _stored_metadata(handle.schema))
+
+    def cache_dimension(self, table: TableName) -> int | None:
+        return self._read(table, lambda handle: cache_width(handle.schema))
 
     def lookup_cache(
         self, table: TableName, keys: Sequence[str]

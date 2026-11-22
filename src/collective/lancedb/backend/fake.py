@@ -25,6 +25,7 @@ from dataclasses import field
 
 import pyarrow as pa
 
+from collective.lancedb.backend.cache import cache_width
 from collective.lancedb.backend.cache import distinct_rows
 from collective.lancedb.backend.cache import require_cache_keys
 from collective.lancedb.backend.chunks import cosine_distance
@@ -588,6 +589,9 @@ class FakeBackend:
             if not existing.schema.equals(schema, check_metadata=True):
                 raise SchemaMismatch(f"table {table} has other columns or vectors")
             return False
+
+    def cache_dimension(self, table: TableName) -> int | None:
+        return cache_width(self._table(table).schema)
 
     def cache_metadata(self, table: TableName) -> bytes | None:
         value = (self._table(table).schema.metadata or {}).get(CACHE_METADATA_KEY)
