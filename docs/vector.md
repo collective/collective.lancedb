@@ -116,7 +116,10 @@ it, so saved documents can take longer to reach keyword search too.
 A document is split into chunks of sentences that fit the model's token
 limit; at most 256 chunks of a document are embedded. The status page
 counts the documents cut that way (`vector.truncated_docs`); the end of
-such a document is not found by vector search.
+such a document is not found by vector search. The worker logs each
+document cut that way, with its uid, at level info, each time it is
+embedded (and again if the write is retried): a history, not the list of
+documents cut at present.
 
 ## Searching
 
@@ -278,7 +281,7 @@ is never loaded by the page):
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
 | `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search or of the authorization) counts in neither. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
-| `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. |
+| `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. The worker's log names them. |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
 
 Warnings about this host and its settings are shown only while vector

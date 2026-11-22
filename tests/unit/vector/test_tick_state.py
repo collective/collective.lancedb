@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from collective.lancedb import reasons
@@ -321,3 +323,58 @@ def test_truncated_documents_are_counted(world: World) -> None:
     world.run()
     assert world.state.truncated_docs == 1
     assert world.chunk_counts() == {"big": 256, "small": 1}
+
+
+CUT_LOGGER = "collective.lancedb.vector.vectorize"
+
+
+def cut_lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.name == CUT_LOGGER and "was cut at" in record.getMessage()
+    ]
+
+
+def test_a_cut_document_is_logged_with_its_uid(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.ready()
+    body = body_of(257, word="kumquats")
+    world.write(world.doc("big", body=body), world.doc("small"))
+    with caplog.at_level(logging.INFO, logger=CUT_LOGGER):
+        world.run()
+    lines = cut_lines(caplog)
+    assert [record.levelno for record in lines] == [logging.INFO]
+    message = lines[0].getMessage()
+    assert "big" in message and "256" in message
+    assert "small" not in message
+    # Nothing of the text itself.
+    assert "kumquats" not in message
+
+
+def test_a_cut_document_not_written_is_not_logged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.ready()
+    world.backend.fail_replace = {"big"}
+    world.write(world.doc("big", body=body_of(257)))
+    with caplog.at_level(logging.INFO, logger=CUT_LOGGER):
+        world.tick()
+    assert cut_lines(caplog) == []
+    assert world.state.truncated_docs == 0
+
+
+def test_a_cut_document_written_again_meanwhile_is_not_logged(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.ready()
+    world.write(world.doc("big", 1, body=body_of(257)))
+
+    def edited_meanwhile() -> None:
+        world.write(world.doc("big", 2, body="the newer body"))
+
+    world.after_call[1] = edited_meanwhile
+    with caplog.at_level(logging.INFO, logger=CUT_LOGGER):
+        world.tick()
+    assert cut_lines(caplog) == []
