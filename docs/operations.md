@@ -31,21 +31,34 @@ user names.
 ### What to watch
 
 The items to look at first, and what to do. `reason_counts`,
-`vector.site_search_fallbacks` (both since the process started) and
-`vector.truncated_docs` (kept with the site) are running totals: a count
-above zero is not a fault by itself; read how it grows together with the
-present state. The other items show the present state.
+`vector.site_search_fallbacks`, the counts of `vector.cache` (all since
+the process started) and `vector.truncated_docs` (kept with the site) are
+running totals: a count above zero is not a fault by itself; read how it
+grows together with the present state. The other items show the present
+state.
+
+Each line starts with what it asks of you: **Wait** (it goes on by
+itself), **Fix** (a setting or the environment, then it goes on),
+**Retry** (press the retry once the cause is fixed) or **Rebuild** (press
+the action that makes the table again).
 
 | Look at | When | Then |
 |---|---|---|
 | `warnings` | Any warning | See [Warnings](#warnings); each says what to do. `writer_blocked`, `request_not_taken` and `outbox_dead` mean writing does not go on. |
-| `outbox.pending` | It keeps growing while `request_not_taken` or `writer_blocked` is shown | No writer takes the work: see those warnings. New saves alone keep it above zero. |
-| `unindexed_rows`, `index_segments` | They stay high after optimizations | Press **Optimize the table**; see `segments_high` and `fragments_high`. |
+| `outbox.pending` | It keeps growing while `request_not_taken` or `writer_blocked` is shown | **Fix**: no writer takes the work; see those warnings. New saves alone keep it above zero. |
+| `outbox.dead` | Above zero | **Retry**: press **Retry failed jobs** once the cause is fixed (see failed jobs under [Maintenance actions](#maintenance-actions)). Until then those documents are out of the search. |
+| A document is missing from search results | Found by nothing, or not by its current text | It is out of the search until its text is written again: see [How a document comes back](search-behaviour.md#how-a-document-comes-back) for what writes it again and what to press. |
+| `unindexed_rows`, `index_segments` | They stay high after optimizations | **Retry**: press **Optimize the table**; see `segments_high` and `fragments_high`. |
 | `reason_counts` | A reason grows | See [reasons.md](reasons.md) for what it means. |
+| `vector.embed_blocker`, `vector.engine_state` | `embed_blocker` not empty while vector search is on, or `engine_state` `failed` | **Fix**: this process does not embed (the extra, the thread count, the model directory; `engine_failure` says why). The documents wait and go on once it is fixed. |
+| `vector.state`, `vector.pending` | `building` | **Wait**: every document is being embedded (the first build, or **Build the vectors again**). It is done when `state` is `ready` **and** `pending` is 0; `pending` can be 0 while it still builds, since it counts saved documents only. |
+| `vector.contract_check` | `model_mismatch` | **Rebuild**: the vectors are of another model; press **Build the vectors again**. |
 | `vector.search_reason` | Not empty while vector search is on | Vector and hybrid searches do not answer in this process; the reason says why ([vector.md](vector.md)). |
-| `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). |
-| `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | Documents are set aside or wait; see `vector.last_error`. |
-| `vector.truncated_docs` | It grows | Documents were cut at 256 chunks; the worker's log names them ([vector.md](vector.md)). |
+| `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). Right after a reader starts, `embedding_unavailable` grows while it loads the model: **Wait**. |
+| `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | **Retry**: documents are set aside or wait; see `vector.last_error`, fix the cause, then press **Retry failed embeddings**. |
+| `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: **Fix**, the table is not this model's (compare the fingerprint hashes). `checking`: **Wait**, the sample is checked while embedding. `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). |
+| `vector.index_due` | `true` | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). |
+| `vector.truncated_docs` | It grows | Documents were cut at 256 chunks; the worker's log names them ([vector.md](vector.md)). **It is a running total: every build counts each cut document again, so it is not the number of documents cut now.** |
 
 ## Warnings
 
