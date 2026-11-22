@@ -180,7 +180,9 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   its closest chunk, without highlights. That excerpt is `null`
   (`display_unavailable`) when the chunk lies beyond the part of the text
   read for snippets, or when the text cannot be read. The chunks a search
-  uses are of the document's current text, the one that is shown.
+  uses are of the document's current text, the one that is shown. A
+  document the user may list but not view has no snippet in any mode
+  (`not_viewable`, see [rest-api.md](rest-api.md)).
 
 ## The search page
 
