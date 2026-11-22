@@ -168,6 +168,8 @@ class _Sample:
     holder: Any
     position: int
     cached: list[float]
+    #: The document it was taken from (site and uid).
+    document: Any
 
 
 @dataclass
@@ -192,8 +194,11 @@ class CacheUse:
     rejected: int = 0
     _samples_passed: int = 0
     _pending: list[_Sample] = field(default_factory=list)
-    #: Hits taken for the sample, by document, across ticks: at most
-    #: ``SAMPLE_PER_DOCUMENT`` from one document, however often it comes.
+    #: Hits of the sample that were compared and agreed, by document,
+    #: across ticks: at most ``SAMPLE_PER_DOCUMENT`` from one document,
+    #: however often it comes. Hits taken but not compared (the model made
+    #: no vector for them) are not counted: they stay in ``_pending`` for
+    #: their tick only.
     _sampled: dict[Any, int] = field(default_factory=dict)
     _failures: int = 0
     _warned: bool = False
@@ -257,6 +262,9 @@ class CacheUse:
         the sample by document; without it each holder counts on its own."""
         empty: list[dict[int, Vector]] = [{} for _ in texts]
         with self._lock:
+            # Hits taken in an earlier tick that never reached ``settle``
+            # (the tick raised) are dropped, not counted.
+            self._pending = []
             if not self.looks_up or self.table is None:
                 return empty
             keys = sorted({text_key(text) for group in texts for text in group})
@@ -294,10 +302,11 @@ class CacheUse:
                         continue
                     self.checked += 1
                     wanted = SAMPLE_SIZE - self._samples_passed - len(self._pending)
-                    taken = self._sampled.get(name, 0)
+                    taken = self._sampled.get(name, 0) + sum(
+                        1 for sample in self._pending if sample.document == name
+                    )
                     if taken < SAMPLE_PER_DOCUMENT and wanted > 0:
-                        self._pending.append(_Sample(holder, position, vector))
-                        self._sampled[name] = taken + 1
+                        self._pending.append(_Sample(holder, position, vector, name))
                 result.append(usable)
             if self.rejected and not self._warned:
                 self._warned = True
@@ -321,12 +330,17 @@ class CacheUse:
             for sample in pending:
                 vectors = vectors_of(sample.holder)
                 if vectors is None or vectors[sample.position] is None:
+                    # Not compared (the document failed, or was not begun):
+                    # its place goes back.
                     continue
                 model = [float(value) for value in vectors[sample.position]]
                 if cosine_distance(model, sample.cached) > SAMPLE_TOLERANCE:
                     self._stop(SAMPLE_MISMATCH)
                     return
                 self._samples_passed += 1
+                self._sampled[sample.document] = (
+                    self._sampled.get(sample.document, 0) + 1
+                )
             if self._samples_passed >= SAMPLE_SIZE:
                 self.state = ACTIVE
                 self._sampled.clear()
