@@ -694,10 +694,12 @@ every wrong row.
   catalog no longer has, and the comparison removes their vectors, also
   when the write that deleted them was interrupted. A whole build writes
   every document again, so every document goes through the vector queue
-  again (`vector.pending`), also when its text did not change. With the
-  [vector cache](#the-vector-cache) in place, the cache answers for the
-  texts it holds and the model does not run for them: the wait is the time
-  to take the queue through. Without a cache, every document is embedded
+  again (`vector.pending`), also when its text did not change. While the
+  [vector cache](#the-vector-cache) is `active`, it answers for the texts
+  it holds and the model does not run for them: the wait is the time to
+  take the queue through. The model still embeds the texts the cache
+  misses, those of the sample while it is `checking`, and all of them
+  while it is `refused`. Without a cache, every document is embedded
   again. Meanwhile vector and hybrid searches answer
   from the chunks already there: their permission and date columns are
   those of their last embedding, and every result still goes through the
