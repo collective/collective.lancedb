@@ -277,3 +277,54 @@ def test_counts_of_the_search_pages_ranking_are_shown(
     assert shown["site_search_answered"] == 1
     assert shown["site_search_fallbacks"] == {"vector_not_installed": 2}
     assert not any("site_search" in w for w in collect(site).warnings)
+
+
+@pytest.fixture
+def no_cache_uses() -> Any:
+    from collective.lancedb.vector.cache import forget_cache_uses
+
+    forget_cache_uses()
+    yield
+    forget_cache_uses()
+
+
+@pytest.mark.usefixtures("no_cache_uses")
+def test_the_cache_is_shown_once_the_writer_looked_for_it(
+    site: Any, host: dict[str, Any]
+) -> None:
+    from collective.lancedb import config
+    from collective.lancedb.vector.cache import cache_use
+
+    ensure_record(site)
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.shared import use_backend
+
+    writer = replace(config.current_settings(), role=config.Role.WRITER)
+    with config.use_settings(writer), use_backend(FakeBackend()):
+        shown = collect(site).values["vector"]["cache"]
+        # The worker has not looked yet.
+        assert shown["state"] is None
+        from collective.lancedb.backend.shared import peek_backend
+
+        backend = peek_backend()
+        assert backend is not None
+        use = cache_use(backend, spec_of(DEFAULT_MODEL))
+        use.state, use.rows, use.used = "active", 7, 3
+        shown = collect(site).values["vector"]["cache"]
+    assert (shown["state"], shown["rows"], shown["used"]) == ("active", 7, 3)
+    # A path is never shown.
+    assert not any("/" in str(value) for value in shown.values())
+
+
+@pytest.mark.usefixtures("no_cache_uses")
+@pytest.mark.parametrize("role", ["reader", "none"])
+def test_a_process_that_does_not_embed_ignores_the_cache(
+    site: Any, host: dict[str, Any], role: str
+) -> None:
+    from collective.lancedb import config
+
+    ensure_record(site)
+    settings = replace(config.current_settings(), role=config.Role(role))
+    with config.use_settings(settings):
+        shown = collect(site).values["vector"]["cache"]
+    assert shown["state"] == "ignored"

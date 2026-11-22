@@ -55,6 +55,9 @@ class FakeEmbeddingProvider:
         self.preloads = 0
         #: Raised by ``preload``: a model that cannot be loaded.
         self.load_error: Exception | None = None
+        #: What ``revision()`` answers; None plays a model whose revision
+        #: is not known.
+        self.model_revision: str | None = "fake-revision-1"
 
     @property
     def model_id(self) -> str:
@@ -70,6 +73,9 @@ class FakeEmbeddingProvider:
 
     def state(self) -> str:
         return self.engine_state
+
+    def revision(self) -> str | None:
+        return self.model_revision
 
     def start_preload(self) -> bool:
         self.preloads += 1

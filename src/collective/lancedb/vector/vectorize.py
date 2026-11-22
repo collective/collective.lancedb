@@ -47,6 +47,7 @@ from collective.lancedb.embedding.contract import EmbeddingContract
 from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.interfaces import Vector
 from collective.lancedb.embedding.models import DEFAULT_MODEL
+from collective.lancedb.embedding.models import ModelSpec
 from collective.lancedb.embedding.models import UnknownModel
 from collective.lancedb.embedding.provider import BATCH_SIZE
 from collective.lancedb.embedding.provider import embedding_threads
@@ -55,6 +56,8 @@ from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
 from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import embed_blocker
+from collective.lancedb.vector.cache import CacheUse
+from collective.lancedb.vector.cache import cache_use
 from collective.lancedb.vector.chunker import MAX_CHUNKS_PER_DOCUMENT
 from collective.lancedb.vector.chunker import split
 from collective.lancedb.vector.state import VectorState
@@ -237,6 +240,10 @@ class TickContext:
     #: The epoch of the documents table.
     epoch: int | None
     provider: TickProvider | None
+    #: The vector cache of the model (tests give one); otherwise the tick
+    #: takes this process's cache of ``cache_spec``'s model on its backend.
+    cache: CacheUse | None = None
+    cache_spec: ModelSpec | None = None
 
 
 @dataclass
@@ -251,7 +258,9 @@ class _Document:
     #: Found by the scan without any chunk: cut into none, it is an empty
     #: body and there is nothing to write.
     no_chunks: bool = False
-    vectors: list[Vector] | None = None
+    #: By position; a position is None until the model or the cache gave
+    #: its vector.
+    vectors: list[Vector | None] | None = None
 
     @property
     def uid(self) -> str:
@@ -321,6 +330,11 @@ def run_tick(
         provider.start_preload()
         return _report(unavailable=reasons.EMBEDDING_UNAVAILABLE, state_changed=changed)
 
+    cache = context.cache
+    if cache is None and context.cache_spec is not None:
+        cache = cache_use(backend, context.cache_spec)
+    if cache is not None:
+        cache.resolve(backend, _revision_of(provider))
     started = clock()
     failed: dict[str, str] = {}
     documents, gone = _pending_documents(context, backend)
@@ -342,7 +356,7 @@ def run_tick(
     with (
         keepalive() if taken or gone or orphans else nullcontext(_NoKeepAlive())
     ) as keep:
-        embedded = _embed(taken, provider, clock, started, failed)
+        embedded = _embed(taken, provider, clock, started, failed, cache, backend)
         # A document found without chunks that is cut into none is an
         # empty body: done, with nothing to write.
         sets = [
@@ -666,43 +680,55 @@ def _embed(
     clock: Callable[[], float],
     started: float,
     failed: dict[str, str],
+    cache: CacheUse | None = None,
+    backend: LanceBackend | None = None,
 ) -> list[_Document]:
     """Embed the chunks, at most ``BATCH_SIZE`` per call to the model.
 
-    Calls are not aligned with documents. Once the tick is over its time,
-    no further document is begun, except those that are always taken; a
-    document that was begun is finished. Returns the documents that have
-    all their vectors.
+    Texts the vector cache has are not given to the model. Calls are not
+    aligned with documents. Once the tick is over its time, no further
+    document is begun, except those that are always taken; a document that
+    was begun is finished. Returns the documents that have all their
+    vectors.
     """
+    texts = [document.texts() for document in documents]
+    known: list[dict[int, Vector]] = [{} for _ in documents]
+    if cache is not None and backend is not None and cache.looks_up:
+        known = cache.known(backend, documents, texts)
     begun: list[_Document] = []
     broken: set[str] = set()
-    buffer: list[tuple[_Document, str]] = []
+    buffer: list[tuple[_Document, int, str]] = []
     over = False
 
     def flush() -> None:
         nonlocal over
         try:
-            vectors = provider.embed_passages([text for _, text in buffer])
+            vectors = provider.embed_passages([text for _, _, text in buffer])
         except ConflictError:
             raise
         except Exception:
             # Which text broke the call is not known: every document in it
             # is tried again on its own.
-            broken.update(document.uid for document, _ in buffer)
+            broken.update(document.uid for document, _, _ in buffer)
         else:
-            for (document, _), vector in zip(buffer, vectors, strict=True):
+            for (document, position, _), vector in zip(buffer, vectors, strict=True):
                 assert document.vectors is not None
-                document.vectors.append(vector)
+                document.vectors[position] = vector
         buffer.clear()
         over = clock() - started > MAX_TICK_SECONDS
 
-    for document in documents:
+    for document, document_texts, cached in zip(documents, texts, known, strict=True):
         if over and not document.must:
             continue
-        document.vectors = []
+        slots: list[Vector | None] = [None] * len(document_texts)
+        document.vectors = slots
         begun.append(document)
-        for text in document.texts():
-            buffer.append((document, text))
+        for position, text in enumerate(document_texts):
+            found = cached.get(position)
+            if found is not None:
+                slots[position] = found
+                continue
+            buffer.append((document, position, text))
             if len(buffer) == BATCH_SIZE:
                 flush()
     if buffer:
@@ -712,12 +738,12 @@ def _embed(
     for document in begun:
         if document.uid in broken:
             try:
-                texts = document.texts()
+                every = document.texts()
                 document.vectors = [
                     vector
-                    for start in range(0, len(texts), BATCH_SIZE)
+                    for start in range(0, len(every), BATCH_SIZE)
                     for vector in provider.embed_passages(
-                        texts[start : start + BATCH_SIZE]
+                        every[start : start + BATCH_SIZE]
                     )
                 ]
             except ConflictError:
@@ -726,7 +752,19 @@ def _embed(
                 failed[document.uid] = EMBEDDING_FAILED
                 continue
         complete.append(document)
+    if cache is not None:
+        done = {id(document) for document in complete}
+        cache.settle(lambda holder: holder.vectors if id(holder) in done else None)
     return complete
+
+
+def _revision_of(provider: TickProvider) -> str | None:
+    """The revision of the loaded model; None when the provider cannot say."""
+    revision = getattr(provider, "revision", None)
+    if not callable(revision):
+        return None
+    value = revision()
+    return value if isinstance(value, str) and value else None
 
 
 def _present_inputs(
@@ -808,6 +846,9 @@ def _chunk_set(document: _Document) -> ChunkSet:
     """
     record = document.record
     assert document.vectors is not None
+    vectors = [vector for vector in document.vectors if vector is not None]
+    # Every position has its vector, from the model or from the cache.
+    assert len(vectors) == len(document.spans)
     total = len(document.spans)
     return ChunkSet(
         record.uid,
@@ -826,7 +867,7 @@ def _chunk_set(document: _Document) -> ChunkSet:
                 chunk_total=total,
             )
             for index, ((start, end), vector) in enumerate(
-                zip(document.spans, document.vectors, strict=True)
+                zip(document.spans, vectors, strict=True)
             )
         ),
     )
@@ -976,13 +1017,16 @@ def _context(site: Any, state: VectorState) -> TickContext:
     enabled, model_id = vector_settings(site)
     blocker = current_blocker(enabled)
     try:
-        contract: EmbeddingContract | None = contract_of(resolve_spec(model_id))
+        spec = resolve_spec(model_id)
     except UnknownModel:
-        contract = None
+        spec = None
+    contract: EmbeddingContract | None = None if spec is None else contract_of(spec)
     provider: TickProvider | None = None
-    if blocker is None and contract is not None:
+    cache: ModelSpec | None = None
+    if blocker is None and spec is not None:
         # The worker's way of loading: it may download the model.
         provider = shared_provider(model_id, allow_download=True)
+        cache = spec
     site_id = site_id_of(site)
     return TickContext(
         state=state,
@@ -994,6 +1038,7 @@ def _context(site: Any, state: VectorState) -> TickContext:
         contract=contract,
         epoch=epoch_of(get_writer_state(site)),
         provider=provider,
+        cache_spec=cache,
     )
 
 

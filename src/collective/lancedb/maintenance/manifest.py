@@ -29,6 +29,7 @@ import json
 import logging
 from collections.abc import Mapping
 from collections.abc import MutableMapping
+from collections.abc import Sequence
 from dataclasses import asdict
 from dataclasses import dataclass
 from dataclasses import replace
@@ -368,19 +369,22 @@ def build_table(site: Any) -> TableName | None:
     return documents_table_name(site_id_of(site), seq)
 
 
-def unused_tables(site: Any, backend: Any) -> list[TableName]:
+def unused_tables(
+    site: Any, backend: Any, *, names: Sequence[str] | None = None
+) -> list[TableName]:
     """This site's documents tables that are neither active, previous nor
     the rebuild's: what deleting unused tables removes.
 
     A name counts only when it has exactly the form of this site's table
     names; a prefix is not enough, since another site's key may start with
-    this site's key.
+    this site's key. ``names`` is a listing of the directory already read.
     """
     site_id = site_id_of(site)
     used = {active_table(site), previous_table(site), build_table(site)}
+    listed = backend.list_tables() if names is None else names
     return sorted(
-        name
-        for name in backend.list_tables()
+        TableName(name)
+        for name in listed
         if documents_table_seq(name, site_id) is not None and name not in used
     )
 
