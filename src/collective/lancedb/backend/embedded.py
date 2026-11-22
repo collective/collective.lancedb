@@ -17,6 +17,7 @@ import random
 import threading
 import time
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -26,6 +27,9 @@ from typing import TypeVar
 import pyarrow as pa
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.backend.cache import LOOKUP_SLICE
+from collective.lancedb.backend.cache import distinct_rows
+from collective.lancedb.backend.cache import require_cache_keys
 from collective.lancedb.backend.chunks import CHUNK_HIT_COLUMNS
 from collective.lancedb.backend.chunks import CHUNK_KEY
 from collective.lancedb.backend.chunks import CHUNK_STATE_COLUMNS
@@ -52,6 +56,7 @@ from collective.lancedb.backend.predicate import older_copies_clause
 from collective.lancedb.backend.predicate import quote_literal
 from collective.lancedb.backend.predicate import timestamp_literal
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import CacheWrite
 from collective.lancedb.backend.records import ChunkKeyPage
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
@@ -85,9 +90,12 @@ from collective.lancedb.backend.rows import require_uids
 from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import CACHE_INDEX_PLAN
+from collective.lancedb.backend.schema import CACHE_METADATA_KEY
 from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
+from collective.lancedb.backend.schema import cache_schema
 from collective.lancedb.backend.schema import chunks_schema
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.security.current import CurrentVersions
@@ -203,6 +211,12 @@ def _index_config(spec: IndexSpec) -> Any:
 
 def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
     return [(field.name, field.type) for field in schema]
+
+
+def _stored_metadata(schema: pa.Schema) -> bytes | None:
+    metadata = schema.metadata or {}
+    value = metadata.get(CACHE_METADATA_KEY)
+    return None if value is None else bytes(value)
 
 
 def _uid_clause(uids: Sequence[str]) -> str:
@@ -1240,6 +1254,131 @@ class EmbeddedBackend:
             return scored
 
         return vector_page(self._read(table, read), limit=limit, offset=offset)
+
+    # -- vector cache ---------------------------------------------------------
+
+    def ensure_cache_table(
+        self, table: TableName, dimension: int, metadata: bytes
+    ) -> bool:
+        schema = cache_schema(require_dimension(dimension), metadata)
+        with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise BackendUnavailable(
+                    f"cannot create the LanceDB directory ({type(exc).__name__})"
+                ) from exc
+            connection = self._connect()
+            try:
+                self._open(table)
+                created = False
+            except TableMissing:
+                created = True
+            try:
+                _with_commit_retry(
+                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
+                )
+            except ValueError as exc:
+                raise SchemaMismatch(f"table {table} has other columns") from exc
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot create table {table} ({type(exc).__name__})"
+                ) from exc
+            handle = self._writer(table)
+            if (
+                _shape(handle.schema) != _shape(schema)
+                or _stored_metadata(handle.schema) != metadata
+            ):
+                raise SchemaMismatch(f"table {table} has other columns or vectors")
+            for spec in CACHE_INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+        return created
+
+    def cache_metadata(self, table: TableName) -> bytes | None:
+        return self._read(table, lambda handle: _stored_metadata(handle.schema))
+
+    def lookup_cache(
+        self, table: TableName, keys: Sequence[str]
+    ) -> dict[str, list[float]]:
+        wanted = sorted(set(require_cache_keys(keys)))
+
+        def read(handle: Any) -> dict[str, list[float]]:
+            found: dict[str, list[float]] = {}
+            for start in range(0, len(wanted), LOOKUP_SLICE):
+                part = wanted[start : start + LOOKUP_SLICE]
+                clause = (
+                    f"text_sha256 IN ({', '.join(quote_literal(key) for key in part)})"
+                )
+                for row in self._rows(handle, clause, ["text_sha256", "vector"]):
+                    found.setdefault(str(row["text_sha256"]), list(row["vector"]))
+            return found
+
+        if not wanted:
+            return {}
+        return self._read(table, read)
+
+    def add_cache_rows(
+        self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]
+    ) -> CacheWrite:
+        with self._write_lock:
+            handle = self._writer(table)
+            dimension = self._dimension(handle, table)
+            kept, duplicates = distinct_rows(rows, dimension)
+            if not kept:
+                return CacheWrite(inserted=0, present=0, duplicates=duplicates)
+            data = pa.Table.from_arrays(
+                [
+                    pa.array([key for key, _ in kept], pa.string()),
+                    pa.FixedSizeListArray.from_arrays(
+                        pa.array(
+                            [value for _, vector in kept for value in vector],
+                            pa.float32(),
+                        ),
+                        dimension,
+                    ),
+                ],
+                schema=handle.schema,
+            )
+            try:
+                merged = (
+                    handle.merge_insert("text_sha256")
+                    .when_not_matched_insert_all()
+                    .execute(data)
+                )
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+            inserted = int(merged.num_inserted_rows)
+            self._swap(table)
+        return CacheWrite(
+            inserted=inserted, present=len(kept) - inserted, duplicates=duplicates
+        )
+
+    def cache_batches(
+        self, table: TableName, *, batch_size: int
+    ) -> Iterator[list[tuple[str, list[float]]]]:
+        if batch_size < 1:
+            raise ValueError("batch_size must be 1 or more")
+        handle = self._handle(table)
+        try:
+            reader = (
+                handle.search()
+                .select(["text_sha256", "vector"])
+                .limit(None)
+                .to_batches(batch_size)
+            )
+            for batch in reader:
+                keys = batch.column("text_sha256").to_pylist()
+                vectors = batch.column("vector").to_pylist()
+                yield list(zip(keys, vectors, strict=True))
+        except (BackendError, ConflictError):
+            raise
+        except Exception as exc:
+            raise BackendError(
+                f"read of {table} failed ({type(exc).__name__})"
+            ) from exc
 
     # -- versions -------------------------------------------------------------
 

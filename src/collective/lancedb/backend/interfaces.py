@@ -18,6 +18,7 @@ Rules for every search method (added by the full-text and vector search):
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import NewType
@@ -27,6 +28,7 @@ from typing import runtime_checkable
 if TYPE_CHECKING:
     from collective.lancedb.backend.predicate import Predicate
     from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import CacheWrite
     from collective.lancedb.backend.records import ChunkKeyPage
     from collective.lancedb.backend.records import ChunkSet
     from collective.lancedb.backend.records import ChunkSetsResult
@@ -324,6 +326,49 @@ class LanceBackend(Protocol):
         uid, chunk_index). Follows the rules for search methods above. A
         query of another dimension is a ``ValueError``.
         """
+        ...
+
+    # -- vector cache -------------------------------------------------------------
+
+    def ensure_cache_table(
+        self, table: TableName, dimension: int, metadata: bytes
+    ) -> bool:
+        """Create the cache table with its key index; True when it was created.
+
+        Raises ``SchemaMismatch`` if the table exists with other columns or
+        another fingerprint (``metadata``).
+        """
+        ...
+
+    def cache_metadata(self, table: TableName) -> bytes | None:
+        """The fingerprint stored with the cache table; None if it has none."""
+        ...
+
+    def lookup_cache(
+        self, table: TableName, keys: Sequence[str]
+    ) -> dict[str, list[float]]:
+        """The vectors of the keys the cache table has, by key.
+
+        A key that is not a cache key is a ``ValueError``.
+        """
+        ...
+
+    def add_cache_rows(
+        self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]
+    ) -> CacheWrite:
+        """Add the rows whose key the table does not have yet.
+
+        A row never replaces one with the same key. Of rows with the same
+        key in one call the first is kept. A key that is not a cache key,
+        or a vector of another dimension, is a ``ValueError``.
+        """
+        ...
+
+    def cache_batches(
+        self, table: TableName, *, batch_size: int
+    ) -> Iterator[list[tuple[str, list[float]]]]:
+        """Every row of the cache table, ``batch_size`` rows at a time, from
+        the version open when the iteration starts."""
         ...
 
     # -- versions -------------------------------------------------------------
