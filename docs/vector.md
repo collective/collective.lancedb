@@ -384,11 +384,16 @@ again, it embeds the documents that waited, without starting over.
   **Build the index again from empty**) has the vectors compared with the
   documents again: the build's end deletes the rows of documents the
   catalog no longer has, and the comparison removes their vectors, also
-  when the write that deleted them was interrupted. Vector and hybrid
-  searches go on answering meanwhile; documents whose vectors match are
-  not embedded again. For 60,000 documents that is
-  about 120 rounds of the worker (500 documents each). How long a round
-  takes was not measured; measure it when vector search is first set up.
+  when the write that deleted them was interrupted. A whole build writes
+  every document again, so every document is embedded again, also when
+  its text did not change. Meanwhile vector and hybrid searches answer
+  from the chunks already there: their permission and date columns are
+  those of their last embedding, and every result still goes through the
+  catalog's check. A document whose permissions change before it is
+  embedded again leaves the vector results until it is. The comparison
+  itself reads every document: for 60,000 documents that is about 120
+  rounds of the worker (500 documents each). How long a round takes was
+  not measured; measure it when vector search is first set up.
 - **A rebuild of the documents table** (see
   [operations.md](operations.md#rebuilding-into-a-new-table)) changes
   nothing for the vectors: the rows keep their generations, and no
