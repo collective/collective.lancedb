@@ -555,28 +555,40 @@ COLLECTIVE_LANCEDB_ROLE=writer bin/zconsole debug etc/zope.conf
 ```
 
 Pass `model_id="..."` when the site does not use the default model.
-`import_file` runs only in a process with the role `writer` (scripts
+`import_file` loads the site's model first, to learn its revision: the
+shell needs `FASTEMBED_CACHE_PATH` and `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`
+as the writer has them, and the memory of a loaded model (as much as the
+writer uses for it). `import_file` runs only in a process with the role `writer` (scripts
 otherwise use `none`), only on the directory recorded in the ZODB (import
 after the add-on is installed and the writer ran once), and takes the
 writer lease for the time it runs: `writer_running` means another process
 holds the lease. Right after a writer was killed its lease lasts up to 60
-seconds; wait and try again. Not getting `writer_running` does not prove
-that the writer is stopped: a writer that has not served a request yet
-holds no lease. On a network file system, follow the rules of
+seconds; wait and try again. **Not getting `writer_running` does not prove
+that the writer is stopped**: a writer that has not served a request yet
+holds no lease. Make sure that no writer process runs before the import. On a network file system, follow the rules of
 [zeo.md](zeo.md#where-the-writer-runs): this process counts as a writer,
 start it after the writer stopped and start the writer after it ended.
 
 A file made by another model, revision or prefix is refused
 (`fingerprint_mismatch`); rows that are not a key and a vector are left
 out and counted. An import keeps the lease for at most 30 minutes and
-then stops (`stopped`); a large file may take several runs. It also stops,
-before it changes anything more, when it no longer holds the lease. Run it
-again with the same file: rows already there are left alone, and the step
-that indexes them runs at the end. `maintenance` says whether that step
+then stops: **`stopped: True` is not a failure**. The rows written so far
+are kept; a large file may take several runs. It also stops, before it
+changes anything more, when it no longer holds the lease. Run it again
+with the same file: rows already there are left alone (`present`), the
+rest goes in (`inserted`), and the step that indexes them runs at the end. `maintenance` says whether that step
 finished (`done`), was interrupted, or failed; anything but `done` means:
 run the import again. A build reports the same and ends with the exit
 status 1 when its maintenance did not finish, or when no document could be
 cut into chunks.
+
+After the writer starts, the status page shows `vector.cache.state` as
+`null` until the writer has loaded the model with vector search on: it
+looks for the table only then, in its first round with the model, and the
+state moves to `checking`. `absent` means it looked and found no table of the model's
+fingerprint (compare the fingerprint hashes). Before that, what went in
+shows elsewhere: the import's report (`table`, `inserted`, `present`) and
+the status page's `tables.vector_caches`.
 
 Start the writer and let it embed (turn vector search on, or **Build the
 vectors again**). The status page shows `cache.state`:
