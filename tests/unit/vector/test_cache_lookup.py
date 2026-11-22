@@ -363,3 +363,69 @@ def test_one_document_again_and_again_does_not_pass_the_sample(world: World) -> 
     # Two hits of one document, however often it comes: still checking.
     assert cache.state == "checking"
     assert cache.checked >= 16
+
+
+def eight_bodies(word: str) -> list[str]:
+    """Eight bodies of two chunks each, every chunk its own words."""
+    return [" ".join(f"{word}{n}{letter}" for letter in "abcdefgh") for n in range(8)]
+
+
+def test_hits_of_a_failed_embedding_go_back_to_the_sample(world: World) -> None:
+    bodies = eight_bodies("k")
+    cache = make_cache(world, model_rows(world, *bodies))
+    world.ready()
+    # The model fails on every text of these documents in the first round.
+    world.model._fail_on = ("k",)
+    world.write(*(world.doc(f"k{n}", body=body) for n, body in enumerate(bodies)))
+    world.tick()
+    assert cache.state == "checking"
+    # Places taken but never compared were given back.
+    assert cache._sampled == {}
+    world.model._fail_on = ()
+    world.run()
+    assert cache.state == "active"
+
+
+def test_a_document_that_keeps_failing_leaves_nothing_behind(world: World) -> None:
+    body = eight_bodies("v")[0]
+    cache = make_cache(world, model_rows(world, body))
+    world.ready()
+    world.model._fail_on = ("v",)
+    for generation in range(1, 20):
+        world.write(world.doc("v0", generation, body=body))
+        world.tick()
+    assert cache.state == "checking"
+    assert cache._sampled == {}
+    assert cache._pending == []
+
+
+def test_hits_of_documents_the_tick_had_no_time_for_go_back(world: World) -> None:
+    bodies = eight_bodies("m")
+    cache = make_cache(world, model_rows(world, *bodies))
+    world.ready()
+    # Every call to the model takes longer than a tick may: one document
+    # per tick, the others wait.
+    world.seconds_per_call = 10.0
+    world.write(*(world.doc(f"m{n}", body=body) for n, body in enumerate(bodies)))
+    world.tick()
+    assert set(cache._sampled.values()) <= {2}
+    assert len(cache._sampled) <= 1
+    world.run()
+    assert cache.state == "active"
+
+
+def test_a_tick_that_raised_leaves_no_reservation(world: World) -> None:
+    from types import SimpleNamespace
+
+    bodies = eight_bodies("r")
+    cache = make_cache(world, model_rows(world, *bodies))
+    cache.resolve(world.backend, world.model.model_revision)
+    texts = [chunk_texts(world, body) for body in bodies]
+    holders = [SimpleNamespace() for _ in bodies]
+    names = [("/site", f"r{n}") for n in range(8)]
+    cache.known(world.backend, holders, texts, names)
+    assert len(cache._pending) == 16
+    # The tick raised before settle: the next lookup starts afresh.
+    cache.known(world.backend, holders[:1], texts[:1], names[:1])
+    assert len(cache._pending) == 2
+    assert cache._sampled == {}
