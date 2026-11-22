@@ -2,3 +2,11 @@
 [settings]
 requirements-in = requirements.txt
 main-package = -e .
+; The test tools of the Plone 6.2 constraints, for every series built here.
+; With older pytest-plone the Plone layers are set up again for every test
+; class, which makes a full run several times slower. These win over the
+; series constraints (Plone 6.1 pins pytest-plone 1.0.0a2).
+version-overrides =
+    pytest-plone==1.1.0
+    pytest==9.1.1
+    zope.pytestlayer==9.2
