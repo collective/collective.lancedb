@@ -27,6 +27,10 @@ MESSAGES = {
     501: ("NotImplemented", "This search mode is not offered by this site."),
 }
 INVALID_MESSAGE = "The search request has an argument that is not accepted."
+#: The refused arguments named in a message: at most this many, each cut
+#: to this length, so that a request cannot make the answer large.
+REFUSED_NAMES = 10
+REFUSED_NAME_LENGTH = 50
 
 
 def status_for(found: Sequence[str], *, strict_syntax: bool) -> tuple[int, str] | None:
@@ -46,12 +50,27 @@ def status_for(found: Sequence[str], *, strict_syntax: bool) -> tuple[int, str] 
     return None
 
 
-def error_body(status: int, reason: str) -> dict[str, Any]:
+def error_body(
+    status: int, reason: str, *, refused: Sequence[str] = ()
+) -> dict[str, Any]:
     """The error body: a type, a fixed message and the reason; never uids,
-    counts or the query."""
+    counts or the query. ``refused`` names the arguments a request may not
+    give; their values are never shown."""
     error_type, message = MESSAGES[status]
     if reason == "invalid_request":
         message = INVALID_MESSAGE
+        if refused:
+            shown = [
+                name
+                if len(name) <= REFUSED_NAME_LENGTH
+                else name[:REFUSED_NAME_LENGTH] + "..."
+                for name in refused[:REFUSED_NAMES]
+            ]
+            if len(refused) > REFUSED_NAMES:
+                shown.append("...")
+            names = ", ".join(shown)
+            hint = "; use q for the text" if "SearchableText" in refused else ""
+            message = f"{message} Not accepted: {names}{hint}."
     return {"error": {"type": error_type, "message": message, "reason": reason}}
 
 

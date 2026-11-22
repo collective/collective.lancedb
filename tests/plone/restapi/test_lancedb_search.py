@@ -213,6 +213,77 @@ def test_unknown_or_control_argument_gives_400(site: Site, extra: str) -> None:
     assert body(browser)["error"]["reason"] == "invalid_request"
 
 
+def test_400_names_the_refused_arguments_not_their_values(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&foo=valueone&bar=valuetwo")
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert (error["type"], error["reason"]) == ("BadRequest", "invalid_request")
+    assert browser.headers["Cache-Control"] == "no-store"
+    message = error["message"]
+    assert "bar, foo" in message
+    assert "valueone" not in json.dumps(body(browser))
+    assert "valuetwo" not in json.dumps(body(browser))
+    assert "use q" not in message
+
+
+def test_400_for_searchabletext_says_use_q(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&SearchableText=valueone")
+    assert status(browser) == 400
+    message = body(browser)["error"]["message"]
+    assert "SearchableText" in message
+    assert "use q" in message
+    assert "valueone" not in json.dumps(body(browser))
+
+
+def test_400_names_at_most_ten_short_names(site: Site) -> None:
+    site.match("pub2")
+    names = [f"{chr(97 + n)}{'x' * 80}" for n in range(12)]
+    browser = get(site, "q=kumquat&" + "&".join(f"{name}=1" for name in names))
+    assert status(browser) == 400
+    message = body(browser)["error"]["message"]
+    shown = message.split(": ", 1)[1].removesuffix(".").split(", ")
+    # Ten names, each cut with a mark, and a mark for the two left out.
+    assert len(shown) == 11
+    assert shown[-1] == "..."
+    assert all(len(name) == 53 and name.endswith("...") for name in shown[:10])
+    assert "x" * 50 not in message
+
+
+def test_400_with_odd_names_is_still_json(site: Site) -> None:
+    from urllib.parse import quote
+
+    site.match("pub2")
+    odd = 'a"b<c>\nd'
+    browser = get(site, f"q=kumquat&{quote(odd)}=valueone")
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert odd in error["message"]
+    assert error["reason"] == "invalid_request"
+    assert "valueone" not in json.dumps(body(browser))
+
+
+def test_other_400s_keep_the_fixed_message(site: Site) -> None:
+    site.match("pub2")
+    for query in ("q=", "q=kumquat&b_size=abc", "q=kumquat&path=nope"):
+        browser = get(site, query)
+        assert status(browser) == 400
+        error = body(browser)["error"]
+        assert error == {
+            "type": "BadRequest",
+            "message": "The search request has an argument that is not accepted.",
+            "reason": "invalid_request",
+        }
+        assert browser.headers["Cache-Control"] == "no-store"
+
+
+def test_accepted_arguments_are_not_refused(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&portal_type=Document&b_size=5&snippet=0")
+    assert status(browser) == 200
+
+
 @pytest.mark.parametrize(
     "query", ["portal_type.not=Folder", "path.query=/plone", "b_size=abc", "q="]
 )
