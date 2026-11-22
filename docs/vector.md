@@ -302,6 +302,8 @@ is never loaded by the page):
 | `cursor` | Whether a pass over every document is under way. |
 | `scanning` | Whether the vectors are being embedded or compared with every document. While `state` is `ready`, vector and hybrid searches answer meanwhile. |
 | `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). |
+| `index` | The approximate index of the vectors as the table reports it (`index_type`, `distance`, `segments`, `indexed_rows`, `unindexed_rows`), or `null` without one. Its segments are here: `index_segments` of [operations.md](operations.md) counts those of the documents table. |
+| `index_due` | **Build the vector index** is due: no index, `state` is `ready` and the table has 30,000 chunks or more (for example after **Build the vectors again**). Not a warning. |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
@@ -363,6 +365,44 @@ failure there does not stop the keyword index; it is counted in
   not under `vector`. This points to a defect, not to a setting: once it
   is removed, the waiting work is written, and **Build the vectors again**
   makes sure of the vectors.
+
+## The approximate index of the vectors
+
+Without an index, a vector search compares the query with every chunk the
+user may see, so it takes longer as the table grows. **Build the vector
+index** (confirmed) asks the worker to make an approximate index of the
+vectors (IVF with scalar quantization, cosine distance), or to make it
+again. Searches use it from then on; readers pick it up with their next
+refresh of the chunks table.
+
+- It is made only by this action: never on its own, and not below 30,000
+  chunks (`below_threshold`), where comparing every chunk is about as
+  fast. Press it once the first build of the vectors is done
+  (`index_due`), and again when the table has grown much.
+- The worker writes nothing else while it runs (a few seconds for a few
+  hundred thousand chunks on synthetic data): press it when few documents
+  are edited. It is not made while the vectors are built again
+  (`skipped_rebuilding`).
+- The result is what the table shows afterwards: `created` or
+  `retrained`, `not_committed`, or the type of an error. An `interrupted`
+  result does not say whether the index was made: an index shown on the
+  status page may be the earlier one. Press the action again when in
+  doubt.
+- Chunks written after the index are found at once; the regular
+  maintenance adds them to it and merges its segments.
+- A search with the index reads a fixed number of the nearest candidates
+  it finds, with the distances of the stored vectors, so the pages of a
+  search do not change with the page asked for. The approximate index may
+  leave out some of the nearest chunks.
+- The user's permissions filter the chunks before the index is searched,
+  and every result is checked again by the catalog, as without the index.
+- An index of another kind or distance (made by another version) is not
+  used: every chunk is compared, and the log says so once. Press the
+  action to make it again.
+- **Build the vectors again** makes the chunks table again without the
+  index: press **Build the vector index** again once the vectors are
+  built.
+- Upgrade every process to this version before building the vector index.
 
 ## Building the vectors again
 
@@ -620,8 +660,15 @@ every wrong row.
 
 Each process that embeds or answers vector searches, including every
 process that answers the search page with the hybrid ranking, holds one
-copy of the model in memory, loaded on first use. Its size and the time an embedding
-takes were not measured for this version. Choose
+copy of the model in memory. A reader starts loading it with its first
+request, in the background, when a site's search page is hybrid, and never
+downloads it; other readers load it on first use. While it loads, the
+search page answers by keywords (`embedding_unavailable` in
+`vector.site_search_fallbacks`); a search that comes before the load
+starts may load it in its request. After switching the search page to
+hybrid, restart the readers to have the model loaded at start-up. Its
+size and the time an embedding takes were not measured for this version.
+Choose
 `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` per host, next to the Zope
 threads. The chunks table is maintained like the documents table, also
 after permission changes alone; on the writer's memory and the fragments
