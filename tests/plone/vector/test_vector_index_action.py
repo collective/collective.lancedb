@@ -14,6 +14,8 @@ from collective.lancedb.vector.state import state_of
 
 from .conftest import Site
 
+pytestmark = pytest.mark.plone
+
 
 class Keep:
     def may_continue(self) -> bool:

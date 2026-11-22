@@ -22,6 +22,7 @@ from .test_worker_to_rest import until_ready
 
 pytestmark = [
     pytest.mark.plone,
+    pytest.mark.lancedb,
     pytest.mark.filterwarnings(
         "ignore:Use method is_structural_folder:DeprecationWarning"
     ),

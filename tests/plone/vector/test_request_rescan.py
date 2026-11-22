@@ -23,7 +23,7 @@ from .conftest import NOW
 from .conftest import Site
 from .conftest import gen
 
-pytestmark = pytest.mark.plone
+pytestmark = [pytest.mark.plone, pytest.mark.lancedb]
 
 
 def settle(site: Site) -> list[Any]:

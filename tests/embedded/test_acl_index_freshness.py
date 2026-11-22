@@ -30,6 +30,8 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.text.syntax import parse_catalog_text
 
+pytestmark = pytest.mark.lancedb
+
 SITE = "/site"
 TABLE = documents_table_name(SITE)
 NOW = datetime(2026, 11, 19, tzinfo=UTC)

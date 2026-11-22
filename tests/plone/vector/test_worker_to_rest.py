@@ -38,6 +38,7 @@ from collective.lancedb.vector.state import state_of
 
 pytestmark = [
     pytest.mark.plone,
+    pytest.mark.lancedb,
     pytest.mark.filterwarnings(
         "ignore:Use method is_structural_folder:DeprecationWarning"
     ),
