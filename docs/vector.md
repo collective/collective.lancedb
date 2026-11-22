@@ -543,6 +543,7 @@ did not finish:
 | `cannot load <model>: the model did not get the GPU (providers: [...])` | 1 | The GPU build is there, but CUDA could not be used (libraries, driver, no visible GPU). | Check the versions and `get_available_providers()` as above. |
 | `cannot load <model>: ...` (other) | 1 | The model's files are not in `FASTEMBED_CACHE_PATH` (the build never downloads), or cannot be read. | Copy the site's model directory and point `FASTEMBED_CACHE_PATH` to it. |
 | `refused: the revision of the loaded model is not known` | 1 | The model directory does not say which revision it holds. | Use a model directory fetched by `collective.lancedb.embedding.download` (or the site's). |
+| `refused: unreadable: ...` | 1 | The output already holds a table of this name that cannot be read as this model's cache (no fingerprint, or vectors of another width). | Look at the output; build into a new directory. Do not run again on the same output. |
 | `refused: fingerprint_mismatch: ...`, `refused: made_differently: ...` | 1 | The output already holds a table of another model, or made by other library versions or another provider. | Build into a new directory. |
 | `failed: <error>: ...` | 1 | A table of the copy or of the output could not be read or written. | Check the copy (take it again while the writer is stopped) and the disk. A partial output is kept: running again goes on from it. |
 | `failed: no document could be cut into chunks` | 1 | The tokenizer of the model failed on every document. | Check the model directory and the versions. |
@@ -602,7 +603,7 @@ vectors again**). The status page shows `cache.state`:
 
 | State | Meaning |
 |---|---|
-| `absent` | No cache table for this model's fingerprint. Compare the fingerprint hash with the one `build` printed. |
+| `absent` | No cache table for this model's fingerprint. Normal on a site that uses no cache. After an import, compare the fingerprint hash with the one `build` printed. |
 | `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. A small trial of fewer than eight documents may stay here: that is not a failure. |
 | `active` | Hits are used. |
 | `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
