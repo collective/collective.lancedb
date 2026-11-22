@@ -376,8 +376,11 @@ refresh of the chunks table.
 
 - It is made only by this action: never on its own, and not below 30,000
   chunks (`below_threshold`), where comparing every chunk is about as
-  fast. Press it once the first build of the vectors is done
-  (`index_due`), and again when the table has grown much.
+  fast. Press it once the first build of the vectors is done:
+  `index_due` marks that first time only (no index yet). Press it again,
+  so that the index is trained on the present vectors, when the table has
+  grown or changed much, for example after **Index every document again**
+  or **Build the vectors again**.
 - The worker writes nothing else while it runs (a few seconds for a few
   hundred thousand chunks on synthetic data): press it when few documents
   are edited. It is not made while the vectors are built again
@@ -387,8 +390,11 @@ refresh of the chunks table.
   result does not say whether the index was made: an index shown on the
   status page may be the earlier one. Press the action again when in
   doubt.
-- Chunks written after the index are found at once; the regular
-  maintenance adds them to it and merges its segments.
+- Chunks written after the index are found at once: until the regular
+  maintenance adds them to the index (as a new segment, in its first
+  step), a search compares them one by one besides the index
+  (`vector.index.unindexed_rows`). The maintenance also merges the
+  segments; it does not train the index again.
 - A search with the index reads a fixed number of the nearest candidates
   it finds, with the distances of the stored vectors, so the pages of a
   search do not change with the page asked for. The approximate index may
@@ -687,8 +693,12 @@ every wrong row.
   documents again: the build's end deletes the rows of documents the
   catalog no longer has, and the comparison removes their vectors, also
   when the write that deleted them was interrupted. A whole build writes
-  every document again, so every document is embedded again, also when
-  its text did not change. Meanwhile vector and hybrid searches answer
+  every document again, so every document goes through the vector queue
+  again (`vector.pending`), also when its text did not change. With the
+  [vector cache](#the-vector-cache) in place, the cache answers for the
+  texts it holds and the model does not run for them: the wait is the time
+  to take the queue through. Without a cache, every document is embedded
+  again. Meanwhile vector and hybrid searches answer
   from the chunks already there: their permission and date columns are
   those of their last embedding, and every result still goes through the
   catalog's check. A document whose permissions change before it is
