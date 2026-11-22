@@ -326,10 +326,12 @@ def test_an_import_that_loses_the_lease_stops(tmp_path: Path) -> None:
     file = tmp_path / "cache.parquet"
     cache_tools.run_export(ReadOnlyBackend(tmp_path / "out"), file)
     (tmp_path / "site").mkdir()
-    report = cache_tools.run_import(
-        EmbeddedBackend(tmp_path / "site"), file, current(), may_continue=lambda: False
-    )
+    site = EmbeddedBackend(tmp_path / "site")
+    report = cache_tools.run_import(site, file, current(), may_continue=lambda: False)
+    # Stopped before the first change: no table was made.
     assert report.stopped is True
+    assert report.maintenance == "not run"
+    assert site.list_tables() == []
 
 
 # -- the production checks -----------------------------------------------------
@@ -615,3 +617,98 @@ def test_a_build_that_could_cut_no_document_fails(
     args = ["build", str(copy), str(tmp_path / "out")]
     assert cache_tools.main(args, environ=environ, out=out) == 1
     assert "unreadable_documents: 1" in out.getvalue()
+
+
+def test_an_import_whose_lease_ends_during_maintenance_says_so(tmp_path: Path) -> None:
+    file = exported_file(tmp_path)
+    (tmp_path / "site").mkdir()
+    site = EmbeddedBackend(tmp_path / "site")
+    calls = iter([True, True, True, False])
+    report = cache_tools.run_import(
+        site, file, current(), may_continue=lambda: next(calls, False)
+    )
+    assert report.inserted == 3
+    assert report.maintenance == "interrupted"
+
+
+def test_a_failed_maintenance_is_not_reported_as_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.records import MaintenanceReport
+    from collective.lancedb.backend.records import StepResult
+
+    file = exported_file(tmp_path)
+    (tmp_path / "site").mkdir()
+    site = EmbeddedBackend(tmp_path / "site")
+    failed = MaintenanceReport(
+        table="t",
+        version_before=1,
+        version_after=1,
+        unindexed_before=3,
+        unindexed_after=3,
+        versions_removed=0,
+        steps=(StepResult("index", True, False, 0.0, "OSError"),),
+    )
+    monkeypatch.setattr(site, "maintain", lambda *args, **kwargs: failed)
+    report = cache_tools.run_import(site, file, current())
+    assert report.inserted == 3
+    assert report.maintenance == "failed: index OSError"
+    ok = cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
+    assert ok.maintenance == "done"
+
+
+def test_a_build_whose_maintenance_failed_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cache_tools, "maintenance_outcome", lambda report: "interrupted"
+    )
+    source = copy_with(tmp_path / "copy", "/site", record("/site", "a", BODY_A))
+    report, _ = build(source, tmp_path / "out")
+    assert report.embedded == 3
+    assert report.maintenance == "interrupted"
+
+
+@pytest.mark.usefixtures("site_model")
+def test_a_lost_lease_changes_nothing(
+    production: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, directory, _ = production
+    monkeypatch.setattr(cache_tools._Writing, "holds", lambda self: False)
+    report = cache_tools.import_file(app, exported_file(tmp_path))
+    assert report.stopped is True
+    assert not EmbeddedBackend(directory).table_exists(table_for(current()))
+    with pytest.raises(CacheStepRefused) as caught:
+        cache_tools.drop(app)
+    assert caught.value.reason == "writer_running"
+    assert lease.read(app._p_jar.db()) is None
+
+
+def test_null_elements_are_refused_rows(tmp_path: Path) -> None:
+    raw = json.dumps(dict(current(), provider="cpu"), sort_keys=True).encode()
+    schema = pa.schema(
+        [
+            pa.field("text_sha256", pa.string()),
+            pa.field("vector", pa.list_(pa.float32(), DIMENSION)),
+        ],
+        metadata={CACHE_METADATA_KEY: raw},
+    )
+    good = [1.0] + [0.0] * (DIMENSION - 1)
+    holed = [1.0, None] + [0.0] * (DIMENSION - 2)
+    file = tmp_path / "holes.parquet"
+    pq.write_table(
+        pa.Table.from_arrays(
+            [
+                pa.array([text_key("ok"), text_key("holed")]),
+                pa.FixedSizeListArray.from_arrays(
+                    pa.array(good + holed, pa.float32()), DIMENSION
+                ),
+            ],
+            schema=schema,
+        ),
+        str(file),
+    )
+    (tmp_path / "site").mkdir()
+    report = cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
+    assert (report.inserted, report.refused_rows) == (1, 1)
+    assert set(rows_of(tmp_path / "site")) == {text_key("ok")}

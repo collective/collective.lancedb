@@ -64,3 +64,35 @@ def test_checking_then_active_then_hits_are_used(tmp_path: Path) -> None:
             max(abs(a - b) for a, b in zip(found[0][position], expected, strict=True))
             < 1e-6
         )
+
+
+def test_lancedb_itself_refuses_a_vector_with_a_null_element(tmp_path: Path) -> None:
+    """A null element cannot reach a real cache table (LanceDB refuses the
+    write); the lookup's own check of such rows is tested with the fake
+    backend, and an imported file's rows are checked before they are
+    written."""
+    import lancedb
+    import pyarrow as pa
+    import pytest
+
+    model = FakeEmbeddingProvider(dimension=DIMENSION, max_tokens=6, prefix_tokens=2)
+    fingerprint = fingerprint_of(SPEC, model.model_revision)
+    assert fingerprint is not None
+    table = table_for(fingerprint)
+    backend = EmbeddedBackend(tmp_path / "lancedb")
+    backend.ensure_cache_table(table, DIMENSION, encode_fingerprint(fingerprint))
+    raw = lancedb.connect(str(tmp_path / "lancedb")).open_table(table)
+    with pytest.raises((RuntimeError, ValueError)):
+        raw.add(
+            pa.Table.from_arrays(
+                [
+                    pa.array([text_key("h1 h2")]),
+                    pa.FixedSizeListArray.from_arrays(
+                        pa.array([1.0, None] + [0.0] * (DIMENSION - 2), pa.float32()),
+                        DIMENSION,
+                    ),
+                ],
+                schema=raw.schema,
+            )
+        )
+    assert backend.count_rows(table) == 0

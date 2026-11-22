@@ -694,7 +694,12 @@ def _embed(
     texts = [document.texts() for document in documents]
     known: list[dict[int, Vector]] = [{} for _ in documents]
     if cache is not None and backend is not None and cache.looks_up:
-        known = cache.known(backend, documents, texts)
+        known = cache.known(
+            backend,
+            documents,
+            texts,
+            [(document.record.site_id, document.uid) for document in documents],
+        )
     begun: list[_Document] = []
     broken: set[str] = set()
     buffer: list[tuple[_Document, int, str]] = []

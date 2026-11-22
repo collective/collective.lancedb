@@ -10,11 +10,28 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+import pyarrow as pa
+
 from collective.lancedb.backend.schema import CACHE_KEY_RE
 
 #: Keys asked for in one query: an ``IN`` list of this many 64-digit
 #: literals stays well below what one statement should carry.
 LOOKUP_SLICE = 512
+
+
+def cache_width(schema: pa.Schema) -> int | None:
+    """The vector width of a cache table's schema; None when the columns
+    are not a string key and fixed-width float32 vectors."""
+    if schema.names[:2] != ["text_sha256", "vector"]:
+        return None
+    if not pa.types.is_string(schema.field("text_sha256").type):
+        return None
+    vector = schema.field("vector").type
+    if not pa.types.is_fixed_size_list(vector) or not pa.types.is_float32(
+        vector.value_type
+    ):
+        return None
+    return int(vector.list_size)
 
 
 def require_cache_key(key: object) -> str:

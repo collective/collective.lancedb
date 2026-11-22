@@ -150,3 +150,8 @@ def test_the_site_of_a_documents_table_is_found(harness: Any) -> None:
     assert harness.backend.first_site_id(harness.table) is None
     harness.write(harness.record("a"))
     assert harness.backend.first_site_id(harness.table) == harness.site_id
+
+
+def test_the_width_of_the_vectors_is_read(cache: Any, harness: Any) -> None:
+    assert cache.cache_dimension(TABLE) == DIMENSION
+    assert harness.backend.cache_dimension(harness.table) is None

@@ -62,6 +62,7 @@ from collective.lancedb.embedding.provider import EmbeddingDimensionMismatch
 from collective.lancedb.embedding.provider import EmbeddingNotNormalizable
 from collective.lancedb.embedding.provider import finish_vector
 from collective.lancedb.vector.cache import RECORD_ONLY
+from collective.lancedb.vector.cache import cache_vector
 from collective.lancedb.vector.cache import compared
 from collective.lancedb.vector.cache import decode_fingerprint
 from collective.lancedb.vector.cache import encode_fingerprint
@@ -101,9 +102,8 @@ class CacheStepRefused(RuntimeError):
 
 
 def _versions() -> dict[str, str | None]:
-    found: dict[str, str | None] = {}
+    found: dict[str, str | None] = {"onnxruntime": _runtime_version()}
     for name, distribution in (
-        ("onnxruntime", "onnxruntime"),
         ("fastembed", "fastembed"),
         ("package_version", "collective.lancedb"),
     ):
@@ -112,6 +112,12 @@ def _versions() -> dict[str, str | None]:
         except metadata.PackageNotFoundError:
             found[name] = None
     return found
+
+
+def _runtime_version() -> str | None:
+    from collective.lancedb.embedding.provider import runtime_version
+
+    return runtime_version()
 
 
 def made_here(
@@ -147,6 +153,8 @@ class BuildReport:
     table: str = ""
     seconds: float = 0.0
     tables_read: list[str] = field(default_factory=list)
+    #: The outcome of the last maintenance of the output table.
+    maintenance: str = ""
 
 
 def _within(inner: Path, outer: Path) -> bool:
@@ -282,7 +290,7 @@ def run_build(
         report.embedded += written.inserted
         since_maintenance += written.inserted
         if since_maintenance >= ROWS_BETWEEN_MAINTENANCE:
-            _maintain_output(output, table)
+            report.maintenance = _maintain_output(output, table)
             since_maintenance = 0
 
     for name in chosen:
@@ -301,17 +309,31 @@ def run_build(
         if limit is not None and report.documents >= limit:
             break
     flush()
-    _maintain_output(output, table)
+    report.maintenance = _maintain_output(output, table)
     report.seconds = round(clock() - started, 1)
     return report
 
 
-def _maintain_output(output: LanceBackend, table: TableName) -> None:
+def _maintain_output(output: LanceBackend, table: TableName) -> str:
     # Nobody reads the output of a build while it runs: old versions can go
     # at once.
-    output.maintain(
-        table, MaintenancePolicy(retention_seconds=0, allow_zero_retention=True)
+    return maintenance_outcome(
+        output.maintain(
+            table, MaintenancePolicy(retention_seconds=0, allow_zero_retention=True)
+        )
     )
+
+
+def maintenance_outcome(report: Any) -> str:
+    """``done``, ``interrupted``, or ``failed: <step> <error>``: the rows
+    of a step are in either way, but an index or a cleanup that did not
+    run is not reported as done."""
+    failed = [f"{step.name} {step.error}" for step in report.steps if step.error]
+    if failed:
+        return "failed: " + ", ".join(failed)
+    if report.interrupted:
+        return "interrupted"
+    return "done"
 
 
 def build(
@@ -388,6 +410,10 @@ def build(
     _print_report(report, out)
     if report.documents and report.unreadable_documents == report.documents:
         print("failed: no document could be cut into chunks", file=out)
+        return 1
+    if report.maintenance != "done":
+        # The rows are in; run the build again to finish the table.
+        print(f"failed: maintenance {report.maintenance}", file=out)
         return 1
     return 0
 
@@ -499,6 +525,9 @@ class ImportReport:
     refused_rows: int = 0
     fingerprint: str = ""
     stopped: bool = False
+    #: ``done``, ``interrupted``, ``failed: ...``, or ``not run`` (the
+    #: import stopped first). Run the same file again to finish.
+    maintenance: str = "not run"
     seconds: float = 0.0
 
 
@@ -550,10 +579,11 @@ def checked_rows(
         if not isinstance(key, str) or CACHE_KEY_RE.fullmatch(key) is None:
             refused += 1
             continue
-        try:
-            kept.append((key, finish_vector(vector or [], dimension=dimension)))
-        except _BAD_VECTOR:
+        checked = cache_vector(vector, dimension)
+        if checked is None:
             refused += 1
+            continue
+        kept.append((key, checked))
     return kept, refused
 
 
@@ -573,13 +603,19 @@ def run_import(
         raise CacheStepRefused("fingerprint_mismatch", "the file was made otherwise")
     table = table_for(fingerprint)
     dimension = int(fingerprint["dimension"])
+    report = ImportReport(table=table, fingerprint=fingerprint_hash(fingerprint))
     if backend.table_exists(table):
         stored = decode_fingerprint(backend.cache_metadata(table))
         if stored is None or compared(stored) != compared(fingerprint):
             raise CacheStepRefused("fingerprint_mismatch", "the table differs")
+        if backend.cache_dimension(table) != dimension:
+            raise CacheStepRefused("unreadable", "the table has other columns")
+    elif not may_continue():
+        # The lease may be another process's: nothing is changed.
+        report.stopped = True
+        return report
     else:
         backend.ensure_cache_table(table, dimension, raw)
-    report = ImportReport(table=table, fingerprint=fingerprint_hash(fingerprint))
     since_maintenance = 0
     for batch in file_rows(path):
         if not may_continue():
@@ -597,10 +633,16 @@ def run_import(
         if since_maintenance >= ROWS_BETWEEN_MAINTENANCE and may_continue():
             # As in a build: keys looked up among rows outside the index
             # are slow.
-            backend.maintain(table, _site_policy())
+            report.maintenance = maintenance_outcome(
+                backend.maintain(table, _site_policy(), should_continue=may_continue)
+            )
             since_maintenance = 0
     if not report.stopped and may_continue():
-        backend.maintain(table, _site_policy())
+        report.maintenance = maintenance_outcome(
+            backend.maintain(table, _site_policy(), should_continue=may_continue)
+        )
+    elif not report.stopped:
+        report.stopped = True
     report.seconds = round(clock() - started, 1)
     return report
 
@@ -649,6 +691,17 @@ class _Writing:
         self.held = True
         logger.info(
             "this process took the writer lease (previous holder: %s)", got.previous
+        )
+
+    def holds(self) -> bool:
+        """Whether this process still holds the lease (read from the ZODB)."""
+        from collective.lancedb.indexing import lease
+
+        current = lease.read(self.db)
+        return (
+            current is not None
+            and current.owner == self.owner
+            and current.until > time.time()
         )
 
     def keepalive(self) -> Any:
@@ -708,7 +761,10 @@ def import_file(
     try:
         with writing.keepalive() as keep:
             return run_import(
-                writing.backend, Path(path), current, may_continue=keep.may_continue
+                writing.backend,
+                Path(path),
+                current,
+                may_continue=lambda: keep.may_continue() and writing.holds(),
             )
     finally:
         writing.release()
@@ -728,7 +784,10 @@ def drop(app: Any, *, name: str | None = None, model_id: str = DEFAULT_MODEL) ->
         raise CacheStepRefused("not_a_cache_table", name)
     writing.take()
     try:
-        writing.backend.drop_table(table)
+        with writing.keepalive() as keep:
+            if not (keep.may_continue() and writing.holds()):
+                raise CacheStepRefused(WRITER_RUNNING, "the writer lease was lost")
+            writing.backend.drop_table(table)
         return table
     finally:
         writing.release()
