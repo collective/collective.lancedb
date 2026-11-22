@@ -76,6 +76,8 @@ from collective.lancedb.indexing.versions import new_body_version
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.security.current import CurrentVersions
 
+pytestmark = pytest.mark.lancedb
+
 SITE = "/a"
 TABLE = documents_table_name(SITE)
 UID = "doc"
