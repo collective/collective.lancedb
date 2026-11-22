@@ -383,6 +383,22 @@ also deletes the rows of documents deleted since the switch (the catalog
 no longer has them, and the final authorization never shows them). It is
 not required for safety; run it to be back to the current state soon.
 
+Until it reaches a document edited since the switch (or the
+reconciliation does), that document stays out of the search: its older
+text is never shown, and it is not found. The window is as long as the
+whole build, and grows with the number of documents, not with the
+number edited. To estimate it, read `outbox.build.done` twice some
+minutes apart while it runs: the documents per second between the two,
+divided into the documents of the site, give the time of the whole
+build. Meanwhile:
+
+- `outbox.build` shows the build while it runs (`done`, `failed`,
+  `error`) and is empty once it ended;
+- then, with vector search on, `vector.pending` holds the documents the
+  build wrote, which go through the vector queue again (see
+  [vector.md](vector.md#when-the-documents-table-changes)); vector and
+  hybrid searches answer from the chunks already there meanwhile.
+
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or
 `columns` again.
