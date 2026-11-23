@@ -527,6 +527,12 @@ class ImportReport:
     refused_rows: int = 0
     fingerprint: str = ""
     stopped: bool = False
+    #: Rows of the file, read or not.
+    rows_in_file: int = 0
+    #: Rows of the file not read yet: above zero only when it stopped.
+    rows_left: int = 0
+    #: What to do next; empty when the import went to the end.
+    next_step: str = ""
     #: ``done``, ``interrupted``, ``failed: ...``, or ``not run`` (the
     #: import stopped first). Run the same file again to finish.
     maintenance: str = "not run"
@@ -605,15 +611,18 @@ def run_import(
         raise CacheStepRefused("fingerprint_mismatch", "the file was made otherwise")
     table = table_for(fingerprint)
     dimension = int(fingerprint["dimension"])
-    report = ImportReport(table=table, fingerprint=fingerprint_hash(fingerprint))
+    report = ImportReport(
+        table=table,
+        fingerprint=fingerprint_hash(fingerprint),
+        rows_in_file=_rows_in(path),
+    )
     if backend.table_exists(table):
         mismatch = table_mismatch(backend, table, fingerprint)
         if mismatch is not None:
             raise CacheStepRefused(mismatch, "the table differs")
     elif not may_continue():
         # The lease may be another process's: nothing is changed.
-        report.stopped = True
-        return report
+        return _stopped(report)
     else:
         backend.ensure_cache_table(table, dimension, raw)
     since_maintenance = 0
@@ -643,7 +652,31 @@ def run_import(
         )
     elif not report.stopped:
         report.stopped = True
+    if report.stopped:
+        _stopped(report)
     report.seconds = round(clock() - started, 1)
+    return report
+
+
+#: What a stopped import says to do: it goes on from where it stopped.
+RUN_AGAIN = (
+    "run import_file again with the same file: rows already in are left "
+    "alone and the rest goes in"
+)
+
+
+def _rows_in(path: Path) -> int:
+    import pyarrow.parquet as pq
+
+    # From the file's footer: no row is read.
+    return int(pq.ParquetFile(str(path)).metadata.num_rows)
+
+
+def _stopped(report: ImportReport) -> ImportReport:
+    report.stopped = True
+    read = report.inserted + report.present + report.repeated + report.refused_rows
+    report.rows_left = max(report.rows_in_file - read, 0)
+    report.next_step = RUN_AGAIN
     return report
 
 

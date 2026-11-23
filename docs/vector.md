@@ -594,7 +594,9 @@ then stops: **`stopped: True` is not a failure**. The rows written so far
 are kept; a large file may take several runs. It also stops, before it
 changes anything more, when it no longer holds the lease. Run it again
 with the same file: rows already there are left alone (`present`), the
-rest goes in (`inserted`), and the step that indexes them runs at the end. `maintenance` says whether that step
+rest goes in (`inserted`), and the step that indexes them runs at the end.
+A stopped import's report says so (`next_step`) and how many rows of the
+file it did not read yet (`rows_left`, of `rows_in_file`). `maintenance` says whether that step
 finished (`done`), was interrupted, or failed; anything but `done` means:
 run the import again. A build reports the same and ends with the exit
 status 1 when its maintenance did not finish, or when no document could be
