@@ -42,6 +42,8 @@ class StandIn:
         self.rescans: list[Any] = []
         self.index_builds: list[Any] = []
         self.index_answer = "created"
+        #: ("mark", site) and ("clear", site), in order.
+        self.index_marks: list[tuple[str, Any]] = []
         #: When a list, the calls of the steps are appended in order.
         self.order: list[str] | None = None
 
@@ -86,6 +88,16 @@ class StandIn:
             self.order.append("build_vector_index")
         # As the real module: the rebuild asked for first holds it back.
         return "skipped_rebuilding" if self.rebuilds else self.index_answer
+
+    def mark_index_building(self, site: Any, *, now: float) -> None:
+        self.index_marks.append(("mark", site))
+        if self.order is not None:
+            self.order.append("mark_index_building")
+
+    def clear_index_building(self, site: Any) -> None:
+        self.index_marks.append(("clear", site))
+        if self.order is not None:
+            self.order.append("clear_index_building")
 
     def request_rebuild(self, site: Any) -> tuple[bool, str]:
         self.rebuilds.append(site)

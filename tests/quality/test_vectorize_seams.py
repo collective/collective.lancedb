@@ -49,6 +49,11 @@ def test_request_rebuild_takes_what_the_session_passes() -> None:
     bind("request_rebuild", "site")
 
 
+def test_the_index_mark_takes_what_the_session_passes() -> None:
+    bind("mark_index_building", "site", now=0.0)
+    bind("clear_index_building", "site")
+
+
 def test_build_vector_index_takes_what_the_session_passes() -> None:
     bind(
         "build_vector_index",

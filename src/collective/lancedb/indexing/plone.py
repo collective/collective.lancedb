@@ -58,6 +58,10 @@ _FLOOR_YEAR = 1001
 _CEILING_YEAR = 2499
 
 
+#: The request that makes the vector index (``vectorize.INDEX_ACTION``).
+INDEX_REQUEST = "vector_index"
+
+
 def _vectorize() -> Any:
     """The vector side of the worker, looked up in this one
     place. It is imported with the first write; it loads no embedding
@@ -482,7 +486,12 @@ class PloneSession:
     def take_requests(self) -> list[str]:
         from collective.lancedb.maintenance import requests
 
-        return requests.take(self.site)
+        taken = requests.take(self.site)
+        if INDEX_REQUEST in taken:
+            # Committed with the taking, before the index is made in a
+            # later transaction: the status page shows it meanwhile.
+            _vectorize().mark_index_building(self.site, now=self.clock())
+        return taken
 
     def record_result(self, action: str, *, ok: bool, detail: str) -> None:
         from collective.lancedb.maintenance import requests
@@ -490,6 +499,16 @@ class PloneSession:
         requests.record_result(
             self.site, action, ok=ok, detail=detail, now=self.clock()
         )
+        if action == INDEX_REQUEST:
+            self._clear_index_mark()
+
+    def after_lease_taken(self) -> None:
+        """A mark left by a process that stopped while making the index:
+        nothing makes it any more."""
+        self._clear_index_mark()
+
+    def _clear_index_mark(self) -> None:
+        _vectorize().clear_index_building(self.site)
 
 
 class PloneSiteSource:

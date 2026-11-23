@@ -57,7 +57,7 @@ the action that makes the table again).
 | `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). Right after a reader starts, `embedding_unavailable` grows while it loads the model: **Wait**. |
 | `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | **Retry**: documents are set aside or wait; see `vector.last_error`, fix the cause, then press **Retry failed embeddings**. |
 | `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: normal on a site without a cache, nothing to do; if a cache was imported, **Fix**: check that the table is there (`tables.vector_caches`), that its fingerprint hash is the model's, and that the writer was started again after the import. `checking`: **Wait**, the sample is checked while embedding; it moves on only when enough documents are embedded, so a small trial of fewer than eight documents may stay there without a failure ([vector.md](vector.md#the-vector-cache)). `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). |
-| `vector.index_due` | `true` | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). |
+| `vector.index_due` | `true` (warning `vector_index_due`) | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). While it is made, `vector.index_building_since` says since when: **Wait**. |
 | `vector.truncated_docs` | It grows | Documents were cut at 256 chunks; the worker's log names them ([vector.md](vector.md)). **It is a running total: every build counts each cut document again, so it is not the number of documents cut now.** |
 
 ## Warnings
@@ -95,6 +95,7 @@ the action that makes the table again).
 | `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
 | `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed; see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
+| `vector_index_due` | The table has enough chunks and no approximate index (`vector.index_due`): press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). Not shown while it is being made. |
 
 ## After upgrading the add-on
 

@@ -1228,6 +1228,21 @@ def build_vector_index(
         return backend.build_vector_index(chunks)
 
 
+def mark_index_building(site: Any, *, now: float) -> None:
+    """The worker took the request ``vector_index``: the index is made in
+    a later transaction, and the status page shows the mark meanwhile."""
+    state = state_of(site)
+    if state is not None:
+        state.mark_index_building(now)
+
+
+def clear_index_building(site: Any) -> None:
+    """The request's result is written, or a new writer took the lease."""
+    state = state_of(site)
+    if state is not None:
+        state.clear_index_building()
+
+
 def retry_failed(site: Any) -> int:
     """The action ``vector_retry_failed``: make the given-up documents
     pending again. Returns how many there were."""

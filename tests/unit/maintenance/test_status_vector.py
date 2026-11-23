@@ -25,6 +25,7 @@ VECTOR_WARNINGS = {
     "vectorize_failed",
     "vector_missed",
     "vector_backlog_stalled",
+    "vector_index_due",
 }
 
 
@@ -368,12 +369,16 @@ def test_an_index_is_due_on_a_ready_table_of_enough_rows(
 ) -> None:
     backend, table = chunks
     ready_record(site)
-    shown = collect(site).values["vector"]
+    collector = collect(site)
+    shown = collector.values["vector"]
     assert (shown["chunks"], shown["index"], shown["index_due"]) == (3, None, True)
+    assert "vector_index_due" in collector.warnings
     # Made: shown as the table reports it, and no longer due.
     backend.build_vector_index(table)
-    shown = collect(site).values["vector"]
+    collector = collect(site)
+    shown = collector.values["vector"]
     assert shown["index_due"] is False
+    assert "vector_index_due" not in collector.warnings
     assert shown["index"] == {
         "index_type": "IvfSq",
         "distance": "cosine",
@@ -381,8 +386,24 @@ def test_an_index_is_due_on_a_ready_table_of_enough_rows(
         "indexed_rows": 3,
         "unindexed_rows": 0,
     }
-    # Not a warning: the page only says the action is due.
-    assert "index" not in " ".join(collect(site).warnings)
+
+
+def test_an_index_being_made_is_marked_and_not_warned_about(
+    site: Any, host: dict[str, Any], chunks: Any
+) -> None:
+    record = ready_record(site)
+    assert collect(site).values["vector"]["index_building_since"] is None
+    record.mark_index_building(42.0)
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["index_building_since"] == 42.0
+    # Still due (no index yet), but the action is under way.
+    assert shown["index_due"] is True
+    assert "vector_index_due" not in collector.warnings
+    record.clear_index_building()
+    collector = collect(site)
+    assert collector.values["vector"]["index_building_since"] is None
+    assert "vector_index_due" in collector.warnings
 
 
 def test_no_index_is_due_while_the_vectors_are_built(
@@ -392,7 +413,9 @@ def test_no_index_is_due_while_the_vectors_are_built(
 
     record = ensure_record(site)
     record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
-    assert collect(site).values["vector"]["index_due"] is False
+    collector = collect(site)
+    assert collector.values["vector"]["index_due"] is False
+    assert "vector_index_due" not in collector.warnings
     record.finish_building()
     monkeypatch.setattr(vector_index, "MIN_ROWS", 4)
     assert collect(site).values["vector"]["index_due"] is False
