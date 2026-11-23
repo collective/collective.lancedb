@@ -55,8 +55,12 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_KEY = "collective.lancedb.manifest"
 REBUILD_KEY = "collective.lancedb.rebuild"
+#: The last outcome of a rebuild, kept after the record above is cleared.
+#: Empty until a rebuild ends; a site installed before it has none until
+#: then.
+REBUILD_LAST_KEY = "collective.lancedb.rebuild_last"
 REQUESTS_KEY = "collective.lancedb.requests"
-KEYS = (MANIFEST_KEY, REBUILD_KEY, REQUESTS_KEY)
+KEYS = (MANIFEST_KEY, REBUILD_KEY, REQUESTS_KEY, REBUILD_LAST_KEY)
 
 #: How long the table before a switch is kept for a rollback.
 ROLLBACK_KEEP_SECONDS = 7 * 86400
@@ -197,7 +201,7 @@ def create_mappings(site: Any) -> None:
                 "previous_versions": None,
             }
         )
-    for key in (REBUILD_KEY, REQUESTS_KEY):
+    for key in (REBUILD_KEY, REQUESTS_KEY, REBUILD_LAST_KEY):
         if key not in annotations:
             annotations[key] = PersistentMapping()
 

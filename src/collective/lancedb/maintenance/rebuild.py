@@ -108,6 +108,32 @@ def _record(site: Any) -> MutableMapping[str, Any]:
     return found
 
 
+#: The outcomes kept under ``manifest.REBUILD_LAST_KEY``.
+SWITCHED = "switched"
+FAILED = "failed"
+DISCARDED = "discarded"
+
+
+def _note_last(
+    site: Any, outcome: str, *, seq: Any, now: float, reason: str = ""
+) -> None:
+    """Keep the last outcome of a rebuild, one only: the rebuild's own
+    record is cleared by the switch and by a discard."""
+    from persistent.mapping import PersistentMapping
+    from zope.annotation.interfaces import IAnnotations
+
+    IAnnotations(site)[manifest.REBUILD_LAST_KEY] = PersistentMapping(
+        {"outcome": outcome, "at": now, "seq": seq, "reason": reason}
+    )
+
+
+def last_outcome(site: Any) -> dict[str, Any] | None:
+    from zope.annotation.interfaces import IAnnotations
+
+    found = IAnnotations(site).get(manifest.REBUILD_LAST_KEY)
+    return None if not found else dict(found)
+
+
 def _progress(
     stored: MutableMapping[str, Any], *, progressed: bool = False
 ) -> RebuildProgress:
@@ -165,13 +191,15 @@ def start(site: Any, *, now: float) -> int:
     return seq
 
 
-def discard(site: Any) -> None:
+def discard(site: Any, *, now: float) -> None:
     """Forget the rebuild. Its table is unused from now on and goes with
     the action that deletes unused tables."""
     stored = _record(site)
-    if not stored.get("seq"):
+    seq = stored.get("seq")
+    if not seq:
         raise RebuildRefused("no_rebuild")
     stored.clear()
+    _note_last(site, DISCARDED, seq=seq, now=now)
 
 
 def check_rollback(site: Any) -> None:
@@ -252,6 +280,25 @@ def advance(
         return _NOTHING
     if stored.get("failed_reason"):
         return _progress(stored)
+    progress = _step(site, stored, seq, backend, state, now, lease_ok, keepalive)
+    # In the step's transaction: the outcome and the record commit together.
+    if progress.switched:
+        _note_last(site, SWITCHED, seq=seq, now=now)
+    elif progress.failed_reason:
+        _note_last(site, FAILED, seq=seq, now=now, reason=progress.failed_reason)
+    return progress
+
+
+def _step(
+    site: Any,
+    stored: MutableMapping[str, Any],
+    seq: Any,
+    backend: Any,
+    state: Any,
+    now: float,
+    lease_ok: Callable[[], bool],
+    keepalive: Callable[[], AbstractContextManager[Any]],
+) -> RebuildProgress:
     site_id = site_id_of(site)
     build = documents_table_name(site_id, seq)
     active = manifest.active_table(site)

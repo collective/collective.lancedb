@@ -19,7 +19,7 @@ It lists, for the process that served the page:
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
 | `index_segments` | For each index of the documents table in use, its number of segments. An optimization usually adds a segment for the rows it indexes, and merges an index that has more than 8; LanceDB can also change the count while it writes. The segments of the vector index of the chunks table are in `vector.index` ([vector.md](vector.md)). |
 | `manifest` | The versions of the code that built the table, and which ones differ from the running code. |
-| `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
+| `writes_held`, `rebuild`, `rebuild_last`, `requests` | Why writing is paused, the state of a rebuild, how the last rebuild ended, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
 | `reason_counts` | How many times this process reported each reason (see [reasons.md](reasons.md)). |
 | `vector` | Vector search: the setting, whether this process can embed and why not (`embed_blocker`), the state of the vectors, documents waiting or set aside (counts only), rows of the chunks table of vector search, and the model loaded in this process. See [vector.md](vector.md). |
@@ -323,17 +323,19 @@ to `unused`. Only one table is kept for going back.
 
 The line next to **Rebuild the index into a new table** (the index is
 copied into table ...) says that the rebuild was recorded, not how it
-ended. What the status page shows:
+ended. `rebuild` shows a rebuild while it is recorded (running or
+failed); the switch and a discard clear it, so it is `null` then. How
+the last one ended stays in `rebuild_last`, which keeps one only:
+`outcome` (`switched`, `failed` or `discarded`), `at`, `seq` (its table
+number) and, after a failure, `reason`.
 
-| `rebuild` | `tables` | It means |
+| `rebuild` | `rebuild_last` | It means |
 |---|---|---|
-| Shown, `failed_reason` empty | `build` is the new table | It runs (writing is paused, `writes_held` is `rebuild`). |
-| Shown, `failed_reason` set, warning `rebuild_failed` | `active` unchanged | It failed: see [When a rebuild fails](#when-a-rebuild-fails); start again from **Discard the rebuild**. |
-| `null` | `active` is the table numbered `seq` before, `previous` the table that was current | It switched: the record is cleared at the switch. **Go back to the previous table** can be pressed. |
-| `null` | `active` unchanged | No rebuild was started, or it was discarded. |
-
-Read `rebuild.seq` while it runs: once `rebuild` is `null`, the table
-names under `tables` are what tells a switch from a discard.
+| Shown, `failed_reason` empty | The one before, or `null` | It runs (writing is paused, `writes_held` is `rebuild`). |
+| Shown, `failed_reason` set, warning `rebuild_failed` | `failed` | It failed: see [When a rebuild fails](#when-a-rebuild-fails); start again from **Discard the rebuild**. |
+| `null` | `switched` | It switched: `tables.active` is the table numbered `seq`, and **Go back to the previous table** can be pressed. |
+| `null` | `discarded` | It was discarded; its table is in `unused`. |
+| `null` | `null` | No rebuild ended since this version was installed. |
 
 ### When a rebuild fails
 

@@ -154,7 +154,7 @@ def _rebuild_discard(site: Any, now: float) -> str:
     from collective.lancedb.maintenance import rebuild
 
     try:
-        rebuild.discard(site)
+        rebuild.discard(site, now=now)
     except rebuild.RebuildRefused as exc:
         raise _refused(exc) from None
     return "the rebuild is discarded; its table is no longer used"
