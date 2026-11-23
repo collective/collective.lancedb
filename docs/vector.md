@@ -138,11 +138,33 @@ A document is split into chunks of sentences that fit the model's token
 limit; at most 256 chunks of a document are embedded. With the default
 model a chunk has at most 507 tokens, so the 256 chunks of a document hold
 at most about 130,000 tokens; how many characters that is depends on the
-language and the text. The status page counts the documents cut that way
-(`vector.truncated_docs`); the rest of such a document is not embedded. The worker logs each
-document cut that way, with its uid, at level info, each time it is
-embedded (and again if the write is retried): a history, not the list of
-documents cut at present.
+language and the text. The rest of such a document is not embedded.
+
+### Documents cut at the chunk limit
+
+The status page counts the documents whose chunks are cut that way now
+(`vector.truncated_docs`). A document leaves the count when it is embedded
+again without a cut, when it is deleted, and when its chunks are removed;
+**Build the vectors again** starts the count from zero. On a site whose
+vectors were built before this count was kept, it is `null` until the
+next **Build the vectors again** (the documents already embedded are not
+known to be cut or not).
+
+The status page shows the count only. To list the documents, from a shell
+of the site (no role or lease is needed, nothing is written):
+
+```shell
+bin/zconsole debug etc/zope.conf
+>>> from collective.lancedb.vector.tools import truncated_documents
+>>> truncated_documents(app, "/Plone")
+[{'uid': '...', 'path': '/Plone/folder/page', 'title': '...'}]
+```
+
+Each item has the uid, and the path and title of the document (`None`
+when it is not found); never its text. The answer is `None` while the
+count is `null`. The worker also logs each document cut, with its uid, at
+level info, each time it is embedded: a history, not the documents cut at
+present.
 
 ## Searching
 
@@ -309,7 +331,7 @@ is never loaded by the page):
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
 | `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search or of the authorization) counts in neither. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
-| `truncated_docs` | How often a document was cut at 256 chunks while embedding, counted again each time the same document is embedded; not the number of documents cut at present. The worker's log names them. |
+| `truncated_docs` | The documents whose chunks are cut at 256 chunks now, or `null` until the vectors are built again on a site built before the count was kept. See [Documents cut at the chunk limit](#documents-cut-at-the-chunk-limit). |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
 | `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table when the worker found it (a table changes only while the writer is stopped), the `fingerprint` hash of the model, `used` (hits whose vector was handed to the worker's round; a document the round had no time left for is counted too), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |
 

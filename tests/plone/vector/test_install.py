@@ -20,8 +20,8 @@ pytestmark = pytest.mark.plone
 def test_install_creates_the_vector_state(integration: Any) -> None:
     record = IAnnotations(integration["portal"])[state.KEY]
     assert type(record) is PersistentMapping
-    assert dict(record, pending=None, failed=None) == dict(
-        state.new_record(), pending=None, failed=None
+    assert dict(record, pending=None, failed=None, truncated=None) == dict(
+        state.new_record(), pending=None, failed=None, truncated=None
     )
     assert type(record["pending"]) is OOBTree
     assert state.VectorState(record).state == "absent"
