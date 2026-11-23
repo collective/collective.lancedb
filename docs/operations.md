@@ -298,9 +298,10 @@ Deleted documents are not copied: the current table keeps a marker row for
 each of them, the new table does not. `rows` can therefore be lower after
 the switch.
 
-A worker that loses its lease or is stopped during a step does not fail
-the rebuild: the next round holding the lease does the step again, from
-the last row recorded. Several processes may take turns.
+A worker that loses its lease, is stopped or dies during a step does not
+fail the rebuild: the rebuild is recorded in the ZODB, and the next round
+holding the lease does the step again, from the last row recorded.
+Several processes may take turns.
 
 ### The switch
 
@@ -317,6 +318,22 @@ the readers. After the commit:
 
 A table kept as previous before this switch is no longer kept: it moves
 to `unused`. Only one table is kept for going back.
+
+### Reading how it went
+
+The line next to **Rebuild the index into a new table** (the index is
+copied into table ...) says that the rebuild was recorded, not how it
+ended. What the status page shows:
+
+| `rebuild` | `tables` | It means |
+|---|---|---|
+| Shown, `failed_reason` empty | `build` is the new table | It runs (writing is paused, `writes_held` is `rebuild`). |
+| Shown, `failed_reason` set, warning `rebuild_failed` | `active` unchanged | It failed: see [When a rebuild fails](#when-a-rebuild-fails); start again from **Discard the rebuild**. |
+| `null` | `active` is the table numbered `seq` before, `previous` the table that was current | It switched: the record is cleared at the switch. **Go back to the previous table** can be pressed. |
+| `null` | `active` unchanged | No rebuild was started, or it was discarded. |
+
+Read `rebuild.seq` while it runs: once `rebuild` is `null`, the table
+names under `tables` are what tells a switch from a discard.
 
 ### When a rebuild fails
 
