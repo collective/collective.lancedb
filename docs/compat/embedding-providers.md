@@ -38,14 +38,18 @@ the CPU differ. The probe is `probes/i_embedding_providers.py`.
 | CPU build, CPU | `CPUExecutionProvider` | none | 11.6 |
 
 - A GPU build whose CUDA libraries are not found falls back to the CPU
-  without an exception: only the session's providers show it. The
-  package checks them after loading.
+  without an exception: only the session's providers show it. This was
+  seen in the embedding library; the package's provider checks the
+  providers after loading and refuses such a model
+  (`EmbeddingUnavailable`), so a build asked for the GPU does not run on
+  the CPU unnoticed.
 - The CUDA libraries that pip installs with the extras were found only
   after `onnxruntime.preload_dlls()`.
 - Installing `onnxruntime-gpu` over the `onnxruntime` that fastembed
-  depends on replaces the imported module; both remain listed by pip, and
-  removing one damages the other. Use a separate environment for the GPU
-  build.
+  depends on replaces the imported module, and both remain listed by pip.
+  Both install into the same directory, so removing one is expected to
+  damage the other (inferred, not tried). Use a separate environment for
+  the GPU build.
 
 Difference between the GPU and the CPU (206 passages, normalized):
 
@@ -66,4 +70,5 @@ distance between different passages.
 
 - Other GPU generations and other versions of onnxruntime-gpu.
 - Japanese text, and more passages than 206.
-- Batch sizes: 32 and 256 gave the same speed on 206 passages.
+- Batch sizes: at this size (206 passages), a larger batch (256 against
+  32) did not make it faster.

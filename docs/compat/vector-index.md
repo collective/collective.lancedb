@@ -28,7 +28,7 @@ behaves with writes, maintenance and older handles. The probe is
 ## Environment
 
 - lancedb 0.41.0, pylance 14.0.2, x86_64, a local disk, one core,
-  limited to 3 GB of memory. Synthetic data only.
+  limited to 3 GiB of memory. Synthetic data only.
 - The numbers below were taken on 2026-11-22 with the scripts the probe
   was written from, except the memory of making the index, taken with the
   probe itself (see below). The other parts of the probe were run again
@@ -89,11 +89,11 @@ memory is that of making the index:
 | Measure | Value |
 |---|---|
 | Rows, dimensions | 300,000 chunks of 384 dimensions (documents of 1 to 20 chunks) |
-| Memory of the process after opening the table | 168 MB |
-| Its peak while making the index | 1,027 MB (859 MB more) |
+| Memory of the process after opening the table | 168 MiB |
+| Its peak while making the index | 1,027 MiB (859 MiB more) |
 | Time to make the index | 2.2 s |
 
-Run on 2026-11-23 with the probe (one core, limited to 3 GB); the raw
+Run on 2026-11-23 with the probe (one core, limited to 3 GiB); the raw
 result is `raw/j-vector-index-memory-lancedb-0.41.0+pylance-14.0.2.json`.
 The peak is the process's largest resident memory (`ru_maxrss`). The
 memory grows with the rows and the dimensions; measure it on your own

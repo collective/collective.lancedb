@@ -1,4 +1,4 @@
-"""Probe J: the approximate index of the vectors (spec 16).
+"""Probe J: the approximate index of the vectors of the chunks table.
 
 Chunks-like tables of synthetic vectors (384 dimensions, 200 clusters,
 documents of 1 to 20 chunks, permission tokens of four sizes), indexed as
@@ -210,8 +210,10 @@ def visible(t, group):
 
 
 def chunk_recall(flat, got, k, n_visible):
-    """section 7.1 (r2b): None when T is empty (judged apart: got must be
-    empty too); else min(correct, |T|) / |T| over the top |T| of got."""
+    """The share of the full scan's best ``k`` chunks (T) found. None when
+    T is empty (judged apart: got must be empty too); else
+    min(correct, |T|) / |T| over the top |T| of got, a row at the distance
+    of T's last row counting as correct."""
     truth = ordered(flat)[:k]
     if not truth:
         return None if not got else -1.0
