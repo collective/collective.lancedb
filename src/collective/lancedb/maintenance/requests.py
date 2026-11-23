@@ -96,13 +96,20 @@ _DETAIL_WORDS: Mapping[str, str] = {
 }
 
 
-def describe(action: str, shown: object, *, outcome_in: str = "") -> str:
+def describe(
+    action: str,
+    shown: object,
+    *,
+    outcome_in: str = "",
+    words: Mapping[str, str] | None = None,
+) -> str:
     """The line next to an action's button: a request still waiting (with
     the seconds since it was asked), else the last result, in words.
 
     ``shown`` is the status page's ``requests`` item (seconds already
     computed); anything else gives an empty line. ``outcome_in`` names the
-    items where the outcome of a ``scheduled`` action shows.
+    items where the outcome of a ``scheduled`` action shows. ``words`` are
+    the action's own words for a detail, before the common ones.
     """
     from datetime import UTC
     from datetime import datetime
@@ -120,11 +127,13 @@ def describe(action: str, shown: object, *, outcome_in: str = "") -> str:
     at = datetime.fromtimestamp(float(result["at"]), UTC)
     when = at.strftime("%Y-%m-%d %H:%M:%S UTC")
     detail = str(result.get("detail", ""))
+    if words and detail in words:
+        return f"Last: {words[detail]} ({when})."
     if detail == SCHEDULED:
-        words = f"Last: received and scheduled by the worker ({when})"
+        line = f"Last: received and scheduled by the worker ({when})"
         if outcome_in:
-            return f"{words}; whether it succeeded shows in {outcome_in}."
-        return f"{words}."
+            return f"{line}; whether it succeeded shows in {outcome_in}."
+        return f"{line}."
     if detail in _DETAIL_WORDS:
         return f"Last: {_DETAIL_WORDS[detail]} ({when})."
     if result.get("ok"):

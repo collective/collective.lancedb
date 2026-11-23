@@ -171,9 +171,14 @@ def test_each_button_shows_its_request_in_words(site: Site) -> None:
         detail=requests.SCHEDULED,
         now=time.time(),
     )
+    requests.record_result(
+        site.portal, "vector_rebuild", ok=True, detail=requests.DONE, now=time.time()
+    )
     transaction.commit()
     contents = site.status().contents
     assert "whether it succeeded shows in worker.last_duplicate_scan." in contents
+    # Build the vectors again's last result is not the end of its work.
+    assert "Last: the chunks table was emptied; the vectors are built when" in contents
     # The seconds depend on how long the page took.
     assert re.search(r"Asked [5-9] seconds ago; not taken by the indexing", contents)
     assert "Last: done (" in contents
