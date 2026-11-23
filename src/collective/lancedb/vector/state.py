@@ -241,6 +241,26 @@ class VectorState:
         if found is not None and uid in found:
             found.remove(uid)
 
+    def is_truncated(self, uid: str) -> bool | None:
+        """Whether ``uid`` is kept as cut; None while the uids are not kept."""
+        found = self._record.get(TRUNCATED)
+        return None if found is None else uid in found
+
+    def truncated_between(self, after: str, through: str | None) -> list[str]:
+        """The uids kept as cut after ``after`` up to ``through`` (to the end
+        when None)."""
+        found = self._record.get(TRUNCATED)
+        if found is None:
+            return []
+        keys = found.keys(min=after or None, excludemin=bool(after))
+        return [uid for uid in keys if through is None or uid <= through]
+
+    def note_cut(self, uid: str) -> None:
+        """The chunks of ``uid`` are found to be cut."""
+        found = self._record.get(TRUNCATED)
+        if found is not None and uid not in found:
+            found.add(uid)
+
     def note_failure(
         self,
         uid: str,

@@ -343,6 +343,7 @@ def run_tick(
     scan = _Scan.read(context, backend) if state.scanning else None
     if scan is not None:
         documents.extend(scan.documents(context, backend))
+        _note_cuts(context, backend, scan.at_limit, provider)
     taken = _select(_chunked(documents, provider, state, failed))
 
     written = 0
@@ -498,6 +499,9 @@ class _Scan:
 
     #: Candidates without any chunk.
     without_chunks: set[str]
+    #: Documents whose whole chunks reach the chunk limit and that are not
+    #: kept as cut: cut or exactly that long, which only their body tells.
+    at_limit: list[str] = field(default_factory=list)
 
     @classmethod
     def read(cls, context: TickContext, backend: LanceBackend) -> _Scan:
@@ -588,7 +592,18 @@ class _Scan:
             for uid in order
         ]
         without_chunks = {uid for uid in candidates if uid not in chunks}
-        return cls(keys, candidates, passed, complete, orphans, without_chunks)
+        at_limit = _check_cuts(state, order, single, chunks, candidates, passed)
+        # A uid kept as cut in this stretch without a document read: its
+        # document is gone (the removal of its chunks was committed in
+        # LanceDB, and the transaction that noted it was lost).
+        through = None if complete else (order[-1] if order else None)
+        if order or complete:
+            for uid in state.truncated_between(state.cursor_uid, through):
+                if uid not in present:
+                    state.chunks_removed(uid)
+        return cls(
+            keys, candidates, passed, complete, orphans, without_chunks, at_limit
+        )
 
     def documents(self, context: TickContext, backend: LanceBackend) -> list[_Document]:
         uids = self.candidates[:DOCS_PER_TICK]
@@ -810,6 +825,56 @@ def _present_inputs(
         for uid in several:
             found.setdefault(uid, None)
     return found
+
+
+def _check_cuts(
+    state: VectorState,
+    order: list[str],
+    single: dict[str, RowKey],
+    chunks: dict[str, list[ChunkKey]],
+    candidates: list[str],
+    passed: set[str],
+) -> list[str]:
+    """Bring the uids kept as cut in line with whole chunks the scan found:
+    the transaction that noted a write may have been lost after the write
+    reached LanceDB. Returns the uids only their body can tell about."""
+    if state.truncated_docs is None:
+        return []
+    at_limit = []
+    for uid in order:
+        if uid not in single or uid in passed or uid in candidates:
+            continue
+        found = chunks.get(uid)
+        if not found:
+            continue
+        total = found[0].chunk_total
+        if total is not None and total < MAX_CHUNKS_PER_DOCUMENT:
+            state.chunks_removed(uid)
+        elif not state.is_truncated(uid):
+            at_limit.append(uid)
+    return at_limit
+
+
+def _note_cuts(
+    context: TickContext, backend: LanceBackend, uids: list[str], provider: Any
+) -> None:
+    """Cut the bodies of ``uids`` as embedding does, without embedding,
+    and keep those that are cut."""
+    if not uids:
+        return
+    records = backend.read_records(
+        context.documents, context.site_id, uids=uids, limit=len(uids)
+    )
+    for record in records:
+        try:
+            _chunks, truncated = split(record.body, provider)
+        except ConflictError:
+            raise
+        except Exception:
+            # Embedding it would fail the same way; nothing to tell.
+            continue
+        if truncated:
+            context.state.note_cut(record.uid)
 
 
 def _stop_before(order: list[str], last: str) -> tuple[list[str], str, bool]:
