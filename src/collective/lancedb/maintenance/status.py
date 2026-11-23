@@ -61,6 +61,7 @@ WARNINGS: frozenset[str] = frozenset(
         "vectorize_failed",
         "vector_missed",
         "vector_backlog_stalled",
+        "vector_index_due",
     }
 )
 #: What the status shows of a rebuild.
@@ -546,6 +547,7 @@ def _vector_items(c: _Collector) -> None:
         "cache": _vector_cache(c, model_id),
         "index": None,
         "index_due": False,
+        "index_building_since": None,
     }
     c.values["vector"] = shown
     answered, fallbacks = vector_service.site_search_counts()
@@ -610,6 +612,8 @@ def _vector_items(c: _Collector) -> None:
             "after_apply_failures": state.after_apply_failures,
             "last_error": state.last_error,
             "truncated_docs": state.truncated_docs,
+            # Beside ``index``, which stays null while no index exists.
+            "index_building_since": state.index_building_since,
         }
     )
     if enabled and shown["contract_check"] == "model_mismatch":
@@ -697,8 +701,9 @@ def _vector_index(
     c: _Collector, shown: dict[str, object], backend: Any, table: Any
 ) -> None:
     """The approximate index of the vectors, and whether the action that
-    makes it is due: no index, a ready table, enough rows. Not a warning;
-    after Build the vectors again, the index is made again by hand."""
+    makes it is due: no index, a ready table, enough rows. A warning while
+    it is due and not being made; after Build the vectors again, the index
+    is made again by hand."""
     from collective.lancedb.backend import vector_index
 
     try:
@@ -716,3 +721,5 @@ def _vector_index(
         and isinstance(chunks, int)
         and chunks >= vector_index.MIN_ROWS
     )
+    if shown["index_due"] and shown.get("index_building_since") is None:
+        c.warn("vector_index_due")

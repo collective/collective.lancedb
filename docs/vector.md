@@ -303,7 +303,8 @@ is never loaded by the page):
 | `scanning` | Whether the vectors are being embedded or compared with every document. While `state` is `ready`, vector and hybrid searches answer meanwhile. |
 | `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). |
 | `index` | The approximate index of the vectors as the table reports it (`index_type`, `distance`, `segments`, `indexed_rows`, `unindexed_rows`), or `null` without one. Its segments are here: `index_segments` of [operations.md](operations.md) counts those of the documents table. |
-| `index_due` | **Build the vector index** is due: no index, `state` is `ready` and the table has 30,000 chunks or more (for example after **Build the vectors again**). Not a warning. |
+| `index_due` | **Build the vector index** is due: no index, `state` is `ready` and the table has 30,000 chunks or more (for example after **Build the vectors again**). The warning `vector_index_due` is shown meanwhile, unless the index is being made. |
+| `index_building_since` | When the worker took the request to make the index, while it makes it; `null` otherwise. It goes with the action's result, or when a new writer takes the lease (a process that stopped while making it). |
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
@@ -330,6 +331,7 @@ Warnings about the record are shown whenever the site has one:
 | `vectorize_failed` | Some documents were set aside after failed embeddings: **Retry failed embeddings**. |
 | `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again. |
 | `vector_backlog_stalled` | Documents wait, but this process cannot embed (vector search is off, or the extra or the thread count is missing). |
+| `vector_index_due` | `index_due`: press **Build the vector index** when few documents are being saved. Not shown while the index is being made (`index_building_since`). |
 
 ## When keeping the vectors in line fails
 

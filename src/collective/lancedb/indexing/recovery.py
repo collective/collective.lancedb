@@ -43,6 +43,10 @@ def on_acquire(
 ) -> RecoveryReport:
     """Check one site; write what the checks decide in the caller's
     transaction (one per site, committed before the site is written)."""
+    # Work a stopped process left marked as under way.
+    after_lease_taken = getattr(session, "after_lease_taken", None)
+    if after_lease_taken is not None:
+        after_lease_taken()
     table = session.table
     published = session.state.published()
     # A published version of another table (after a switch of tables) says

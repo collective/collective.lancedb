@@ -247,6 +247,20 @@ class VectorState:
             self.add_pending(uid)
         return len(uids)
 
+    @property
+    def index_building_since(self) -> float | None:
+        """When the worker took a request to make the vector index that
+        has no result yet; None otherwise."""
+        found = self._record.get("index_building_since")
+        return None if found is None else float(found)
+
+    def mark_index_building(self, now: float) -> None:
+        self._record["index_building_since"] = now
+
+    def clear_index_building(self) -> None:
+        if self._record.get("index_building_since") is not None:
+            self._record["index_building_since"] = None
+
     def count_truncated(self, documents: int) -> None:
         if documents:
             self._record["truncated_docs"] = self.truncated_docs + documents

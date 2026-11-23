@@ -336,6 +336,42 @@ def test_vector_index_request_runs_and_records_once(
     assert len(vectorize.index_builds) == 1  # taken once
 
 
+def test_the_index_is_marked_while_it_is_made_and_cleared_with_its_result(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    vectorize.order = []
+    ask(rig, "vector_index")
+    rig.tick()
+    assert vectorize.order == [
+        "mark_index_building",
+        "build_vector_index",
+        "clear_index_building",
+    ]
+
+
+def test_taking_the_lease_clears_a_mark_left_behind(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    from collective.lancedb.indexing.plone import PloneSiteSource
+
+    with PloneSiteSource().open(rig.portal._p_jar, site_id_of(rig.portal)) as session:
+        session.after_lease_taken()
+    assert vectorize.index_marks == [("clear", rig.portal)]
+
+
+def test_no_mark_without_a_request_to_make_the_index(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+) -> None:
+    rig.tick()
+    vectorize.order = []
+    ask(rig, "optimize")
+    rig.tick()
+    assert "mark_index_building" not in vectorize.order
+
+
 def test_a_vector_index_not_made_is_recorded_as_not_ok(
     rig: Rig,  # noqa: F811
     vectorize: StandIn,
@@ -360,7 +396,10 @@ def test_the_rebuild_comes_first_and_no_embedding_follows_the_index(
     rig.tick()
     # Asked in the same tick: the rebuild is recorded first and holds the
     # index back; nothing writes the chunks table after the index's step.
-    assert vectorize.order == ["request_rebuild", "build_vector_index"]
+    steps = [step for step in vectorize.order if "index_building" not in step]
+    assert steps == ["request_rebuild", "build_vector_index"]
+    # The mark goes with the result, also when the index was not made.
+    assert vectorize.order[-1] == "clear_index_building"
     assert result_of(rig, "vector_index")["detail"] == "skipped_rebuilding"
     assert result_of(rig, "vector_rebuild")["detail"] == "scheduled"
     vectorize.order = []
