@@ -386,7 +386,11 @@ def run_tick(
                     # A stale set: the document was written again meanwhile
                     # and is pending for its new body.
                     continue
-                state.embedded(document.uid, truncated=document.truncated)
+                state.embedded(
+                    document.uid,
+                    truncated=document.truncated,
+                    body_version=document.record.body_version,
+                )
                 if document.truncated:
                     # For the operator to find which document it was: the uid
                     # only, never the text.
@@ -837,12 +841,14 @@ def _check_cuts(
 ) -> list[str]:
     """Bring the uids kept as cut in line with whole chunks the scan found:
     the transaction that noted a write may have been lost after the write
-    reached LanceDB. Returns the uids only their body can tell about."""
-    if state.truncated_docs is None:
+    reached LanceDB. Returns the uids only their body can tell about: whole
+    chunks at the limit, unless kept as cut for the same body version."""
+    if not state.keeps_truncated:
         return []
+    embedding = set(candidates)
     at_limit = []
     for uid in order:
-        if uid not in single or uid in passed or uid in candidates:
+        if uid not in single or uid in passed or uid in embedding:
             continue
         found = chunks.get(uid)
         if not found:
@@ -850,7 +856,7 @@ def _check_cuts(
         total = found[0].chunk_total
         if total is not None and total < MAX_CHUNKS_PER_DOCUMENT:
             state.chunks_removed(uid)
-        elif not state.is_truncated(uid):
+        elif not state.cut_body(uid, found[0].body_version):
             at_limit.append(uid)
     return at_limit
 
@@ -858,8 +864,8 @@ def _check_cuts(
 def _note_cuts(
     context: TickContext, backend: LanceBackend, uids: list[str], provider: Any
 ) -> None:
-    """Cut the bodies of ``uids`` as embedding does, without embedding,
-    and keep those that are cut."""
+    """Cut the bodies of ``uids`` as embedding does (the same function,
+    tokenizer and limit), without embedding, and keep whether each is cut."""
     if not uids:
         return
     records = backend.read_records(
@@ -873,8 +879,9 @@ def _note_cuts(
         except Exception:
             # Embedding it would fail the same way; nothing to tell.
             continue
-        if truncated:
-            context.state.note_cut(record.uid)
+        context.state.note_cut(
+            record.uid, truncated=truncated, body_version=record.body_version
+        )
 
 
 def _stop_before(order: list[str], last: str) -> tuple[list[str], str, bool]:

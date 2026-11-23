@@ -33,8 +33,8 @@ def cut_document(portal: Any) -> str:
     uid = page.UID()
     state = state_of(portal)
     assert state is not None
-    state.embedded(uid, truncated=True)
-    state.embedded("gone-from-the-catalog", truncated=True)
+    state.embedded(uid, truncated=True, body_version=1)
+    state.embedded("gone-from-the-catalog", truncated=True, body_version=1)
     return uid
 
 
