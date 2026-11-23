@@ -163,7 +163,7 @@ def test_start_after_failure_raises_until_discarded(rig: Rig) -> None:
     IAnnotations(rig.site)[manifest.REBUILD_KEY]["failed_reason"] = "x"
     with pytest.raises(rebuild.RebuildInProgress):
         rebuild.start(rig.site, now=NOW)
-    rebuild.discard(rig.site)
+    rebuild.discard(rig.site, now=NOW)
     assert rebuild.start(rig.site, now=NOW) == 3
 
 
@@ -558,7 +558,7 @@ def test_discard_forgets_the_rebuild(rig: Rig) -> None:
     rebuild.start(rig.site, now=NOW)
     rig.advance()
     rig.advance()
-    rebuild.discard(rig.site)
+    rebuild.discard(rig.site, now=NOW)
     assert manifest.writes_held(rig.site) is None
     assert manifest.build_table(rig.site) is None
     assert rig.table(2) in manifest.unused_tables(rig.site, rig.backend)
@@ -567,7 +567,7 @@ def test_discard_forgets_the_rebuild(rig: Rig) -> None:
 
 def test_discard_without_rebuild_is_refused(rig: Rig) -> None:
     with pytest.raises(rebuild.RebuildRefused):
-        rebuild.discard(rig.site)
+        rebuild.discard(rig.site, now=NOW)
 
 
 def test_nothing_to_do_without_rebuild(rig: Rig) -> None:
@@ -768,3 +768,84 @@ def test_rollback_goes_on_after_a_failed_build(rig: Rig) -> None:
     assert outbox.build_progress() is not None
     assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10) == 1
     assert manifest.read(rig.site).active == 1
+
+
+# -- the last outcome --------------------------------------------------------
+
+
+def test_a_switch_leaves_its_outcome_after_the_record_is_cleared(rig: Rig) -> None:
+    assert rebuild.last_outcome(rig.site) is None
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().switched
+    assert rig.stored() == {}
+    assert rebuild.last_outcome(rig.site) == {
+        "outcome": rebuild.SWITCHED,
+        "at": NOW,
+        "seq": 2,
+        "reason": "",
+    }
+
+
+def test_a_failure_leaves_its_outcome_and_reason(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rig.backend, "unindexed_rows", lambda table: 1)
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().failed_reason == rebuild.UNINDEXED_ROWS
+    found = rebuild.last_outcome(rig.site)
+    assert found is not None
+    assert (found["outcome"], found["seq"], found["reason"]) == (
+        rebuild.FAILED,
+        2,
+        rebuild.UNINDEXED_ROWS,
+    )
+    # Advancing a failed rebuild writes no other outcome.
+    rig.advance(now=NOW + 60)
+    assert rebuild.last_outcome(rig.site) == found
+
+
+def test_a_discard_replaces_the_last_outcome(rig: Rig) -> None:
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    rebuild.start(rig.site, now=NOW)
+    rig.advance()
+    rebuild.discard(rig.site, now=NOW + 5)
+    assert rebuild.last_outcome(rig.site) == {
+        "outcome": rebuild.DISCARDED,
+        "at": NOW + 5,
+        "seq": 3,
+        "reason": "",
+    }
+
+
+def test_a_running_rebuild_keeps_the_outcome_of_the_one_before(rig: Rig) -> None:
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    before = rebuild.last_outcome(rig.site)
+    rebuild.start(rig.site, now=NOW + 10)
+    progress = rig.advance(now=NOW + 10)
+    assert not progress.switched and not progress.failed_reason
+    assert rebuild.last_outcome(rig.site) == before
+
+
+def test_uninstalling_removes_the_last_outcome(rig: Rig) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    assert manifest.REBUILD_LAST_KEY in IAnnotations(rig.site)
+    manifest.remove_mappings(rig.site)
+    assert manifest.REBUILD_LAST_KEY not in IAnnotations(rig.site)
+
+
+def test_a_site_installed_before_the_last_outcome_gets_it_at_the_next_end(
+    rig: Rig,
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    del IAnnotations(rig.site)[manifest.REBUILD_LAST_KEY]
+    assert rebuild.last_outcome(rig.site) is None
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().switched
+    found = rebuild.last_outcome(rig.site)
+    assert found is not None and found["outcome"] == rebuild.SWITCHED

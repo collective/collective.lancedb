@@ -291,6 +291,11 @@ def _manifest_items(c: _Collector) -> None:
     )
     if rebuild.get("failed_reason"):
         c.warn("rebuild_failed")
+    # Kept apart: ``rebuild`` stays null once a rebuild switched or was
+    # discarded.
+    from collective.lancedb.maintenance.rebuild import last_outcome
+
+    c.values["rebuild_last"] = last_outcome(c.site)
 
     def read_held() -> object:
         held = manifest.writes_held(c.site)
