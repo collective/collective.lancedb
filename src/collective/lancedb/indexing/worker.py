@@ -654,7 +654,6 @@ class IndexWorker:
         repairs them): once after taking over an expired lease, and when an
         administrator asks. Returns the sites not scanned (a conflict, or
         the lease was lost), to scan again next tick."""
-        settings = self.worker_settings
         unfinished: list[str] = []
         for index, site_id in enumerate(site_ids):
             manager.begin()
@@ -665,15 +664,9 @@ class IndexWorker:
                     if not backend.table_exists(table):
                         manager.abort()
                         continue
-                    with lease.lease_keepalive(
-                        self.db,
-                        self.writer_id,
-                        ttl=settings.lease_ttl,
-                        max_seconds=settings.keepalive_max_seconds,
-                        clock=self.clock,
-                    ) as keep:
+                    with self._kept_alive() as keep:
                         report = backend.find_duplicate_uids(table, limit=1000)
-                    if self._gave_up(keep):
+                    if not keep.may_continue():
                         # Nothing of this site is committed: it and the
                         # sites after it are scanned again.
                         manager.abort()
@@ -684,6 +677,8 @@ class IndexWorker:
                 manager.commit()
             except ConflictError:
                 manager.abort()
+                if self._halted:
+                    return unfinished + site_ids[index:]
                 self._counters.conflicts += 1
                 unfinished.append(site_id)
                 continue
@@ -694,6 +689,17 @@ class IndexWorker:
                 unfinished.append(site_id)
                 continue
             except Exception as exc:
+                if self._halted:
+                    # The keepalive gave up during the read: kept for the
+                    # next tick, as a scan stopped there.
+                    if self._in_transaction(manager):
+                        manager.abort()
+                    logger.warning(
+                        "the duplicate scan of a site failed after its keepalive"
+                        " gave up (%s)",
+                        type(exc).__name__,
+                    )
+                    return unfinished + site_ids[index:]
                 # Not retried: a scan that fails would fail every tick.
                 logger.exception("the duplicate scan of a site failed")
                 self._counters.last_error = type(exc).__name__
@@ -938,22 +944,11 @@ class IndexWorker:
         backend: LanceBackend,
         requested: frozenset[str],
     ) -> AfterCommitResult:
-        settings = self.worker_settings
-        keeps: list[lease.KeepAlive] = []
-
-        @contextmanager
-        def keepalive() -> Iterator[lease.KeepAlive]:
-            with lease.lease_keepalive(
-                self.db,
-                self.writer_id,
-                ttl=settings.lease_ttl,
-                max_seconds=settings.keepalive_max_seconds,
-                clock=self.clock,
-            ) as keep:
-                keeps.append(keep)
-                yield keep
-
         def lease_ok() -> bool:
+            if self._halted or self._lease is None:
+                # A step of this tick gave the lease up: no later step takes
+                # it again before the next tick's checks.
+                return False
             try:
                 self._check_write_time(self.clock())
             except _Abort:
@@ -968,7 +963,7 @@ class IndexWorker:
                     session.state,
                     now=self.clock(),
                     lease_ok=lease_ok,
-                    keepalive=keepalive,
+                    keepalive=self._kept_alive,
                     requested=requested,
                 )
             manager.commit()
@@ -993,18 +988,35 @@ class IndexWorker:
         except BaseException:
             manager.abort()
             raise
-        finally:
-            # Whatever became of the transaction: a long step may have
-            # outlived its keepalive, and a conflict or an error after it
-            # changes nothing of that.
-            self._settle_keepalives(keeps)
         if isinstance(did, AfterCommitResult):
             return did
         return AfterCommitResult(did=bool(did))
 
-    def _settle_keepalives(self, keeps: Sequence[lease.KeepAlive]) -> None:
-        for keep in keeps:
-            self._gave_up(keep)
+    @contextmanager
+    def _kept_alive(self) -> Iterator[lease.KeepAlive]:
+        """The lease kept alive for one long step. When the step ends,
+        returned or raised, a keepalive that lost the lease or stopped
+        extending it stops the tick (``_gave_up``). In a tick that stopped
+        already, nothing extends the lease again: the step is given a
+        keepalive that says it may not continue."""
+        if self._halted or self._lease is None:
+            yield lease.KeepAlive.stopped()
+            return
+        settings = self.worker_settings
+        opened: lease.KeepAlive | None = None
+        try:
+            with lease.lease_keepalive(
+                self.db,
+                self.writer_id,
+                ttl=settings.lease_ttl,
+                max_seconds=settings.keepalive_max_seconds,
+                clock=self.clock,
+            ) as keep:
+                opened = keep
+                yield keep
+        finally:
+            if opened is not None:
+                self._gave_up(opened)
 
     def _gave_up(self, keep: lease.KeepAlive) -> bool:
         """After a step kept the lease alive: True when the keepalive lost
@@ -1092,16 +1104,9 @@ class IndexWorker:
     def _ensure_table(self, backend: LanceBackend, table: TableName) -> None:
         """Create the table inside the lease keepalive; _Abort when the
         lease was lost or the keepalive gave up meanwhile."""
-        settings = self.worker_settings
-        with lease.lease_keepalive(
-            self.db,
-            self.writer_id,
-            ttl=settings.lease_ttl,
-            max_seconds=settings.keepalive_max_seconds,
-            clock=self.clock,
-        ) as keep:
+        with self._kept_alive() as keep:
             backend.ensure_table(table)
-        if self._gave_up(keep):
+        if not keep.may_continue():
             raise _Abort
         # The lease was extended while the table was created; it is ours
         # only if the record still names this worker.
@@ -1428,14 +1433,7 @@ class IndexWorker:
         table: TableName,
         upkeep: UpkeepSettings,
     ) -> None:
-        settings = self.worker_settings
-        with lease.lease_keepalive(
-            self.db,
-            self.writer_id,
-            ttl=settings.lease_ttl,
-            max_seconds=settings.keepalive_max_seconds,
-            clock=self.clock,
-        ) as keep:
+        with self._kept_alive() as keep:
             # Compact whenever more than one fragment is left, not only above
             # the default threshold: what maintenance leaves, the next writes
             # add to, and each write's cost and memory grow with the
@@ -1450,7 +1448,7 @@ class IndexWorker:
                 # A stop request also ends maintenance between steps.
                 should_continue=lambda: keep.may_continue() and not self._stop.is_set(),
             )
-        if self._gave_up(keep):
+        if not keep.may_continue():
             # Neither marked done nor published: the table stays due, and
             # the next maintenance, under the lease, publishes its version.
             return
