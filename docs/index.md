@@ -15,3 +15,5 @@
 | [compat/shared-backend.md](compat/shared-backend.md) | Measurements: one LanceDB connection per process |
 | [compat/fulltext.md](compat/fulltext.md) | Measurements: what keyword search relies on |
 | [compat/timing-gate.md](compat/timing-gate.md) | Measurements: search times on 50,000 documents |
+| [compat/vector-cache.md](compat/vector-cache.md) | Measurements: the vector cache table |
+| [compat/embedding-providers.md](compat/embedding-providers.md) | Measurements: the model on the GPU and the CPU |
