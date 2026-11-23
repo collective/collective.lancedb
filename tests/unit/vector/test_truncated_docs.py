@@ -3,6 +3,11 @@ chunk limit now: kept as a set of uids in the site's record."""
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+from BTrees.OOBTree import OOTreeSet
+
 from collective.lancedb.vector.state import TRUNCATED
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.vectorize import finish_rebuild
@@ -124,3 +129,159 @@ def test_a_first_build_counts_from_nothing() -> None:
     # The first build of an old site's absent table starts keeping them.
     state.start_building(World().contract, epoch=1)
     assert state.truncated_docs == 0
+
+
+# -- the scan brings the uids in line with the chunks ------------------------------
+
+
+def snapshot(world: World) -> dict[str, Any]:
+    """The record as the last commit left it."""
+    return {
+        key: type(value)(value) if hasattr(value, "keys") else value
+        for key, value in world.state._record.items()
+    }
+
+
+def abort(world: World, before: dict[str, Any]) -> None:
+    """The ZODB transaction of a tick is lost; LanceDB keeps its writes."""
+    record = world.state._record
+    record.clear()
+    record.update(before)
+
+
+def tick_until(world: World, done: Any) -> dict[str, Any]:
+    """Tick until ``done()``; the record as it was before that tick."""
+    for _ in range(50):
+        before = snapshot(world)
+        world.tick()
+        if done():
+            return before
+    raise AssertionError("never done")
+
+
+def test_a_cut_noted_in_a_lost_transaction_is_found_by_the_next_scan(
+    world: World,
+) -> None:
+    world.write(world.doc("big", body=body_of(BIG)), world.doc("small"), tell=False)
+    before = tick_until(world, lambda: "big" in world.chunk_counts())
+    assert world.state.truncated_docs == 1
+    abort(world, before)
+    assert world.state.truncated_docs == 0
+    # Not pending: the scan finds its chunks whole and does not embed it.
+    assert not world.state.is_unreflected("big")
+    world.model.calls.clear()
+    world.run()
+    assert world.state.state == "ready"
+    assert world.state.truncated_docs == 1
+    assert all("big" not in text for _, texts in world.model.calls for text in texts)
+
+
+def test_a_removal_noted_in_a_lost_transaction_is_found_by_the_next_scan(
+    world: World,
+) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+    assert world.state.truncated_docs == 1
+    # The row went without the vector side being told: its chunks are
+    # orphans for the next comparison.
+    world.write(world.gone("big", 2), tell=False)
+    world.state.missed = True
+    before = tick_until(world, lambda: "big" not in world.chunk_counts())
+    abort(world, before)
+    assert world.state.truncated_docs == 1
+    world.run()
+    assert world.chunk_counts() == {"small": 1}
+    assert world.state.truncated_docs == 0
+
+
+def test_a_failed_removal_beside_a_keyword_write_is_put_right_by_the_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+
+    def refuse(table: Any, uids: Any) -> int:
+        raise RuntimeError("the chunks table refused the removal")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.backend, "delete_chunks", refuse)
+        world.write(world.gone("big", 2))
+    # Noted before the removal, which failed: a comparison is asked for.
+    assert world.state.truncated_docs == 0
+    assert world.state.missed
+    assert "big" in world.chunk_counts()
+    world.run()
+    assert world.chunk_counts() == {"small": 1}
+    assert world.state.truncated_docs == 0
+
+
+def splits(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from collective.lancedb.vector import vectorize
+
+    bodies: list[str] = []
+    real = vectorize.split
+
+    def split(body: str, provider: Any) -> Any:
+        bodies.append(body)
+        return real(body, provider)
+
+    monkeypatch.setattr(vectorize, "split", split)
+    return bodies
+
+
+def test_a_document_of_exactly_the_limit_is_not_counted_by_the_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exact = body_of(256)
+    world.ready(world.doc("exact", body=exact))
+    bodies = splits(monkeypatch)
+    world.state.missed = True
+    world.run()
+    # Its body tells: cut into 256 chunks, nothing left over.
+    assert bodies == [exact]
+    assert world.state.truncated_docs == 0
+
+
+def test_a_document_kept_as_cut_is_not_read_again_by_the_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+    bodies = splits(monkeypatch)
+    world.state.missed = True
+    world.run()
+    assert bodies == []
+    assert world.state.truncated_docs == 1
+
+
+class Counted(OOTreeSet):  # type: ignore[misc]
+    """Counts the changes made to it."""
+
+    changes = 0
+
+    def add(self, key: Any) -> Any:
+        type(self).changes += 1
+        return super().add(key)
+
+    def remove(self, key: Any) -> Any:
+        type(self).changes += 1
+        return super().remove(key)
+
+
+def test_the_scan_writes_the_uids_only_when_they_differ(world: World) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+    world.state._record[TRUNCATED] = Counted(world.state._record[TRUNCATED])
+    Counted.changes = 0
+    world.state.missed = True
+    world.run()
+    assert world.state.truncated_docs == 1
+    assert Counted.changes == 0
+
+
+def test_a_uid_kept_as_cut_with_fewer_chunks_is_let_go_by_the_scan(
+    world: World,
+) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+    # As if embedding it again without a cut was noted in a lost transaction.
+    world.state.note_cut("small")
+    assert world.state.truncated_docs == 2
+    world.state.missed = True
+    world.run()
+    assert world.state.truncated_uids() == ["big"]

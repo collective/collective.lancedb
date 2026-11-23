@@ -145,7 +145,11 @@ language and the text. The rest of such a document is not embedded.
 The status page counts the documents whose chunks are cut that way now
 (`vector.truncated_docs`). A document leaves the count when it is embedded
 again without a cut, when it is deleted, and when its chunks are removed;
-**Build the vectors again** starts the count from zero. On a site whose
+**Build the vectors again** starts the count from zero. When the worker's
+transaction is lost after it wrote the chunks (a conflict), the count can
+be behind until the next pass over every document (`vector.scanning`)
+reaches the document: the pass brings it in line with the chunks it
+finds. Nothing is lost for good. On a site whose
 vectors were built before this count was kept, it is `null` until the
 next **Build the vectors again** (the documents already embedded are not
 known to be cut or not).
