@@ -1,12 +1,13 @@
 """``truncated_docs`` is the number of documents whose chunks are cut at the
-chunk limit now: kept as a set of uids in the site's record."""
+chunk limit now: kept in the site's record as a map of each such uid to
+the body version that was cut."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import pytest
-from BTrees.OOBTree import OOTreeSet
+from BTrees.OOBTree import OOBTree
 
 from collective.lancedb.vector.state import TRUNCATED
 from collective.lancedb.vector.state import VectorState
@@ -15,6 +16,7 @@ from collective.lancedb.vector.vectorize import schedule_rebuild
 
 from .conftest import World
 from .conftest import body_of
+from .conftest import gen
 
 BIG = 257
 
@@ -162,7 +164,8 @@ def tick_until(world: World, done: Any) -> dict[str, Any]:
 def test_a_cut_noted_in_a_lost_transaction_is_found_by_the_next_scan(
     world: World,
 ) -> None:
-    world.write(world.doc("big", body=body_of(BIG)), world.doc("small"), tell=False)
+    long = body_of(BIG, word="kumquats")
+    world.write(world.doc("big", body=long), world.doc("small"), tell=False)
     before = tick_until(world, lambda: "big" in world.chunk_counts())
     assert world.state.truncated_docs == 1
     abort(world, before)
@@ -173,7 +176,10 @@ def test_a_cut_noted_in_a_lost_transaction_is_found_by_the_next_scan(
     world.run()
     assert world.state.state == "ready"
     assert world.state.truncated_docs == 1
-    assert all("big" not in text for _, texts in world.model.calls for text in texts)
+    # Its text was not embedded again.
+    assert not any(
+        "kumquats" in text for _, texts in world.model.calls for text in texts
+    )
 
 
 def test_a_removal_noted_in_a_lost_transaction_is_found_by_the_next_scan(
@@ -251,18 +257,18 @@ def test_a_document_kept_as_cut_is_not_read_again_by_the_scan(
     assert world.state.truncated_docs == 1
 
 
-class Counted(OOTreeSet):  # type: ignore[misc]
+class Counted(OOBTree):  # type: ignore[misc]
     """Counts the changes made to it."""
 
     changes = 0
 
-    def add(self, key: Any) -> Any:
+    def __setitem__(self, key: Any, value: Any) -> None:
         type(self).changes += 1
-        return super().add(key)
+        super().__setitem__(key, value)
 
-    def remove(self, key: Any) -> Any:
+    def __delitem__(self, key: Any) -> None:
         type(self).changes += 1
-        return super().remove(key)
+        super().__delitem__(key)
 
 
 def test_the_scan_writes_the_uids_only_when_they_differ(world: World) -> None:
@@ -270,6 +276,9 @@ def test_the_scan_writes_the_uids_only_when_they_differ(world: World) -> None:
     world.state._record[TRUNCATED] = Counted(world.state._record[TRUNCATED])
     Counted.changes = 0
     world.state.missed = True
+    world.run()
+    # The same body embedded again, cut the same way.
+    world.state.add_pending("big")
     world.run()
     assert world.state.truncated_docs == 1
     assert Counted.changes == 0
@@ -280,8 +289,57 @@ def test_a_uid_kept_as_cut_with_fewer_chunks_is_let_go_by_the_scan(
 ) -> None:
     world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
     # As if embedding it again without a cut was noted in a lost transaction.
-    world.state.note_cut("small")
+    world.state.note_cut("small", truncated=True, body_version=1)
     assert world.state.truncated_docs == 2
     world.state.missed = True
     world.run()
     assert world.state.truncated_uids() == ["big"]
+
+
+def rewrite_by_the_scan(world: World, body: str) -> dict[str, Any]:
+    """Write a new body for "big" that only the scan finds (as a table taken
+    back would), and tick until its chunks are written; the record as it
+    was before that tick."""
+    world.write(world.doc("big", 2, body=body), tell=False)
+    world.state.missed = True
+    return tick_until(world, lambda: world.generations().get("big") == gen(2))
+
+
+def test_a_cut_body_rewritten_to_exactly_the_limit_is_let_go_after_a_loss(
+    world: World,
+) -> None:
+    world.ready(world.doc("big", body=body_of(BIG)), world.doc("small"))
+    assert world.state.truncated_docs == 1
+    before = rewrite_by_the_scan(world, body_of(256, word="limes"))
+    assert world.state.truncated_docs == 0
+    abort(world, before)
+    # The cut of the first body is kept; the chunks are the second body's.
+    assert world.state.truncated_docs == 1
+    world.run()
+    assert world.chunk_counts() == {"big": 256, "small": 1}
+    assert world.state.truncated_docs == 0
+
+
+def test_a_body_of_exactly_the_limit_rewritten_cut_is_counted_after_a_loss(
+    world: World,
+) -> None:
+    world.ready(world.doc("big", body=body_of(256)), world.doc("small"))
+    assert world.state.truncated_docs == 0
+    before = rewrite_by_the_scan(world, body_of(BIG, word="limes"))
+    assert world.state.truncated_docs == 1
+    abort(world, before)
+    assert world.state.truncated_docs == 0
+    world.run()
+    assert world.state.truncated_docs == 1
+    assert world.state.cut_body("big", 2)
+
+
+def test_the_uids_of_a_stretch_are_read_within_it() -> None:
+    from collective.lancedb.vector.state import new_record
+
+    state = VectorState(new_record())
+    for uid in ("a", "c", "e", "g"):
+        state.note_cut(uid, truncated=True, body_version=1)
+    assert state.truncated_between("a", "e") == ["c", "e"]
+    assert state.truncated_between("", "c") == ["a", "c"]
+    assert state.truncated_between("c", None) == ["e", "g"]

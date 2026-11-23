@@ -18,7 +18,6 @@ from collections.abc import MutableMapping
 from typing import Any
 
 from BTrees.OOBTree import OOBTree
-from BTrees.OOBTree import OOTreeSet
 from persistent.mapping import PersistentMapping
 
 from collective.lancedb.embedding.contract import EmbeddingContract
@@ -31,10 +30,13 @@ from collective.lancedb.vector.availability import READY
 #: The key of the mapping in the site's annotations.
 KEY = "collective.lancedb.vector"
 
-#: The uids whose chunks were cut at the chunk limit. Records made before
-#: this key have none until the table is built again: their old count of
-#: cuts (``truncated_docs``) is not the number of documents cut now.
+#: uid -> the body version whose chunks were cut at the chunk limit.
+#: Records made before this key have none until the table is built again:
+#: their old count of cuts (``truncated_docs``) is not the number of
+#: documents cut now.
 TRUNCATED = "truncated"
+
+_NOT_KEPT = object()
 
 
 def new_record() -> PersistentMapping[str, Any]:
@@ -49,7 +51,7 @@ def new_record() -> PersistentMapping[str, Any]:
             "reset_pending": False,
             "missed": False,
             "epoch_seen": None,
-            TRUNCATED: OOTreeSet(),
+            TRUNCATED: OOBTree(),
             "after_apply_failures": 0,
             "last_error": None,
             "scanning": False,
@@ -160,7 +162,12 @@ class VectorState:
 
     def truncated_uids(self) -> list[str]:
         """The uids counted by ``truncated_docs``."""
-        return list(self._record.get(TRUNCATED, ()))
+        return list(self._record.get(TRUNCATED, {}).keys())
+
+    @property
+    def keeps_truncated(self) -> bool:
+        """Whether the record keeps the documents cut (see TRUNCATED)."""
+        return self._record.get(TRUNCATED) is not None
 
     @property
     def after_apply_failures(self) -> int:
@@ -215,18 +222,13 @@ class VectorState:
         if self.pending.get(uid) != 0:
             self.pending[uid] = 0
 
-    def embedded(self, uid: str, *, truncated: bool) -> None:
-        """The present body of ``uid`` is in the chunks table, cut at the
-        chunk limit or not."""
+    def embedded(self, uid: str, *, truncated: bool, body_version: Any) -> None:
+        """The body ``body_version`` of ``uid`` is in the chunks table, cut
+        at the chunk limit or not."""
         for tree in (self.pending, self.failed):
             if uid in tree:
                 del tree[uid]
-        if truncated:
-            found = self._record.get(TRUNCATED)
-            if found is not None and uid not in found:
-                found.add(uid)
-        else:
-            self.chunks_removed(uid)
+        self.note_cut(uid, truncated=truncated, body_version=body_version)
 
     def drop(self, uid: str) -> None:
         """The document is gone: nothing is left to embed."""
@@ -239,12 +241,15 @@ class VectorState:
         """The chunks of ``uid`` are gone from the table."""
         found = self._record.get(TRUNCATED)
         if found is not None and uid in found:
-            found.remove(uid)
+            del found[uid]
 
-    def is_truncated(self, uid: str) -> bool | None:
-        """Whether ``uid`` is kept as cut; None while the uids are not kept."""
+    def cut_body(self, uid: str, body_version: Any) -> bool:
+        """Whether ``uid`` is kept as cut for the body ``body_version``."""
         found = self._record.get(TRUNCATED)
-        return None if found is None else uid in found
+        if found is None:
+            return False
+        kept = found.get(uid, _NOT_KEPT)
+        return kept is not _NOT_KEPT and kept == body_version
 
     def truncated_between(self, after: str, through: str | None) -> list[str]:
         """The uids kept as cut after ``after`` up to ``through`` (to the end
@@ -252,14 +257,17 @@ class VectorState:
         found = self._record.get(TRUNCATED)
         if found is None:
             return []
-        keys = found.keys(min=after or None, excludemin=bool(after))
-        return [uid for uid in keys if through is None or uid <= through]
+        return list(found.keys(min=after or None, max=through, excludemin=bool(after)))
 
-    def note_cut(self, uid: str) -> None:
-        """The chunks of ``uid`` are found to be cut."""
+    def note_cut(self, uid: str, *, truncated: bool, body_version: Any) -> None:
+        """The chunks of the body ``body_version`` of ``uid`` are cut, or
+        not; written only when that differs from what is kept."""
+        if not truncated:
+            self.chunks_removed(uid)
+            return
         found = self._record.get(TRUNCATED)
-        if found is not None and uid not in found:
-            found.add(uid)
+        if found is not None and found.get(uid, _NOT_KEPT) != body_version:
+            found[uid] = body_version
 
     def note_failure(
         self,
@@ -345,7 +353,7 @@ class VectorState:
         and a record without the uids starts keeping them."""
         found = self._record.get(TRUNCATED)
         if found is None:
-            self._record[TRUNCATED] = OOTreeSet()
+            self._record[TRUNCATED] = OOBTree()
             # The old count of cuts, which is not the number cut now.
             self._record.pop("truncated_docs", None)
         elif len(found):

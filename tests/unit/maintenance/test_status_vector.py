@@ -443,8 +443,8 @@ def test_documents_cut_now_are_counted_without_their_uids(
     site: Any, host: dict[str, Any]
 ) -> None:
     record = ready_record(site)
-    record.embedded("uid-secret-cut", truncated=True)
-    record.embedded("uid-secret-whole", truncated=False)
+    record.embedded("uid-secret-cut", truncated=True, body_version=1)
+    record.embedded("uid-secret-whole", truncated=False, body_version=1)
     collector = collect(site)
     assert collector.values["vector"]["truncated_docs"] == 1
     assert "uid-secret" not in json.dumps(status.plain(collector.values))
