@@ -110,6 +110,34 @@ Open the status page and look at the warnings `rebuild_needed`,
 
 `CHANGES.md` says which versions need the table to be built again.
 
+### Dates of the rows read as the catalog reads them
+
+From this version the worker reads the publication dates of a document
+(`effective`, `expires`) as the catalog's date indexes read them. Before,
+on a server whose time zone is not UTC, a date given without a time zone
+(a `DateTime` made from a Python `datetime`, a date written with slashes,
+or a Python `datetime`) could be written off by the server's offset.
+
+The version of the text extraction was raised for this, so after the
+upgrade **every** site shows `rebuild_needed`, with `extractor` alone in
+`manifest.stale`. This is expected, on a UTC server too: whether rows were
+written on a server in another time zone before is often not known. To
+bring the rows up to date:
+
+1. Upgrade the code in every process.
+2. Press **Index every document again** and let it finish. Searches go on
+   meanwhile with the rows and vectors there are; their dates stay as
+   they were until a document is written again.
+3. Make sure that nothing was left over: the build is done, `outbox.dead`
+   is 0 (otherwise fix the cause, press **Retry failed jobs** and look
+   again).
+4. With vector search on, wait until `vector.state` is `ready` with
+   `vector.pending` and `vector.failed` at 0. Every document is embedded
+   again: without a [vector cache](vector.md#the-vector-cache), this takes
+   as long as the first embedding did.
+
+The warning goes away when the build ends.
+
 Some upgrades change what the extracted text may hold (a field no longer
 indexed, a stricter masking): the text extracted by the older code must
 not be used any more. Such an upgrade raises the extraction contract, in

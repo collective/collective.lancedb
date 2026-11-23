@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC
+from dataclasses import field
 from datetime import datetime
 from typing import TYPE_CHECKING
 from typing import Any
@@ -29,6 +29,8 @@ from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.catalog.dates import naive_as_local
+from collective.lancedb.catalog.dates import utc_like_catalog
 from collective.lancedb.indexing import versions
 from collective.lancedb.indexing.lease import KeepAlive
 from collective.lancedb.indexing.outbox import Outbox
@@ -49,13 +51,7 @@ logger = logging.getLogger(__name__)
 
 #: Raise when extract_document reads other fields or builds values in
 #: another way; the manifest records it.
-EXTRACTOR_VERSION = "extract-1"
-
-#: Plone marks "no publication date" and "never expires" with dates far in
-#: the past and the future (besides Dexterity's own markers); they are
-#: stored as no date at all.
-_FLOOR_YEAR = 1001
-_CEILING_YEAR = 2499
+EXTRACTOR_VERSION = "extract-2"
 
 
 #: The request that makes the vector index (``vectorize.INDEX_ACTION``).
@@ -104,32 +100,18 @@ def _value(wrapper: Any, name: str) -> Any:
     return value() if callable(value) else value
 
 
-def _no_date_markers() -> tuple[Any, ...]:
-    try:
-        from plone.dexterity.content import CEILING_DATE
-        from plone.dexterity.content import FLOOR_DATE
-    except ImportError:  # pragma: no cover
-        return ()
-    return (FLOOR_DATE, CEILING_DATE)
+#: The date columns of a row, each read as the catalog's index of the same
+#: name reads it.
+DATE_COLUMNS = ("effective", "expires")
 
 
-def _date(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    # Dexterity's markers are made in the server's time zone when it starts,
-    # so they are compared as they are, not by their year.
-    if any(value == marker for marker in _no_date_markers()):
-        return None
-    if hasattr(value, "asdatetime"):
-        value = value.asdatetime()
-    if not isinstance(value, datetime):
-        return None
-    if value.year <= _FLOOR_YEAR or value.year >= _CEILING_YEAR:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    aware: datetime = value.astimezone(UTC)
-    return aware
+def naive_settings(catalog: Any) -> dict[str, bool | None]:
+    """How the catalog reads a naive ``datetime`` for each date column."""
+    return {name: naive_as_local(catalog, name) for name in DATE_COLUMNS}
+
+
+def _date(value: Any, naive_as_local: bool | None) -> datetime | None:
+    return utc_like_catalog(value, naive_as_local)
 
 
 def _text(value: Any) -> str:
@@ -147,14 +129,22 @@ def _indexable(obj: Any, catalog: Any) -> Any:
     return queryMultiAdapter((obj, catalog), IIndexableObject) or obj
 
 
-def extract_filter_columns(obj: Any, catalog: Any) -> FilterColumns:
-    """The ACL and the publication dates only; the text indexer is not run."""
+def extract_filter_columns(
+    obj: Any, catalog: Any, naive: Mapping[str, bool | None] | None = None
+) -> FilterColumns:
+    """The ACL and the publication dates only; the text indexer is not run.
+
+    ``naive`` is ``naive_settings(catalog)``, read once by a caller that
+    extracts many documents; read here otherwise.
+    """
+    if naive is None:
+        naive = naive_settings(catalog)
     wrapper = _indexable(obj, catalog)
     tokens = _value(wrapper, "allowedRolesAndUsers") or ()
     return FilterColumns(
         allowed_roles_and_users=tuple(str(token) for token in tokens),
-        effective=_date(_value(wrapper, "effective")),
-        expires=_date(_value(wrapper, "expires")),
+        effective=_date(_value(wrapper, "effective"), naive.get("effective")),
+        expires=_date(_value(wrapper, "expires"), naive.get("expires")),
     )
 
 
@@ -166,6 +156,7 @@ def extract_document(
     generation: str,
     uid: str,
     body_version: int,
+    naive: Mapping[str, bool | None] | None = None,
 ) -> DocumentRecord:
     """The document as the catalog would index it.
 
@@ -184,7 +175,7 @@ def extract_document(
         title=_text(_value(wrapper, "Title")),
         description=_text(description) if description else None,
         body=_text(_value(wrapper, "SearchableText")),
-        filters=extract_filter_columns(obj, catalog),
+        filters=extract_filter_columns(obj, catalog, naive),
         body_version=body_version,
         body_contract=versions.BODY_CONTRACT,
     )
@@ -205,6 +196,9 @@ class PloneSession:
     state: WriterState
     #: Epoch seconds; the worker's clock, so tests control time.
     clock: Callable[[], float] = time.time
+    _naive_settings: dict[str, bool | None] | None = field(
+        default=None, init=False, repr=False
+    )
 
     def begin_tick(self, now_us: int) -> None:
         """The start of this site's tick (in its transaction): start a build
@@ -223,7 +217,7 @@ class PloneSession:
                 self.site_id,
                 work.uid,
                 work.generation,
-                extract_filter_columns(obj, catalog),
+                extract_filter_columns(obj, catalog, self._naive(catalog)),
             )
         # A delete whose object exists again is written as the document.
         return extract_document(
@@ -233,7 +227,15 @@ class PloneSession:
             generation=work.generation,
             uid=work.uid,
             body_version=self._body_version(work.uid),
+            naive=self._naive(catalog),
         )
+
+    def _naive(self, catalog: Any) -> Mapping[str, bool | None]:
+        """The catalog's settings for naive dates, read once a tick (the
+        session lasts one tick)."""
+        if self._naive_settings is None:
+            self._naive_settings = naive_settings(catalog)
+        return self._naive_settings
 
     def _body_version(self, uid: str) -> int:
         """The current body version of ``uid``, read in this tick's
