@@ -47,7 +47,12 @@ in either order). Without `effective.range` the date must match. The
 catalog compares whole minutes: a document published within the same
 minute as an end is inside.
 
-A date that cannot be read, `effective.range` without `effective.query`,
+Only dates of the years 1002 to 2498 (in UTC) are taken. This is a limit
+of this service, not of the catalog: the add-on stores dates outside these
+years as no date (Plone marks "no date" with such years).
+
+A date that cannot be read or is outside these years, `effective.range`
+without `effective.query`,
 `effective.range` given twice or without `min` or `max`, and more than two
 dates are refused with `400` (`invalid_request`).
 

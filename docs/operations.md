@@ -130,10 +130,12 @@ bring the rows up to date:
    meanwhile with the rows and vectors there are; their dates stay as
    they were until a document is written again.
 3. Make sure that every document was written again, the ones the build
-   had to try again included. The build ends before those retries are
-   written: they wait as ordinary jobs. With few documents being edited,
-   wait until `build_state` is `ready` (not `failed`), `outbox.pending` is
-   0 and `outbox.dead` is 0. When `outbox.dead` is above zero, fix the
+   had to try again included. `build_state` stays `ready` during
+   **Index every document again**, so it does not tell the end: wait until
+   `outbox.build` is `null` (no build under way). The build ends before
+   the documents it had to try again are written: they wait as ordinary
+   jobs. So, after that and with few documents being edited, wait until
+   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is above zero, fix the
    cause, press **Retry failed jobs** and wait again for both counts to be
    0.
 4. Only then look at the vectors. With vector search on, wait until
