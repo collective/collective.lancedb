@@ -31,9 +31,8 @@ user names.
 ### What to watch
 
 The items to look at first, and what to do. `reason_counts`,
-`vector.site_search_fallbacks`, the counts of `vector.cache` (all since
-the process started) and `vector.truncated_docs` (kept with the site) are
-running totals: a count above zero is not a fault by itself; read how it
+`vector.site_search_fallbacks` and the counts of `vector.cache` (all
+since the process started) are running totals: a count above zero is not a fault by itself; read how it
 grows together with the present state. The other items show the present
 state.
 
@@ -58,7 +57,7 @@ the action that makes the table again).
 | `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | **Retry**: documents are set aside or wait; see `vector.last_error`, fix the cause, then press **Retry failed embeddings**. |
 | `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: normal on a site without a cache, nothing to do; if a cache was imported, **Fix**: check that the table is there (`tables.vector_caches`), that its fingerprint hash is the model's, and that the writer was started again after the import. `checking`: **Wait**, the sample is checked while embedding; it moves on only when enough documents are embedded, so a small trial of fewer than eight documents may stay there without a failure ([vector.md](vector.md#the-vector-cache)). `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). |
 | `vector.index_due` | `true` (warning `vector_index_due`) | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). While it is made, `vector.index_building_since` says since when: **Wait**. |
-| `vector.truncated_docs` | It grows | Documents were cut at 256 chunks; the worker's log names them ([vector.md](vector.md)). **It is a running total: every build counts each cut document again, so it is not the number of documents cut now.** |
+| `vector.truncated_docs` | Above zero | That many documents are cut at 256 chunks now: the rest of their text is not embedded. List them with `truncated_documents` ([vector.md](vector.md#documents-cut-at-the-chunk-limit)) and shorten or split them if they must be found by their later text. `null` on a site whose vectors were built before this count was kept: it is counted from the next **Build the vectors again**. |
 
 ## Warnings
 

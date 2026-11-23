@@ -176,6 +176,7 @@ def after_apply_changes(
             # new ACL nor keep the old one: they go, and come back with the
             # document's filters when its body is embedded.
             removed.append(update.uid)
+            state.chunks_removed(update.uid)
         else:
             updates.append(update)
     if state.reset_pending:
@@ -384,8 +385,7 @@ def run_tick(
                     # A stale set: the document was written again meanwhile
                     # and is pending for its new body.
                     continue
-                state.embedded(document.uid)
-                state.count_truncated(1 if document.truncated else 0)
+                state.embedded(document.uid, truncated=document.truncated)
                 if document.truncated:
                     # For the operator to find which document it was: the uid
                     # only, never the text.

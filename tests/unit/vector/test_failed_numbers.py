@@ -114,7 +114,7 @@ def test_success_removes_the_uid_from_failed_too() -> None:
     state = VectorState(new_record())
     state.pending["a"] = 0
     state.failed["a"] = ("embedding_failed", 1, 1)
-    state.embedded("a")
+    state.embedded("a", truncated=False)
     assert ("a" in state.pending, "a" in state.failed) == (False, False)
 
 

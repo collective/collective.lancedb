@@ -437,3 +437,30 @@ def test_an_unreadable_index_is_said_and_the_count_still_shown(
     assert collector.unreadable == ["vector.index"]
     assert collector.values["vector"]["chunks"] == 3
     assert collector.values["vector"]["index_due"] is False
+
+
+def test_documents_cut_now_are_counted_without_their_uids(
+    site: Any, host: dict[str, Any]
+) -> None:
+    record = ready_record(site)
+    record.embedded("uid-secret-cut", truncated=True)
+    record.embedded("uid-secret-whole", truncated=False)
+    collector = collect(site)
+    assert collector.values["vector"]["truncated_docs"] == 1
+    assert "uid-secret" not in json.dumps(status.plain(collector.values))
+
+
+def test_an_old_record_shows_the_count_as_not_known(
+    site: Any, host: dict[str, Any]
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.vector.state import KEY
+    from collective.lancedb.vector.state import TRUNCATED
+
+    ready_record(site)
+    stored = IAnnotations(site)[KEY]
+    del stored[TRUNCATED]
+    # The running total of the version before: not the number cut now.
+    stored["truncated_docs"] = 5
+    assert collect(site).values["vector"]["truncated_docs"] is None

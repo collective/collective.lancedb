@@ -18,6 +18,7 @@ from collections.abc import MutableMapping
 from typing import Any
 
 from BTrees.OOBTree import OOBTree
+from BTrees.OOBTree import OOTreeSet
 from persistent.mapping import PersistentMapping
 
 from collective.lancedb.embedding.contract import EmbeddingContract
@@ -29,6 +30,11 @@ from collective.lancedb.vector.availability import READY
 
 #: The key of the mapping in the site's annotations.
 KEY = "collective.lancedb.vector"
+
+#: The uids whose chunks were cut at the chunk limit. Records made before
+#: this key have none until the table is built again: their old count of
+#: cuts (``truncated_docs``) is not the number of documents cut now.
+TRUNCATED = "truncated"
 
 
 def new_record() -> PersistentMapping[str, Any]:
@@ -43,7 +49,7 @@ def new_record() -> PersistentMapping[str, Any]:
             "reset_pending": False,
             "missed": False,
             "epoch_seen": None,
-            "truncated_docs": 0,
+            TRUNCATED: OOTreeSet(),
             "after_apply_failures": 0,
             "last_error": None,
             "scanning": False,
@@ -145,11 +151,16 @@ class VectorState:
         return None if value is None else int(value)
 
     @property
-    def truncated_docs(self) -> int:
-        """How often a document was cut at the chunk limit when it was
-        embedded, counted up since the record was made: a document embedded
-        again counts again. Not the number of documents cut at present."""
-        return int(self._record["truncated_docs"])
+    def truncated_docs(self) -> int | None:
+        """How many documents have chunks cut at the chunk limit now; None
+        for a record made before they were kept, until the table is built
+        again."""
+        found = self._record.get(TRUNCATED)
+        return None if found is None else len(found)
+
+    def truncated_uids(self) -> list[str]:
+        """The uids counted by ``truncated_docs``."""
+        return list(self._record.get(TRUNCATED, ()))
 
     @property
     def after_apply_failures(self) -> int:
@@ -204,17 +215,31 @@ class VectorState:
         if self.pending.get(uid) != 0:
             self.pending[uid] = 0
 
-    def embedded(self, uid: str) -> None:
-        """The present body of ``uid`` is in the chunks table."""
+    def embedded(self, uid: str, *, truncated: bool) -> None:
+        """The present body of ``uid`` is in the chunks table, cut at the
+        chunk limit or not."""
         for tree in (self.pending, self.failed):
             if uid in tree:
                 del tree[uid]
+        if truncated:
+            found = self._record.get(TRUNCATED)
+            if found is not None and uid not in found:
+                found.add(uid)
+        else:
+            self.chunks_removed(uid)
 
     def drop(self, uid: str) -> None:
         """The document is gone: nothing is left to embed."""
         for tree in (self.pending, self.failed):
             if uid in tree:
                 del tree[uid]
+        self.chunks_removed(uid)
+
+    def chunks_removed(self, uid: str) -> None:
+        """The chunks of ``uid`` are gone from the table."""
+        found = self._record.get(TRUNCATED)
+        if found is not None and uid in found:
+            found.remove(uid)
 
     def note_failure(
         self,
@@ -261,10 +286,6 @@ class VectorState:
         if self._record.get("index_building_since") is not None:
             self._record["index_building_since"] = None
 
-    def count_truncated(self, documents: int) -> None:
-        if documents:
-            self._record["truncated_docs"] = self.truncated_docs + documents
-
     # -- the life of the chunks table -----------------------------------------------
 
     def start_building(self, contract: EmbeddingContract, *, epoch: int | None) -> None:
@@ -274,6 +295,7 @@ class VectorState:
         self._set("cursor_uid", "")
         self._set("epoch_seen", epoch)
         self._set_scanning(False)
+        self._clear_truncated()
 
     def finish_building(self) -> None:
         """The scan reached the last document: the table may answer."""
@@ -296,6 +318,18 @@ class VectorState:
         for tree in (self.pending, self.failed):
             if len(tree):
                 tree.clear()
+        self._clear_truncated()
+
+    def _clear_truncated(self) -> None:
+        """The table is to be filled from nothing: no document is cut yet,
+        and a record without the uids starts keeping them."""
+        found = self._record.get(TRUNCATED)
+        if found is None:
+            self._record[TRUNCATED] = OOTreeSet()
+            # The old count of cuts, which is not the number cut now.
+            self._record.pop("truncated_docs", None)
+        elif len(found):
+            found.clear()
 
     def finish_reset(self, contract: EmbeddingContract, *, epoch: int | None) -> None:
         """The table was emptied: it is filled from the first uid."""

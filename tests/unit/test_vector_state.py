@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from BTrees.OOBTree import OOBTree
+from BTrees.OOBTree import OOTreeSet
 from tests.versions import TEST_VERSION
 from ZODB.POSException import ConflictError
 
@@ -33,6 +34,7 @@ from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import READY
 from collective.lancedb.vector.state import KEY
+from collective.lancedb.vector.state import TRUNCATED
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.state import new_record
 from collective.lancedb.vector.vectorize import after_apply_changes
@@ -101,7 +103,7 @@ class World:
         self.backend.replace_chunk_sets(
             CHUNKS, DOCUMENTS, [ChunkSet(uid, gen(generation), rows)]
         )
-        self.state.embedded(uid)
+        self.state.embedded(uid, truncated=False)
 
     def chunk_uids(self, *tokens: str) -> set[str]:
         predicate = Predicate(SITE, Tokens(tokens or ("Anonymous",)), ANY_TIME)
@@ -121,12 +123,15 @@ def test_new_record_is_absent_and_holds_builtin_types() -> None:
     assert state.cursor_uid == ""
     assert (state.missed, state.reset_pending) == (False, False)
     assert (state.truncated_docs, state.after_apply_failures) == (0, 0)
+    assert isinstance(record_[TRUNCATED], OOTreeSet)
     assert state.epoch_seen is None
     assert (len(state.pending), len(state.failed)) == (0, 0)
     assert isinstance(record_["pending"], OOBTree)
     assert isinstance(record_["failed"], OOBTree)
     plain = {
-        key: value for key, value in record_.items() if key not in ("pending", "failed")
+        key: value
+        for key, value in record_.items()
+        if key not in ("pending", "failed", TRUNCATED)
     }
     assert all(
         value is None or type(value) in (str, int, bool, dict)
