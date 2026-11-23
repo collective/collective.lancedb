@@ -34,14 +34,35 @@ permission; the site's search page (`@@search`) does not need it.
 | `path` | the object's path | A path below the navigation root, starting with `/`. |
 | `path.depth` | (none) | The depth below `path`, as in the catalog. |
 | `portal_type`, `review_state`, `Language`, `Subject` | (none) | Catalog filters; may be given more than once. |
+| `effective.query`, `effective.range` | (none) | A range of publication dates, as the catalog's `effective` index takes it. See [Dates](#dates). |
+
+### Dates
+
+`effective.query` takes one or two dates in ISO 8601: a date alone
+(`2026-11-23`, midnight UTC) or a date and time (`2026-11-23T10:00`,
+`2026-11-23T10:00+09:00`). A date and time without a time zone is UTC.
+`effective.range` is given once: `min` (from the date on), `max` (up to
+the date) or `min:max` (between the smaller and the larger of two dates,
+in either order). Without `effective.range` the date must match. The
+catalog compares whole minutes: a document published within the same
+minute as an end is inside.
+
+A date that cannot be read, `effective.range` without `effective.query`,
+`effective.range` given twice or without `min` or `max`, and more than two
+dates are refused with `400` (`invalid_request`).
+
+In every mode the range is a condition of the catalog. In `vector` and
+`hybrid` it also narrows the chunks LanceDB looks among, so that the
+documents of a narrow range are found by meaning even when many documents
+outside it are nearer (see [vector.md](vector.md#ranges-of-dates)).
 
 Coming from plone.restapi's `@search`: the text goes in `q`, not in
 `SearchableText`, and only the arguments of the table are accepted. The
 other arguments of `@search` (`SearchableText`, `sort_on`,
 `metadata_fields` and others) are refused with `400`.
 
-Any other argument is refused with `400`: sorting, dates and roles cannot
-be set by a request. The error names the refused
+Any other argument is refused with `400`: sorting, the publication dates
+a user may see and roles cannot be set by a request. The error names the refused
 arguments (not their values).
 
 ## Response

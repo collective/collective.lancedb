@@ -210,6 +210,28 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   document the user may list but not view has no snippet in any mode
   (`not_viewable`, see [rest-api.md](rest-api.md)).
 
+### Ranges of dates
+
+A range of `effective` (the REST arguments `effective.query` and
+`effective.range`, or the same index in the query of the search page)
+narrows the chunks LanceDB looks among. Without it, a narrow range could
+find no document by meaning: the nearest chunks would all be outside it
+and the catalog would drop them. The catalog still checks every result
+against the range, as it always did.
+
+LanceDB's range never leaves out a document the catalog returns: its ends
+are widened to whole minutes, as the catalog compares them, and a chunk
+without a date (a document without one, or one whose date could not be
+read) is kept. It is given to LanceDB only when the catalog's `effective`
+index is a date index of whole minutes (Plone's), and only for a range
+(`min`, `max`, `min:max`), not for a match. Otherwise the catalog applies
+the condition alone.
+
+On a server whose time zone is not UTC, rows written before this version
+can carry dates off by the server's offset until they are written again:
+follow [After upgrading the add-on](operations.md#dates-of-the-rows-read-as-the-catalog-reads-them)
+before relying on ranges in vector and hybrid search.
+
 ## The search page
 
 With `collective.lancedb.site_search_mode` set to `hybrid`, the site's

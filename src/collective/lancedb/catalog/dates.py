@@ -120,3 +120,23 @@ def _from_parts(parts: tuple[Any, ...]) -> datetime | None:
         micro,
         tzinfo=UTC,
     )
+
+
+def minute_precision(catalog: Any, name: str) -> bool:
+    """Whether the catalog's index ``name`` is a ``DateIndex`` that keeps
+    whole minutes. A range is given to LanceDB only for such an index: its
+    rounding is known. The index flattens its keys only for a ``precision``
+    above 1, so 0 (Plone's setting) and 1 (the index's default) both keep
+    whole minutes."""
+    try:
+        index = catalog._catalog.indexes[name]
+    except (AttributeError, KeyError, TypeError):
+        return False
+    if getattr(index, "meta_type", None) != "DateIndex":
+        return False
+    precision = getattr(index, "precision", None)
+    return (
+        isinstance(precision, int)
+        and not isinstance(precision, bool)
+        and precision in (0, 1)
+    )

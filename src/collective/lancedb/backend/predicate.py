@@ -71,6 +71,31 @@ ANY_TIME: Final = _AnyTime()
 
 DateCheck = ActiveAt | _AnyTime
 
+#: The date columns a range may be asked of (in the chunks table).
+RANGE_COLUMNS: Final = ("effective",)
+
+
+@dataclass(frozen=True)
+class DateRange:
+    """Chunk rows of ``column`` from ``at_least`` (included) to ``before``
+    (excluded); an end that is None is open. A row without a date always
+    matches: it is never left out by a range."""
+
+    column: str
+    at_least: datetime | None
+    before: datetime | None
+
+    def __post_init__(self) -> None:
+        # The column is written into the filter by name.
+        if self.column not in RANGE_COLUMNS:
+            raise ValueError(f"no range on {self.column!r}")
+        if self.at_least is None and self.before is None:
+            raise ValueError("a range needs one end at least")
+        for name in ("at_least", "before"):
+            value = getattr(self, name)
+            if value is not None:
+                require_aware(name, value)
+
 
 @dataclass(frozen=True)
 class Predicate:
@@ -79,6 +104,8 @@ class Predicate:
     dates: DateCheck
     #: None: any uid. An empty tuple matches nothing.
     uids: tuple[str, ...] | None = None
+    #: Ranges of dates, for the chunks table only.
+    ranges: tuple[DateRange, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.site_id:
@@ -89,6 +116,10 @@ class Predicate:
             raise TypeError("Predicate.dates must be ActiveAt or ANY_TIME")
         if self.uids is not None and not isinstance(self.uids, tuple):
             raise TypeError("Predicate.uids must be a tuple or None")
+        if not isinstance(self.ranges, tuple) or not all(
+            isinstance(item, DateRange) for item in self.ranges
+        ):
+            raise TypeError("Predicate.ranges must be a tuple of DateRange")
 
 
 def quote_literal(value: str) -> str:
@@ -112,6 +143,10 @@ def timestamp_literal(value: datetime) -> str:
 
 def compile_predicate(predicate: Predicate) -> str:
     """The LanceDB filter for ``predicate`` on a documents table."""
+    if predicate.ranges:
+        # The full-text side hands every hit to the catalog, which applies
+        # the dates; it has nothing to gain from a range.
+        raise ValueError("ranges of dates are for the chunks table only")
     return " AND ".join(_clauses(predicate, tombstones=True))
 
 
@@ -136,6 +171,13 @@ def _clauses(predicate: Predicate, *, tombstones: bool) -> list[str]:
         now = timestamp_literal(predicate.dates.now)
         clauses.append(f"(effective IS NULL OR effective <= {now})")
         clauses.append(f"(expires IS NULL OR expires > {now})")
+    for item in predicate.ranges:
+        if item.at_least is not None:
+            low = timestamp_literal(item.at_least)
+            clauses.append(f"({item.column} IS NULL OR {item.column} >= {low})")
+        if item.before is not None:
+            high = timestamp_literal(item.before)
+            clauses.append(f"({item.column} IS NULL OR {item.column} < {high})")
     if predicate.uids is not None:
         if predicate.uids:
             uids = ", ".join(quote_literal(uid) for uid in predicate.uids)
@@ -149,6 +191,8 @@ def _clauses(predicate: Predicate, *, tombstones: bool) -> list[str]:
 def predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> bool:
     """Whether a documents row matches ``predicate``, with the same meaning
     as ``compile_predicate``."""
+    if predicate.ranges:
+        raise ValueError("ranges of dates are for the chunks table only")
     return not row["is_deleted"] and chunk_predicate_matches(predicate, row)
 
 
@@ -171,6 +215,15 @@ def chunk_predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> 
         if effective is not None and not effective <= now:
             return False
         if expires is not None and not expires > now:
+            return False
+    for item in predicate.ranges:
+        value = row[item.column]
+        assert value is None or isinstance(value, datetime)
+        if value is None:
+            continue
+        if item.at_least is not None and not value >= item.at_least:
+            return False
+        if item.before is not None and not value < item.before:
             return False
     return predicate.uids is None or row["uid"] in predicate.uids
 

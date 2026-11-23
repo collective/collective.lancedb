@@ -8,6 +8,8 @@ HTML, and no score or count from before authorization.
 
 from __future__ import annotations
 
+from datetime import UTC
+from datetime import datetime
 from typing import Any
 
 from plone.restapi.services import Service
@@ -15,6 +17,8 @@ from plone.restapi.services import Service
 from collective.lancedb import reasons
 from collective.lancedb.restapi.status import error_body
 from collective.lancedb.restapi.status import status_for
+from collective.lancedb.search.dates import DATE_FILTERS
+from collective.lancedb.search.dates import DateCondition
 from collective.lancedb.search.service import InvalidRequest
 from collective.lancedb.search.service import SearchItem
 from collective.lancedb.search.service import SearchRequest
@@ -23,8 +27,22 @@ from collective.lancedb.search.service import SearchUnavailable
 from collective.lancedb.search.service import UnknownArguments
 
 FILTER_NAMES = ("portal_type", "review_state", "Language", "Subject")
+#: ``<name>.query`` and ``<name>.range`` of each date filter.
+DATE_ARGUMENTS = tuple(
+    f"{name}.{part}" for name in DATE_FILTERS for part in ("query", "range")
+)
 ACCEPTED = frozenset(
-    {"q", "mode", "b_start", "b_size", "snippet", "path", "path.depth", *FILTER_NAMES}
+    {
+        "q",
+        "mode",
+        "b_start",
+        "b_size",
+        "snippet",
+        "path",
+        "path.depth",
+        *FILTER_NAMES,
+        *DATE_ARGUMENTS,
+    }
 )
 INVALID_REQUEST = "invalid_request"
 
@@ -36,6 +54,38 @@ def _one(form: Any, name: str) -> str | None:
     if isinstance(value, list | tuple):
         raise InvalidRequest(f"{name} takes one value")
     return str(value)
+
+
+def _instant(text: str, name: str) -> datetime:
+    """An ISO 8601 date or date and time; without a time zone, UTC."""
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise InvalidRequest(f"{name} must be an ISO 8601 date") from exc
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _date_condition(form: Any, name: str) -> DateCondition | None:
+    """``<name>.query`` (one or two dates) with ``<name>.range``."""
+    query = form.get(f"{name}.query")
+    given = _one(form, f"{name}.range")
+    if query is None:
+        if given is not None:
+            raise InvalidRequest(f"{name}.range needs {name}.query")
+        return None
+    texts = (
+        [str(item) for item in query]
+        if isinstance(query, list | tuple)
+        else [str(query)]
+    )
+    if not 1 <= len(texts) <= 2:
+        raise InvalidRequest(f"{name}.query takes one or two dates")
+    if given is not None and "min" not in given and "max" not in given:
+        raise InvalidRequest(f"{name}.range takes min, max or min:max")
+    values = tuple(_instant(text, f"{name}.query") for text in texts)
+    return DateCondition(name, values, given)
 
 
 def _int(form: Any, name: str, default: int) -> int:
@@ -112,6 +162,10 @@ class LanceSearchGet(Service):
                 filters[name] = (
                     list(value) if isinstance(value, list | tuple) else value
                 )
+        for name in DATE_FILTERS:
+            condition = _date_condition(form, name)
+            if condition is not None:
+                filters[name] = condition
         filters["path"] = self._path(form)
         return SearchRequest(
             text=text,

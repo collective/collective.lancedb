@@ -7,7 +7,9 @@ search itself.
 
 ``validate_filters`` is the one check of the filters a caller may pass to
 the catalog: an allowlist of keys and of value shapes. Control arguments
-(dates, ACL, sorting, batching) never come from a request.
+(ACL, publication dates, sorting, batching) never come from a request.
+A date filter is a ``DateCondition``, read once by the caller; it is
+handed to the catalog in the catalog's form.
 """
 
 from __future__ import annotations
@@ -18,10 +20,13 @@ from dataclasses import dataclass
 from typing import Any
 from typing import Protocol
 
+from collective.lancedb.search.dates import DATE_FILTERS
+from collective.lancedb.search.dates import DateCondition
+from collective.lancedb.search.dates import catalog_filters
 from collective.lancedb.security.restricted import restricted_search
 
 ALLOWED_KEYS: frozenset[str] = frozenset(
-    {"portal_type", "review_state", "path", "Language", "Subject"}
+    {"portal_type", "review_state", "path", "Language", "Subject", *DATE_FILTERS}
 )
 #: UIDs per catalog query.
 AUTH_CHUNK = 200
@@ -50,7 +55,11 @@ def validate_filters(filters: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in filters.items():
         if key not in ALLOWED_KEYS:
             raise InvalidFilter(f"filter {key!r} is not allowed")
-        if key == "path" and isinstance(value, Mapping):
+        if key in DATE_FILTERS:
+            if not isinstance(value, DateCondition) or value.column != key:
+                raise InvalidFilter(f"filter {key!r} takes a date condition")
+            checked[key] = value
+        elif key == "path" and isinstance(value, Mapping):
             checked[key] = _path_query(value)
         else:
             checked[key] = _strings(key, value)
@@ -109,7 +118,9 @@ class FinalAuthorizer:
         found: dict[str, Any] = {}
         for start in range(0, len(wanted), AUTH_CHUNK):
             chunk = wanted[start : start + AUTH_CHUNK]
-            for brain in restricted_search(self._catalog, UID=chunk, **checked):
+            for brain in restricted_search(
+                self._catalog, UID=chunk, **catalog_filters(checked)
+            ):
                 found.setdefault(brain.UID, brain)
         return [AuthorizedHit(uid, found[uid]) for uid in wanted if uid in found]
 

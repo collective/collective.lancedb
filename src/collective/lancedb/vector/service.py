@@ -29,6 +29,7 @@ from collective.lancedb import reasons
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.predicate import DateRange
 from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.embedding.contract import contract_of
@@ -37,6 +38,9 @@ from collective.lancedb.embedding.provider import EmbeddingInputTooLong
 from collective.lancedb.embedding.provider import EmbeddingUnavailable
 from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
+from collective.lancedb.search.dates import conditions_in
+from collective.lancedb.search.dates import query_conditions
+from collective.lancedb.search.dates import ranges_for
 from collective.lancedb.security.acl import candidate_predicate
 from collective.lancedb.security.authorizer import AUTH_CHUNK
 from collective.lancedb.security.authorizer import MAX_CANDIDATES
@@ -319,6 +323,7 @@ def rank_candidates(
     text: str | None = None,
     keyword_result: FullTextResult | None = None,
     cut: bool = True,
+    ranges: tuple[DateRange, ...] = (),
 ) -> RankedHits:
     """The ranked hits of a vector or hybrid search.
 
@@ -332,9 +337,10 @@ def rank_candidates(
     reason when the search cannot be answered: a hybrid search is never
     answered from one side alone.
 
-    ``keyword_result`` is the full-text answer to ``node`` when the caller
-    has read it already. ``cut=False`` keeps both sides whole (see
-    ``rank_hybrid``).
+    ``ranges`` narrow the vector side's chunks by the dates asked for; the
+    final authorization applies the dates again. ``keyword_result`` is the
+    full-text answer to ``node`` when the caller has read it already.
+    ``cut=False`` keeps both sides whole (see ``rank_hybrid``).
 
     Only the backend's own errors and the embedding become a refusal. The
     errors of the final authorization and ``VersionsUnreadable`` are
@@ -371,7 +377,7 @@ def rank_candidates(
             backend,
             guarded,
             chunks,
-            predicate,
+            candidate_predicate(site_id, tokens, ranges=ranges),
             query=query,
             filters=filters,
             wanted=DEPTH,
@@ -530,6 +536,7 @@ def ranked_hits(
             provider=provider,
             current=current,
             text=request.text if plain else None,
+            ranges=ranges_for(conditions_in(request.filters), catalog),
         )
     except RankingRefused as exc:
         raise refuse(exc.reason) from exc
@@ -602,6 +609,9 @@ def site_ranked_hits(
             current=current,
             keyword_result=keyword,
             cut=False,
+            # The dates the page's query asks for, read as its catalog
+            # reads them.
+            ranges=ranges_for(query_conditions(query, catalog), catalog),
         )
     except RankingRefused as exc:
         if reasons.kind(exc.reason) == "availability":
