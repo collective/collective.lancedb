@@ -27,7 +27,7 @@ All commands go through `make`; run `make help` for the list.
 | Command | What it does |
 |---|---|
 | `make install` | Create the environment (downloads the pinned uv into `.tools/` first) |
-| `make test` | Run all tests (checks first that the right environment is active) |
+| `make test` | Run all tests (checks first that the right environment is active); tests marked `isolated` run in a pytest process of their own |
 | `make test-fast` | Run all tests except those marked slow (local work; `make ci` runs all) |
 | `make test-model` | Run the tests that load the real embedding model (not in `make ci`; downloads the model). Run it before raising `fastembed` and before a release |
 | `make lint` | Check formatting and lint, without rewriting files |

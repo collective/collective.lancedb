@@ -166,9 +166,14 @@ typecheck: sync ## Run mypy
 	@$(BIN)/mypy
 
 .PHONY: test
-test: sync ## Run all tests
+# Tests marked isolated leave much native memory behind (a large vector
+# index is trained): they run in a pytest process of their own, so that
+# the memory of one process stays that of the other tests. The second run
+# fails when it collects nothing (exit status 5).
+test: sync ## Run all tests (those marked isolated in a process of their own)
 	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
-	@$(BIN)/pytest
+	@$(BIN)/pytest -m 'not isolated'
+	@$(BIN)/pytest -m isolated
 
 .PHONY: test-fast
 test-fast: sync ## Run all tests except the slow ones (for local work; make ci runs all)
