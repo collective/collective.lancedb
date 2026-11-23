@@ -449,8 +449,8 @@ def test_no_step_of_the_session_follows_a_keepalive_that_gave_up(
     transaction.commit()
     rig.tick()
     # The steps after it neither ran nor opened a keepalive; the requests
-    # taken say they were not run.
-    assert vectorize.order == []
+    # taken say they were not run, and the index's mark goes with its result.
+    assert vectorize.order == ["mark_index_building", "clear_index_building"]
     assert first_keepalive_gives_up == ["keepalive"]
     assert result_of(rig, "vector_rebuild")["detail"] == "interrupted"
     assert result_of(rig, "vector_index")["detail"] == "interrupted"
@@ -485,7 +485,11 @@ def test_the_steps_of_the_session_run_while_the_lease_is_kept(
     requests.request(rig.portal, "vector_index", now=time.time())
     transaction.commit()
     rig.tick()
-    assert vectorize.order == ["build_vector_index"]
+    assert vectorize.order == [
+        "mark_index_building",
+        "build_vector_index",
+        "clear_index_building",
+    ]
     assert result_of(rig, "drop_unused")["detail"] == "done"
     assert result_of(rig, "vector_index")["detail"] == "created"
     vectorize.order = []
