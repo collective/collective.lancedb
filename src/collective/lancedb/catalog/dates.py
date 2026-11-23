@@ -52,6 +52,12 @@ def _no_date_markers() -> tuple[Any, ...]:
     return (FLOOR_DATE, CEILING_DATE)
 
 
+def _local_zone() -> Any:
+    from Products.PluginIndexes.DateIndex.DateIndex import Local
+
+    return Local
+
+
 def _within(year: int) -> bool:
     return FLOOR_YEAR < year < CEILING_YEAR
 
@@ -90,10 +96,10 @@ def utc_like_catalog(value: Any, naive_as_local: bool | None) -> datetime | None
         if value.tzinfo is None:
             if naive_as_local is None:
                 return None
-            # astimezone takes a naive value as the server's local time.
-            value = (
-                value.astimezone(UTC) if naive_as_local else value.replace(tzinfo=UTC)
-            )
+            # Local time as the index reads it: from the parts of the value
+            # (mktime, without the fold), which Python's own astimezone does
+            # not do for an hour repeated or skipped by daylight time.
+            value = value.replace(tzinfo=_local_zone() if naive_as_local else UTC)
         found = value.astimezone(UTC)
         return found if _within(found.year) else None
     if isinstance(value, date):

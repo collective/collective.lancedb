@@ -48,6 +48,11 @@ values = {
         2026, 11, 23, 10, 0, tzinfo=dt.timezone(dt.timedelta(hours=-5))
     ),
     "seconds kept apart": lambda: DateTime("2026-11-23 10:00:59 GMT+0"),
+    # New York's hour repeated when daylight time ends, and the hour
+    # skipped when it starts: elsewhere, ordinary values.
+    "repeated hour, fold 0": lambda: dt.datetime(2026, 11, 1, 1, 30, fold=0),
+    "repeated hour, fold 1": lambda: dt.datetime(2026, 11, 1, 1, 30, fold=1),
+    "skipped hour": lambda: dt.datetime(2026, 3, 8, 2, 30),
 }
 out = []
 for local in (True, False):
@@ -78,7 +83,7 @@ def run_in_zone(zone: str) -> list[list[object]]:
 @pytest.mark.parametrize("zone", ZONES)
 def test_a_rows_date_is_the_catalogs_minute(zone: str) -> None:
     rows = run_in_zone(zone)
-    assert len(rows) == 18
+    assert len(rows) == 24
     differ = [row for row in rows if row[2] != row[3]]
     assert differ == []
 
