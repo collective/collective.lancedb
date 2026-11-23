@@ -71,6 +71,11 @@ specification.
 - [ ] 12. Profile version in `profiles/default/metadata.xml` noted. Before the
       first release there is no upgrade step; after it, a changed profile
       has a higher version and an upgrade step with a test.
+- [ ] 13. By hand, once, with the real model (not run in CI): a vector
+      cache built with `build --provider cuda` on a real GPU (its output
+      names the GPU provider), and a cache built with the real model taken
+      through `export`, `import_file` on a site and a writer whose
+      `vector.cache.state` becomes `active`.
 
 ## 3. Steps (people, not agents)
 
