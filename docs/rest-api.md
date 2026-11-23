@@ -47,7 +47,8 @@ in either order). Without `effective.range` the date must match. The
 catalog compares whole minutes: a document published within the same
 minute as an end is inside.
 
-Only dates of the years 1002 to 2498 (in UTC) are taken. This is a limit
+Only dates whose years are 1002 to 2498 both as supplied and after
+conversion to UTC are accepted. This is a limit
 of this service, not of the catalog: the add-on stores dates outside these
 years as no date (Plone marks "no date" with such years).
 
