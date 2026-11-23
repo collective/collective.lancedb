@@ -61,8 +61,9 @@ def _one(form: Any, name: str) -> str | None:
 def _instant(text: str, name: str) -> datetime:
     """An ISO 8601 date or date and time; without a time zone, UTC.
 
-    Only the years from 1002 to 2498 are taken (``catalog.dates``): a limit
-    of this service, not of the catalog's date index. The worker writes
+    Only years from 1002 to 2498, both as supplied and after conversion to
+    UTC, are taken (``catalog.dates``): a limit of this service, not of the
+    catalog's date index. The worker writes
     dates outside them as no date, and within them every value can be
     moved to UTC, widened to the next minute and given to the catalog.
     """
