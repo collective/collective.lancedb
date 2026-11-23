@@ -422,13 +422,31 @@ def peek_cache_use(backend: LanceBackend | None, model_id: str) -> CacheUse | No
 
 def log_cache_counts() -> None:
     """A log line for each cache table this process found, as it stops
-    (none for a site without one)."""
-    with _uses_lock:
+    (none for a site without one).
+
+    Never waits: a worker thread that did not stop in time may still hold
+    a lock, and the process must stop all the same. A cache whose counts
+    cannot be read at once gets a line that says so.
+    """
+    if not _uses_lock.acquire(blocking=False):
+        logger.info("vector cache counts not read as the process stops: in use")
+        return
+    try:
         uses = [use for by_model in _uses.values() for use in by_model.values()]
+    finally:
+        _uses_lock.release()
     for use in uses:
-        if use.state not in (None, ABSENT):
-            with use._lock:
+        if not use._lock.acquire(blocking=False):
+            logger.info(
+                "vector cache of %s, process stopping: counts not read (in use)",
+                use.spec.model_id,
+            )
+            continue
+        try:
+            if use.state not in (None, ABSENT):
                 use.log_counts("process stopping")
+        finally:
+            use._lock.release()
 
 
 def forget_cache_uses() -> None:

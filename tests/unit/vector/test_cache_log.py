@@ -116,3 +116,63 @@ def test_a_process_without_a_worker_logs_nothing(
     monkeypatch.setattr(cache_module, "log_cache_counts", lambda: calls.append("log"))
     runner.stop_worker()
     assert calls == []
+
+
+def test_stopping_does_not_wait_for_a_cache_in_use(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    import threading
+    import time
+
+    make_cache(world, [])
+    looked = cache_use(world.backend, spec_of(world))
+    looked.resolve(world.backend, world.model.model_revision)
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold() -> None:
+        # A worker thread that did not stop in time, inside the cache.
+        with looked._lock:
+            held.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    try:
+        assert held.wait(5)
+        started = time.monotonic()
+        with caplog.at_level(logging.INFO, logger=cache_module.__name__):
+            log_cache_counts()
+        assert time.monotonic() - started < 1.0
+    finally:
+        release.set()
+        thread.join(5)
+    found = lines(caplog)
+    assert len(found) == 1
+    assert "counts not read (in use)" in found[0]
+
+
+def test_stopping_does_not_wait_for_the_list_of_caches(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import threading
+
+    acquired = cache_module._uses_lock.acquire()
+    assert acquired
+    try:
+        done = threading.Event()
+
+        def stop() -> None:
+            log_cache_counts()
+            done.set()
+
+        with caplog.at_level(logging.INFO, logger=cache_module.__name__):
+            thread = threading.Thread(target=stop)
+            thread.start()
+            assert done.wait(1.0)
+            thread.join(1)
+    finally:
+        cache_module._uses_lock.release()
+    assert lines(caplog) == [
+        "vector cache counts not read as the process stops: in use"
+    ]
