@@ -134,7 +134,12 @@ bring the rows up to date:
 4. With vector search on, wait until `vector.state` is `ready` with
    `vector.pending` and `vector.failed` at 0. Every document is embedded
    again: without a [vector cache](vector.md#the-vector-cache), this takes
-   as long as the first embedding did.
+   as long as the first embedding did. Check that a reader finds a known
+   document of a range in vector and hybrid search.
+5. Only then rely on ranges of `effective` in vector and hybrid search.
+   Until the rows are written again, a row whose date is off can be left
+   out by the range in LanceDB; keyword search and the catalog's own
+   answers are right meanwhile.
 
 The warning goes away when the build ends.
 

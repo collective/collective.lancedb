@@ -31,6 +31,7 @@ from collective.lancedb.catalog.gate import search_gate
 from collective.lancedb.catalog.interfaces import ILanceTextIndex
 from collective.lancedb.declare import collected
 from collective.lancedb.declare import declare
+from collective.lancedb.search.dates import catalog_filters
 from collective.lancedb.security.acl import display_predicate
 from collective.lancedb.security.authorizer import AuthorizedHit
 from collective.lancedb.security.authorizer import InvalidFilter
@@ -168,7 +169,9 @@ class SearchService:
             return self._ranked(replace(request, filters=filters), parsed)
         assert parsed is not None and parsed.node is not None
         with collected() as seen:
-            brains = self.catalog.searchResults(SearchableText=request.text, **filters)
+            brains = self.catalog.searchResults(
+                SearchableText=request.text, **catalog_filters(filters)
+            )
         refused = _first_refusal(seen)
         if refused is not None:
             raise SearchUnavailable(refused)

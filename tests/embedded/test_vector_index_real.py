@@ -462,3 +462,30 @@ def test_building_the_vectors_again_removes_the_index(table: Table) -> None:
         )
         == 5
     )
+
+
+def test_a_narrow_range_of_dates_gets_its_rows_on_the_index(table: Table) -> None:
+    from datetime import UTC
+    from datetime import datetime
+
+    from collective.lancedb.backend.predicate import DateRange
+
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    inside = datetime(2026, 11, 23, 10, 0, 30, tzinfo=UTC)
+    table.raw.update(values={"effective": old})
+    chosen = [f"u{n:06d}" for n in range(3, 1_500, 300)]
+    uids = ", ".join(f"'{uid}'" for uid in chosen)
+    table.raw.update(where=f"uid IN ({uids})", values={"effective": inside})
+    table.backend.refresh(CHUNKS)
+    table.backend.build_vector_index(CHUNKS)
+    item = DateRange(
+        "effective",
+        datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
+        datetime(2026, 11, 23, 10, 1, tzinfo=UTC),
+    )
+    predicate = Predicate(SITE, Tokens(("Anonymous",)), ANY_TIME, ranges=(item,))
+    for _ in range(3):
+        found = table.backend.search_vector(CHUNKS, predicate, table.query(), limit=50)
+        # Every row in the range, however few partitions hold them.
+        assert {hit.uid for hit in found.hits} == set(chosen)
+        assert found.exhausted is True
