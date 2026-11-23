@@ -279,6 +279,8 @@ class WorkerStatus:
     conflicts: int
     #: Sweeps that gave way to a concurrent edit.
     sweep_conflicts: int
+    #: Ranges of the periodic reconciliation that gave way to an edit.
+    reconcile_conflicts: int
     slow_writes: int
     rows_written: int
     skipped_stale: int
@@ -1486,6 +1488,7 @@ class IndexWorker:
             last_write_at=counters.last_write_at,
             conflicts=counters.conflicts,
             sweep_conflicts=counters.sweep_conflicts,
+            reconcile_conflicts=counters.reconcile_conflicts,
             slow_writes=counters.slow_writes,
             rows_written=counters.rows_written,
             skipped_stale=counters.skipped_stale,
