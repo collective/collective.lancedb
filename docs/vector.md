@@ -644,7 +644,7 @@ vectors again**). The status page shows `cache.state`:
 | State | Meaning |
 |---|---|
 | `absent` | No cache table for this model's fingerprint. Normal on a site that uses no cache. After an import, compare the fingerprint hash with the one `build` printed. |
-| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. A small trial of fewer than eight documents may stay here: that is not a failure. |
+| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. Only texts the cache holds count: the new text of an edited document does not. A small trial, or a running site where few documents are written again, may stay here until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since every text is embedded by the model. A writer started again begins here afresh. |
 | `active` | Hits are used. |
 | `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
 
