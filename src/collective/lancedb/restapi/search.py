@@ -15,6 +15,8 @@ from typing import Any
 from plone.restapi.services import Service
 
 from collective.lancedb import reasons
+from collective.lancedb.catalog.dates import CEILING_YEAR
+from collective.lancedb.catalog.dates import FLOOR_YEAR
 from collective.lancedb.restapi.status import error_body
 from collective.lancedb.restapi.status import status_for
 from collective.lancedb.search.dates import DATE_FILTERS
@@ -57,14 +59,24 @@ def _one(form: Any, name: str) -> str | None:
 
 
 def _instant(text: str, name: str) -> datetime:
-    """An ISO 8601 date or date and time; without a time zone, UTC."""
+    """An ISO 8601 date or date and time; without a time zone, UTC.
+
+    Only the years the catalog indexes as dates (``catalog.dates``) are
+    taken: outside them a value cannot be moved to UTC, widened to the next
+    minute or indexed, and the catalog itself treats such years as no date.
+    """
     try:
         value = datetime.fromisoformat(text)
     except ValueError as exc:
         raise InvalidRequest(f"{name} must be an ISO 8601 date") from exc
+    if not FLOOR_YEAR < value.year < CEILING_YEAR:
+        raise InvalidRequest(f"{name} is outside the dates that are indexed")
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+    found = value.astimezone(UTC)
+    if not FLOOR_YEAR < found.year < CEILING_YEAR:
+        raise InvalidRequest(f"{name} is outside the dates that are indexed")
+    return found
 
 
 def _date_condition(form: Any, name: str) -> DateCondition | None:

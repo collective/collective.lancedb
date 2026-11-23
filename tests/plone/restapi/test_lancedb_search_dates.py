@@ -77,6 +77,13 @@ def test_keyword_search_takes_the_range(
         "effective.query=2021-01-01&effective.range=min&effective.range=max",
         "effective.query=2021-01-01&effective.query=2021-01-02"
         "&effective.query=2021-01-03&effective.range=min:max",
+        # Dates that cannot be moved to UTC, widened or indexed.
+        "effective.query="
+        + quote("0001-01-01T00:00:00+01:00")
+        + "&effective.range=min",
+        "effective.query=9999-12-31T23:59&effective.range=max",
+        "effective.query=1001-06-01&effective.range=min",
+        "effective.query=" + quote("2498-12-31T23:30-05:00") + "&effective.range=max",
     ],
 )
 def test_ranges_that_cannot_be_read_are_refused(site: Site, query: str) -> None:
@@ -90,3 +97,21 @@ def test_other_names_of_the_date_are_not_accepted(site: Site) -> None:
     assert status(browser) == 400
     message: Any = body(browser)["error"]["message"]
     assert "effective.foo" in message
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "effective.query="
+        + quote("1002-01-02T00:00:00+01:00")
+        + "&effective.range=min",
+        "effective.query=2498-12-31T23:59&effective.range=max",
+    ],
+)
+def test_dates_near_the_ends_of_the_indexed_years_are_taken(
+    site: Site, query: str
+) -> None:
+    dated(site)
+    browser = get(site, f"q=kumquat&{query}")
+    assert status(browser) == 200, browser.contents
+    assert sorted(ids(browser)) == ["pub1", "pub2"]
