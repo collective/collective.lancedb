@@ -260,6 +260,21 @@ class CacheUse:
         self.reason = reason
         self._sampled.clear()
         logger.warning("the vector cache is not used: %s", reason)
+        self.log_counts("refused")
+
+    def log_counts(self, when: str) -> None:
+        """One log line of this process's counts: they start again at 0
+        with the next process, and the log keeps them."""
+        logger.info(
+            "vector cache of %s, %s: state=%s used=%d checked=%d missed=%d rejected=%d",
+            self.spec.model_id,
+            when,
+            self.state,
+            self.used,
+            self.checked,
+            self.missed,
+            self.rejected,
+        )
 
     @property
     def looks_up(self) -> bool:
@@ -363,6 +378,7 @@ class CacheUse:
             if self._samples_passed >= SAMPLE_SIZE:
                 self.state = ACTIVE
                 self._sampled.clear()
+                self.log_counts("active")
 
     def shown(self) -> dict[str, Any]:
         """What the status page shows of this cache."""
@@ -402,6 +418,17 @@ def peek_cache_use(backend: LanceBackend | None, model_id: str) -> CacheUse | No
         return None
     with _uses_lock:
         return _uses.get(backend, {}).get(model_id)
+
+
+def log_cache_counts() -> None:
+    """A log line for each cache table this process found, as it stops
+    (none for a site without one)."""
+    with _uses_lock:
+        uses = [use for by_model in _uses.values() for use in by_model.values()]
+    for use in uses:
+        if use.state not in (None, ABSENT):
+            with use._lock:
+                use.log_counts("process stopping")
 
 
 def forget_cache_uses() -> None:

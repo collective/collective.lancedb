@@ -81,6 +81,7 @@ class StatusView(BrowserView):
             action.name,
             self.report.values.get("requests"),
             outcome_in=action.outcome_in,
+            words=action.result_words,
         )
 
     def installed(self) -> bool:

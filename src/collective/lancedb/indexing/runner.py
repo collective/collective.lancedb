@@ -193,3 +193,7 @@ def stop_worker() -> None:
         worker, _worker = _worker, None
     if worker is not None:
         worker.stop()
+        # The cache counts are this process's only: the log keeps them.
+        from collective.lancedb.vector.cache import log_cache_counts
+
+        log_cache_counts()
