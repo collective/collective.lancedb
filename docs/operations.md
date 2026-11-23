@@ -328,14 +328,17 @@ ended. `rebuild` shows a rebuild while it is recorded (running or
 failed); the switch and a discard clear it, so it is `null` then. How
 the last one ended stays in `rebuild_last`, which keeps one only:
 `outcome` (`switched`, `failed` or `discarded`), `at`, `seq` (its table
-number) and, after a failure, `reason`.
+number) and, after a failure, `reason`. It is history: what happened at
+`at`. Going back to the previous table, building the index again from
+empty or deleting unused tables change the tables afterwards without
+changing it, so read `tables` for the tables as they are now.
 
 | `rebuild` | `rebuild_last` | It means |
 |---|---|---|
 | Shown, `failed_reason` empty | The one before, or `null` | It runs (writing is paused, `writes_held` is `rebuild`). |
 | Shown, `failed_reason` set, warning `rebuild_failed` | `failed` | It failed: see [When a rebuild fails](#when-a-rebuild-fails); start again from **Discard the rebuild**. |
-| `null` | `switched` | It switched: `tables.active` is the table numbered `seq`, and **Go back to the previous table** can be pressed. |
-| `null` | `discarded` | It was discarded; its table is in `unused`. |
+| `null` | `switched` | The last rebuild switched to the table numbered `seq`. Whether that table is still current and the table before it is kept for **Go back to the previous table** shows in `tables.active` and `tables.previous`. |
+| `null` | `discarded` | The last rebuild was discarded; its table was left unused then (`tables.unused`, until **Delete tables no longer used** removes it). |
 | `null` | `null` | No rebuild ended since this version was installed. |
 
 ### When a rebuild fails
