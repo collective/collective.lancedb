@@ -402,7 +402,7 @@ def test_no_step_of_the_session_follows_a_keepalive_that_gave_up(
     from collective.lancedb.maintenance import requests
 
     # drop_unused keeps the lease alive while it drops tables.
-    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, _backend: [])
     vectorize.order = []
     requests.request(rig.portal, "drop_unused", now=time.time())
     requests.request(rig.portal, "vector_rebuild", now=time.time())
@@ -423,7 +423,7 @@ def test_embedding_does_not_follow_a_keepalive_that_gave_up(
     first_keepalive_gives_up: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, _backend: [])
     ask(rig, "drop_unused")
     vectorize.order = []
     rig.tick()
@@ -440,7 +440,7 @@ def test_the_steps_of_the_session_run_while_the_lease_is_kept(
 ) -> None:
     from collective.lancedb.maintenance import requests
 
-    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, _backend: [])
     vectorize.order = []
     requests.request(rig.portal, "drop_unused", now=time.time())
     requests.request(rig.portal, "vector_index", now=time.time())
