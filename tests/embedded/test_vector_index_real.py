@@ -359,6 +359,7 @@ def _doc_recall(truth_hits: list[Any], got_hits: list[Any]) -> float | None:
 
 
 @pytest.mark.slow
+@pytest.mark.isolated
 def test_the_index_meets_the_quality_criteria(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
