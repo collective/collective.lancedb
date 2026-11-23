@@ -319,7 +319,26 @@ def test_rows_that_are_not_vectors_are_refused_and_counted(tmp_path: Path) -> No
     (tmp_path / "site").mkdir()
     report = cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
     assert (report.inserted, report.refused_rows) == (1, 3)
+    assert (report.rows_left, report.next_step) == (0, "")
     assert set(rows_of(tmp_path / "site")) == {text_key("ok")}
+
+
+def test_refused_rows_count_as_read_when_an_import_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_rows_that_are_not_vectors_are_refused_and_counted(tmp_path)
+    (tmp_path / "other").mkdir()
+    monkeypatch.setattr(cache_tools, "ROWS_PER_READ", 2)
+    # The first read holds a good row and a refused one; then it stops.
+    answers = iter([True, True, False])
+    report = cache_tools.run_import(
+        EmbeddedBackend(tmp_path / "other"),
+        tmp_path / "bad.parquet",
+        current(),
+        may_continue=lambda: next(answers, False),
+    )
+    assert (report.inserted, report.refused_rows) == (1, 1)
+    assert (report.rows_in_file, report.rows_left) == (4, 2)
 
 
 def test_an_import_that_loses_the_lease_stops(tmp_path: Path) -> None:
@@ -334,6 +353,43 @@ def test_an_import_that_loses_the_lease_stops(tmp_path: Path) -> None:
     assert report.stopped is True
     assert report.maintenance == "not run"
     assert site.list_tables() == []
+    assert (report.rows_in_file, report.rows_left) == (3, 3)
+    assert report.next_step == cache_tools.RUN_AGAIN
+
+
+def test_a_stopped_import_says_what_is_left_and_goes_on_when_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = copy_with(tmp_path / "copy", "/site", record("/site", "a", BODY_A))
+    build(source, tmp_path / "out")
+    file = tmp_path / "cache.parquet"
+    cache_tools.run_export(ReadOnlyBackend(tmp_path / "out"), file)
+    (tmp_path / "site").mkdir()
+    site = EmbeddedBackend(tmp_path / "site")
+    monkeypatch.setattr(cache_tools, "ROWS_PER_READ", 1)
+    # The table is made and one row read; the lease is lost before the next.
+    answers = iter([True, True, False])
+    report = cache_tools.run_import(
+        site, file, current(), may_continue=lambda: next(answers, False)
+    )
+    assert report.stopped is True
+    assert (report.inserted, report.rows_in_file, report.rows_left) == (1, 3, 2)
+    assert report.next_step == cache_tools.RUN_AGAIN
+    again = cache_tools.run_import(site, file, current())
+    assert (again.inserted, again.present) == (2, 1)
+    assert again.stopped is False
+    assert (again.rows_left, again.next_step) == (0, "")
+
+
+def test_an_import_to_the_end_has_nothing_left(tmp_path: Path) -> None:
+    source = copy_with(tmp_path / "copy", "/site", record("/site", "a", BODY_A))
+    build(source, tmp_path / "out")
+    file = tmp_path / "cache.parquet"
+    cache_tools.run_export(ReadOnlyBackend(tmp_path / "out"), file)
+    (tmp_path / "site").mkdir()
+    report = cache_tools.run_import(EmbeddedBackend(tmp_path / "site"), file, current())
+    assert report.stopped is False
+    assert (report.rows_in_file, report.rows_left, report.next_step) == (3, 0, "")
 
 
 # -- the production checks -----------------------------------------------------
