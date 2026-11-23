@@ -673,8 +673,9 @@ class IndexWorker:
                         clock=self.clock,
                     ) as keep:
                         report = backend.find_duplicate_uids(table, limit=1000)
-                    if keep.lost:
-                        self._lease = None
+                    if self._gave_up(keep):
+                        # Nothing of this site is committed: it and the
+                        # sites after it are scanned again.
                         manager.abort()
                         return unfinished + site_ids[index:]
                     session.outbox.requeue(
@@ -1003,14 +1004,21 @@ class IndexWorker:
 
     def _settle_keepalives(self, keeps: Sequence[lease.KeepAlive]) -> None:
         for keep in keeps:
-            if keep.exceeded:
-                self._counters.keepalive_exceeded += 1
-            if keep.lost:
-                self._lease = None
-            if not keep.may_continue():
-                # As with a lost or exceeded keepalive anywhere else: this
-                # tick writes nothing more.
-                self._halted = True
+            self._gave_up(keep)
+
+    def _gave_up(self, keep: lease.KeepAlive) -> bool:
+        """After a step kept the lease alive: True when the keepalive lost
+        the lease or stopped extending it. Either way this process may not
+        hold the lease any more: the tick writes nothing more, and the
+        lease is taken again in the next tick, as after a start (every
+        site is checked before it is written)."""
+        if keep.may_continue():
+            return False
+        if keep.exceeded:
+            self._counters.keepalive_exceeded += 1
+        self._lease = None
+        self._halted = True
+        return True
 
     def _record_interrupted(
         self,
@@ -1093,11 +1101,7 @@ class IndexWorker:
             clock=self.clock,
         ) as keep:
             backend.ensure_table(table)
-        if not keep.may_continue():
-            if keep.exceeded:
-                self._counters.keepalive_exceeded += 1
-            if keep.lost:
-                self._lease = None
+        if self._gave_up(keep):
             raise _Abort
         # The lease was extended while the table was created; it is ours
         # only if the record still names this worker.
@@ -1446,11 +1450,9 @@ class IndexWorker:
                 # A stop request also ends maintenance between steps.
                 should_continue=lambda: keep.may_continue() and not self._stop.is_set(),
             )
-        if keep.exceeded:
-            self._counters.keepalive_exceeded += 1
-        if keep.lost:
-            # Another process may write now: this tick writes nothing more.
-            self._lease = None
+        if self._gave_up(keep):
+            # Neither marked done nor published: the table stays due, and
+            # the next maintenance, under the lease, publishes its version.
             return
         if not report.interrupted:
             self.upkeep.done(table, report, now=self.clock())
