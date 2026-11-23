@@ -366,3 +366,89 @@ def test_the_rebuild_comes_first_and_no_embedding_follows_the_index(
     vectorize.order = []
     rig.tick()
     assert vectorize.order == ["tick"]
+
+
+# -- the session's steps after a keepalive gave up -----------------------------
+
+
+@pytest.fixture
+def first_keepalive_gives_up(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The first long step of the tick outlives its keepalive's limit: the
+    keepalive says so when the step ends. Records each keepalive opened."""
+    from contextlib import contextmanager
+
+    from collective.lancedb.indexing import lease
+
+    opened: list[str] = []
+
+    @contextmanager
+    def keepalive(*args: Any, **kwargs: Any) -> Any:
+        keep = lease.KeepAlive()
+        opened.append("keepalive")
+        yield keep
+        if len(opened) == 1:
+            keep._exceeded.set()
+
+    monkeypatch.setattr(lease, "lease_keepalive", keepalive)
+    return opened
+
+
+def test_no_step_of_the_session_follows_a_keepalive_that_gave_up(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+    first_keepalive_gives_up: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.maintenance import requests
+
+    # drop_unused keeps the lease alive while it drops tables.
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    vectorize.order = []
+    requests.request(rig.portal, "drop_unused", now=time.time())
+    requests.request(rig.portal, "vector_rebuild", now=time.time())
+    requests.request(rig.portal, "vector_index", now=time.time())
+    transaction.commit()
+    rig.tick()
+    # The steps after it neither ran nor opened a keepalive; the requests
+    # taken say they were not run.
+    assert vectorize.order == []
+    assert first_keepalive_gives_up == ["keepalive"]
+    assert result_of(rig, "vector_rebuild")["detail"] == "interrupted"
+    assert result_of(rig, "vector_index")["detail"] == "interrupted"
+
+
+def test_embedding_does_not_follow_a_keepalive_that_gave_up(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+    first_keepalive_gives_up: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    ask(rig, "drop_unused")
+    vectorize.order = []
+    rig.tick()
+    assert "tick" not in vectorize.order
+    # The next tick, under the lease taken again, embeds.
+    rig.tick()
+    assert "tick" in vectorize.order
+
+
+def test_the_steps_of_the_session_run_while_the_lease_is_kept(
+    rig: Rig,  # noqa: F811
+    vectorize: StandIn,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collective.lancedb.maintenance import requests
+
+    monkeypatch.setattr(manifest, "unused_tables", lambda site, backend: [])
+    vectorize.order = []
+    requests.request(rig.portal, "drop_unused", now=time.time())
+    requests.request(rig.portal, "vector_index", now=time.time())
+    transaction.commit()
+    rig.tick()
+    assert vectorize.order == ["build_vector_index"]
+    assert result_of(rig, "drop_unused")["detail"] == "done"
+    assert result_of(rig, "vector_index")["detail"] == "created"
+    vectorize.order = []
+    rig.tick()
+    assert vectorize.order == ["tick"]

@@ -386,13 +386,17 @@ class PloneSession:
         from collective.lancedb.maintenance import requests
 
         did = False
+        # Each step below starts only while the lease is held: a step that
+        # outlived its keepalive stops the tick, and no later step may
+        # start (nor take the lease again) before the next tick's checks.
+        # A request taken and not run says so.
         if "drop_unused" in requested:
             detail = self._drop_unused(backend, lease_ok, keepalive)
             self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
             did = True
         # A running rebuild (writes are held for it) goes one step further
         # in every tick; a failed one waits for the administrator.
-        if manifest.writes_held(self.site) == "rebuild":
+        if manifest.writes_held(self.site) == "rebuild" and lease_ok():
             progress = rebuild.advance(
                 self.site,
                 backend,
@@ -405,10 +409,18 @@ class PloneSession:
         if "vector_rebuild" in requested:
             # The first step writes the ZODB only and is committed by the
             # worker; a later tick empties the chunks table.
-            ok, detail = _vectorize().request_rebuild(self.site)
+            if lease_ok():
+                ok, detail = _vectorize().request_rebuild(self.site)
+            else:
+                ok, detail = False, requests.INTERRUPTED
             self.record_result("vector_rebuild", ok=ok, detail=detail)
             did = True
         if "vector_index" in requested:
+            if not lease_ok():
+                self.record_result(
+                    "vector_index", ok=False, detail=requests.INTERRUPTED
+                )
+                return AfterCommitResult(did=True)
             # After the rebuild's first step: a rebuild asked for in the same
             # tick holds the index back (no training on chunks to replace).
             detail = _vectorize().build_vector_index(
@@ -418,6 +430,8 @@ class PloneSession:
             # A long step that cannot be stopped ran: the chunks table is not
             # written after it in this pass; the next tick comes at once.
             return AfterCommitResult(did=True)
+        if not lease_ok():
+            return AfterCommitResult(did=did)
         # Called while writes are held too: tick itself does nothing then.
         # Unlike the rebuild above, which must be called exactly then to
         # reach its switch, embedding has nothing to do while writes are
