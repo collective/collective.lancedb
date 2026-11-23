@@ -411,8 +411,12 @@ refresh of the chunks table.
   or **Build the vectors again**.
 - The worker writes nothing else while it runs (a few seconds for a few
   hundred thousand chunks on synthetic data): press it when few documents
-  are edited. It is not made while the vectors are built again
-  (`skipped_rebuilding`).
+  are edited. Making it takes memory in the worker's process: on
+  synthetic data (300,000 chunks of 384 dimensions, one core) it took
+  about 2 seconds and raised the process's memory by about 860 MB at its
+  peak ([compat/vector-index.md](compat/vector-index.md)). Measure it on
+  your own data before relying on it. It is not made while the vectors
+  are built again (`skipped_rebuilding`).
 - The result is what the table shows afterwards: `created` or
   `retrained`, `not_committed`, or the type of an error. An `interrupted`
   result does not say whether the index was made: an index shown on the
