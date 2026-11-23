@@ -22,7 +22,7 @@ keeps its fingerprint in. The probe is `probes/h_vector_cache.py`.
 
 ## Environment
 
-- lancedb 0.41.0, pylance 14.0.2, x86_64, a local disk. Limited to 2 GB of
+- lancedb 0.41.0, pylance 14.0.2, x86_64, a local disk. Limited to 2 GiB of
   memory. Synthetic data only.
 - The numbers below were taken on 2026-11-22 with the scripts the probe
   was written from. The probe itself was run again on a small table only,

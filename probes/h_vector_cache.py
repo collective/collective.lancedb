@@ -1,4 +1,5 @@
-"""Probe H: the vector cache table on LanceDB (spec 15).
+"""Probe H: the vector cache table on LanceDB (a table of precomputed
+vectors looked up by the hash of a chunk's text).
 
 A table of the cache's shape (a hex sha256 key and a vector of 384
 dimensions, a BTREE on the key, the cache's schema metadata), filled with

@@ -90,8 +90,10 @@ arguments (not their values).
 - `matched` is false when no word of the query was found in the text, and
   the snippet is the start of the first field that has text. Only the
   first 200,000 characters of `body` are searched for the snippet: a
-  document whose match lies further on is found, but its snippet has
-  `matched: false` and shows the start.
+  document whose match lies further on, with no word of the query in its
+  title or description either, is found, but its snippet has
+  `matched: false` and shows the start. The excerpt of a result found by
+  meaning only is made another way (see above).
   `omitted_highlights` counts the matches of the field that fall outside
   the snippet. `truncated_highlights` is true when the snippet holds more
   matches than are marked (at most 10 are).
@@ -99,11 +101,12 @@ arguments (not their values).
   `highlights` are `[start, end)` ranges on it, in Unicode code points.
   `source` names the field the snippet comes from (`title`, `description`
   or `body`). `body` is not the body field of the content but the whole
-  text that was indexed (`SearchableText`, which in Plone holds the title
-  and the description too). The fields are searched in the order `body`,
-  `title`, `description`, so a word found only in the title still gives
-  `source: "body"`. The 200,000-character limit applies to this whole
-  text.
+  text that was indexed (`SearchableText`). The fields are searched in the
+  order `body`, `title`, `description`: with Plone's standard
+  `SearchableText`, which holds the title and the description too, a word
+  found only in the title still gives `source: "body"`. A content type
+  with its own `SearchableText` may differ. The 200,000-character limit
+  applies to this whole text.
 - `snippet` is `null` when it was not asked for (`snippet_unavailable` is
   `not_requested`), or when the stored text cannot be read or used
   (`display_unavailable`). A document whose latest text is not written yet

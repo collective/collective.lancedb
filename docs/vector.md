@@ -413,7 +413,7 @@ refresh of the chunks table.
   hundred thousand chunks on synthetic data): press it when few documents
   are edited. Making it takes memory in the worker's process: on
   synthetic data (300,000 chunks of 384 dimensions, one core) it took
-  about 2 seconds and raised the process's memory by about 860 MB at its
+  about 2 seconds and raised the process's memory by about 860 MiB at its
   peak ([compat/vector-index.md](compat/vector-index.md)). Measure it on
   your own data before relying on it. It is not made while the vectors
   are built again (`skipped_rebuilding`).
@@ -648,7 +648,7 @@ vectors again**). The status page shows `cache.state`:
 | State | Meaning |
 |---|---|
 | `absent` | No cache table for this model's fingerprint. Normal on a site that uses no cache. After an import, compare the fingerprint hash with the one `build` printed. |
-| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. Only texts the cache holds count: the new text of an edited document does not. A small trial, or a running site where few documents are written again, may stay here until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since every text is embedded by the model. A writer started again begins here afresh. |
+| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. Only chunks whose text the cache holds count; a chunk whose text is not in the cache does not (the cache is looked up by the text of each chunk, so the unchanged chunks of an edited document still count). A small trial, or a running site where few documents are written again, may stay here until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since every text is embedded by the model. A writer started again begins here afresh. |
 | `active` | Hits are used. |
 | `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
 

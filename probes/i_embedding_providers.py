@@ -1,4 +1,5 @@
-"""Probe I: the execution provider of the embedding model (spec 15).
+"""Probe I: the execution provider of the embedding model, as used to
+build the vector cache.
 
 Loads the default model through the package's own provider, on the CPU or
 asking for the GPU (``--provider cuda``, as ``build --provider cuda``
@@ -14,10 +15,13 @@ does), and embeds paragraphs of the package's documentation:
   cosine distance between different passages, to compare with.
 
 The vectors of a run are saved with ``--save`` (a ``.npy`` file) for the
-comparison. The model files must be there already (nothing is downloaded):
-set ``FASTEMBED_CACHE_PATH`` as for ``make test-model``. Run it in the
-package's environment with the ``vector`` extra; for the GPU, in a separate
-environment where ``onnxruntime-gpu`` was installed after the package:
+comparison. ``--compare`` checks only that the two arrays have the same
+shape: compare only two runs made from the same checkout, model,
+tokenizer and order of passages. The model files must be there already
+(nothing is downloaded): set ``FASTEMBED_CACHE_PATH`` as for
+``make test-model``. Run it in the package's environment with the
+``vector`` extra; for the GPU, in a separate environment where
+``onnxruntime-gpu`` was installed after the package:
 
     .venv/bin/python probes/i_embedding_providers.py --provider cpu --save cpu.npy
     gpu-env/bin/python probes/i_embedding_providers.py --provider cuda --save gpu.npy
