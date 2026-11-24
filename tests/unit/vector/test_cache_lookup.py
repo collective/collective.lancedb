@@ -198,7 +198,9 @@ def test_a_sample_that_differs_refuses_the_table(world: World) -> None:
     for (_uid, _index), (text, vector) in stored_vectors(world).items():
         assert vector == pytest.approx(list(world.model._vector(text)), abs=1e-6)
     world.model.calls.clear()
-    world.write(world.doc("bad0", 2, body=bodies[0]))
+    # Another document with the same text: the cache has it, but is not
+    # used (the document's own vectors are not this one's).
+    world.write(world.doc("bad8", body=bodies[0]))
     world.tick()
     assert world.embedded_texts() == chunk_texts(world, bodies[0])
 
@@ -358,6 +360,9 @@ def test_one_document_again_and_again_does_not_pass_the_sample(world: World) -> 
     cache = make_cache(world, model_rows(world, body))
     world.ready()
     for generation in range(1, 12):
+        # Without its own rows (gone as with an ACL change before it was
+        # embedded), so that the cache is looked up every time.
+        world.backend.delete_chunks(world.chunks, ["same"])
         world.write(world.doc("same", generation, body=body))
         world.tick()
     # Two hits of one document, however often it comes: still checking.
