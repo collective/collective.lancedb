@@ -273,3 +273,93 @@ def test_an_unknown_shape_later_is_written_without_keys(
     assert world.embedded_texts() == texts_of(world, body)
     assert [row[KEY] for row in rows(world, "a")] == [None, None]
     assert "does not give the key column" in caplog.text
+
+
+# -- the lease between the tries of adding the column -----------------------------
+
+
+class Conflicts:
+    """LanceDB's ``add_columns`` that fails once as a commit conflict does,
+    running ``then`` before the backend's own retry tries again."""
+
+    def __init__(
+        self,
+        world: World,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,
+        then: Any,
+    ) -> None:
+        from collective.lancedb.backend import embedded as embedded_module
+
+        backend: Any = world.backend
+        if not hasattr(backend, "uri"):
+            pytest.skip("the retry of commit conflicts is LanceDB's")
+        monkeypatch.setattr(embedded_module, "_RETRY_WAIT", 0.0)
+        handle_type = type(backend._open(world.chunks))
+        original = handle_type.add_columns
+        self.calls = 0
+
+        def add_columns(handle: Any, *args: Any, **kw: Any) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                then()
+                raise RuntimeError("Commit conflict for version 7")
+            return original(handle, *args, **kw)
+
+        monkeypatch.setattr(handle_type, "add_columns", add_columns)
+
+
+def older_table(world: World) -> str:  # noqa: F811
+    body = words("a", 2)
+    keyed(world).ready(world.doc("a", 1, body=body))
+    drop_key_column(world)
+    world.write(world.doc("a", 2, body=body))
+    return body
+
+
+def test_a_conflict_then_a_lost_lease_stops_before_trying_again(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older_table(world)
+
+    def lose() -> None:
+        world.lease = False
+
+    conflicts = Conflicts(world, monkeypatch, lose)
+    world.tick()
+    assert conflicts.calls == 1
+    assert shape(world) == "unkeyed"
+    assert world.embedded_texts() == []
+    assert world.backend.replaces == []
+    assert "a" in world.state.pending
+
+
+def test_a_conflict_then_a_stopped_keepalive_stops_before_trying_again(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older_table(world)
+
+    def stop() -> None:
+        world.keep_ok = False
+
+    conflicts = Conflicts(world, monkeypatch, stop)
+    world.tick()
+    assert conflicts.calls == 1
+    assert shape(world) == "unkeyed"
+    assert world.embedded_texts() == []
+    assert world.backend.replaces == []
+    assert "a" in world.state.pending
+
+
+def test_a_conflict_with_the_lease_kept_adds_the_column_on_the_next_try(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = older_table(world)
+    conflicts = Conflicts(world, monkeypatch, lambda: None)
+    world.tick()
+    assert conflicts.calls == 2
+    assert shape(world) == "keyed"
+    assert world.embedded_texts() == texts_of(world, body)
+    assert all(row[KEY] for row in rows(world, "a"))

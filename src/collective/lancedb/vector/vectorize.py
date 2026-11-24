@@ -32,6 +32,7 @@ from typing import Protocol
 from ZODB.POSException import ConflictError
 
 from collective.lancedb import reasons
+from collective.lancedb.backend.errors import WriteStopped
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.records import BatchResult
@@ -330,7 +331,9 @@ def run_tick(
         # Vectors of two models are never mixed in one table: nothing is
         # embedded until the table is rebuilt.
         return _report(unavailable=reasons.MODEL_MISMATCH)
-    keyed = _key_column(context, backend, context.contract.dimension, lease_ok)
+    keyed = _key_column(
+        context, backend, context.contract.dimension, lease_ok, keepalive
+    )
     if keyed is None:
         # The lease was lost: nothing is begun; another writer looks again.
         return _report()
@@ -851,9 +854,12 @@ def _key_column(
     backend: LanceBackend,
     dimension: int,
     lease_ok: Callable[[], bool],
+    keepalive: Callable[[], AbstractContextManager[KeepAliveLike]],
 ) -> bool | None:
     """Whether the chunks table has the key column, which it is given when
-    it has the older shape; None when the lease was lost on the way.
+    it has the older shape; None when the lease was lost on the way: the
+    adding is kept alive like an embedding, and every try of it first asks
+    whether the writer may go on.
 
     The key only saves embedding: a table that cannot be given the column
     is written as before, without keys. A table of another shape is left
@@ -870,23 +876,32 @@ def _key_column(
     if shape == "unkeyed":
         if not lease_ok():
             return None
-        try:
-            shape = backend.add_chunk_key_column(context.chunks, dimension)
-        except ConflictError:
-            raise
-        except Exception as exc:
-            if not lease_ok():
+        with keepalive() as keep:
+
+            def may_continue() -> bool:
+                return keep.may_continue() and lease_ok()
+
+            try:
+                shape = backend.add_chunk_key_column(
+                    context.chunks, dimension, may_continue=may_continue
+                )
+            except WriteStopped:
                 return None
-            logger.warning(
-                "site %s: the key column could not be added to the chunks "
-                "table (%s); vectors are not used again in this process",
-                context.site_id,
-                type(exc).__name__,
-            )
-            _note_key_column(backend, context.chunks, False)
-            return False
-        if not lease_ok():
-            return None
+            except ConflictError:
+                raise
+            except Exception as exc:
+                if not may_continue():
+                    return None
+                logger.warning(
+                    "site %s: the key column could not be added to the chunks "
+                    "table (%s); vectors are not used again in this process",
+                    context.site_id,
+                    type(exc).__name__,
+                )
+                _note_key_column(backend, context.chunks, False)
+                return False
+            if not may_continue():
+                return None
     keyed = shape == "keyed"
     if not keyed:
         logger.warning(

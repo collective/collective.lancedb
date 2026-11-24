@@ -40,6 +40,7 @@ from collective.lancedb.backend.chunks import vector_page
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.errors import WriteStopped
 from collective.lancedb.backend.interfaces import ChunkKeyShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
@@ -401,9 +402,17 @@ class FakeBackend:
                 return "missing"
             return _chunk_key_shape(existing.schema, dimension)
 
-    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def add_chunk_key_column(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> ChunkKeyShape:
         self._writable()
         require_dimension(dimension)
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the column of {table} was not added")
         with self._lock:
             state = self._table(table)
             if _chunk_key_shape(state.schema, dimension) == "unkeyed":

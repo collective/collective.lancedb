@@ -306,10 +306,18 @@ class LanceBackend(Protocol):
         expected for ``dimension``."""
         ...
 
-    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def add_chunk_key_column(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> ChunkKeyShape:
         """Give an ``unkeyed`` chunks table the key column, empty, in one
         commit; returns the shape found afterwards. A table of another
-        shape is left alone."""
+        shape is left alone. ``may_continue`` is asked before each try (a
+        commit conflict is tried again): when it says no, nothing more is
+        begun and ``WriteStopped`` is raised."""
         ...
 
     def chunk_vectors(

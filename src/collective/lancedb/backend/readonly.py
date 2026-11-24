@@ -116,7 +116,13 @@ class ReadOnlyBackend(EmbeddedBackend):
     def build_vector_index(self, table: TableName) -> str:
         raise ReadOnlyError("a reader does not make indexes")
 
-    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def add_chunk_key_column(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> ChunkKeyShape:
         raise ReadOnlyError("a reader does not change tables")
 
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
