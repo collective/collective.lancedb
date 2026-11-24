@@ -275,6 +275,9 @@ class _Document:
     #: By position, the key of each chunk (``vector.reuse``); None when no
     #: key is known.
     keys: list[str] | None = None
+    #: Embedded whole by the model after a failed call: none of its vectors
+    #: was used again.
+    whole: bool = False
 
     @property
     def uid(self) -> str:
@@ -387,7 +390,7 @@ def run_tick(
         embedded = _embed(
             taken, provider, clock, started, failed, cache, backend, previous
         )
-        complete = {id(document) for document in embedded}
+        complete = {id(document) for document in embedded if not document.whole}
         reused = sum(
             len(found)
             for document, found in zip(taken, previous, strict=True)
@@ -822,6 +825,7 @@ def _embed(
                         every[start : start + BATCH_SIZE]
                     )
                 ]
+                document.whole = True
             except ConflictError:
                 raise
             except Exception:

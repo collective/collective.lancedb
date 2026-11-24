@@ -338,3 +338,33 @@ def test_nothing_is_logged_when_nothing_is_used_again(
     assert "own rows" not in caplog.text
     assert len(world.embedded_texts()) == 2
     assert len(vectors(world, "a")[0]) == DIMENSION
+
+
+def test_a_document_embedded_whole_after_a_failed_call_counts_nothing_again(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = words("a", 2)
+    keyed(world).ready(world.doc("a", 1, body=body))
+    changed = body.replace("a7", "z7")
+    original = world.model.embed_passages
+    calls: list[int] = []
+
+    def fail_once(texts: Any) -> Any:
+        calls.append(len(texts))
+        if len(calls) == 1:
+            raise RuntimeError("the model failed")
+        return original(texts)
+
+    monkeypatch.setattr(world.model, "embed_passages", fail_once)
+    world.write(world.doc("a", 2, body=changed))
+    report = world.tick()
+    # The call with the changed chunk failed: the document was embedded
+    # whole by the model, and nothing of it counts as used again.
+    assert calls == [1, 2]
+    assert report.failed == {}
+    assert report.reused == 0
+    assert vectors(world, "a") == [
+        pytest.approx(world.model._vector(t), abs=1e-6)
+        for t in texts_of(world, changed)
+    ]
