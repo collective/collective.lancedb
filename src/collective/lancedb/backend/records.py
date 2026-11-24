@@ -239,6 +239,10 @@ class ChunkRow:
     body_version: int | None = None
     body_contract: int | None = None
     chunk_total: int | None = None
+    #: The key of the chunk's text and of the model that made the vector
+    #: (``vector.reuse``); None when it is not known. Written with the
+    #: vector, always: a row's key says what its vector is.
+    embedding_key: str | None = None
 
     def __post_init__(self) -> None:
         if not self.uid:

@@ -50,6 +50,7 @@ from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.interfaces import ChunkKeyShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import compile_chunk_predicate
@@ -94,11 +95,13 @@ from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import CACHE_INDEX_PLAN
 from collective.lancedb.backend.schema import CACHE_METADATA_KEY
+from collective.lancedb.backend.schema import CHUNK_KEY_FIELD
 from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import cache_schema
 from collective.lancedb.backend.schema import chunks_schema
+from collective.lancedb.backend.schema import chunks_schema_without_key
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
@@ -213,6 +216,15 @@ def _index_config(spec: IndexSpec) -> Any:
 
 def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
     return [(field.name, field.type) for field in schema]
+
+
+def _chunk_key_shape(schema: pa.Schema, dimension: int) -> ChunkKeyShape:
+    found = _shape(schema)
+    if found == _shape(chunks_schema(dimension)):
+        return "keyed"
+    if found == _shape(chunks_schema_without_key(dimension)):
+        return "unkeyed"
+    return "other"
 
 
 def _stored_metadata(schema: pa.Schema) -> bytes | None:
@@ -818,18 +830,23 @@ class EmbeddedBackend:
                 created = False
             except TableMissing:
                 created = True
-            try:
-                _with_commit_retry(
-                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
-                )
-            except ValueError as exc:
-                raise SchemaMismatch(f"table {table} has other columns") from exc
-            except Exception as exc:
-                raise BackendError(
-                    f"cannot create table {table} ({type(exc).__name__})"
-                ) from exc
+            if created:
+                # Only a missing table is created: a table of the older shape
+                # is taken as it is (it gets the key column on its own).
+                try:
+                    _with_commit_retry(
+                        lambda: connection.create_table(
+                            table, schema=schema, exist_ok=True
+                        )
+                    )
+                except ValueError as exc:
+                    raise SchemaMismatch(f"table {table} has other columns") from exc
+                except Exception as exc:
+                    raise BackendError(
+                        f"cannot create table {table} ({type(exc).__name__})"
+                    ) from exc
             handle = self._writer(table)
-            if _shape(handle.schema) != _shape(schema):
+            if _chunk_key_shape(handle.schema, dimension) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             for spec in CHUNKS_INDEX_PLAN:
                 self._ensure_index(handle, spec)
@@ -1144,6 +1161,63 @@ class EmbeddedBackend:
     def count_live_rows(self, table: TableName, site_id: str) -> int:
         where = f"site_id = {quote_literal(site_id)} AND is_deleted = false"
         return int(self._read(table, lambda handle: handle.count_rows(where)))
+
+    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        require_dimension(dimension)
+        try:
+            # The latest version: another process may have changed it.
+            handle = self._open(table)
+        except TableMissing:
+            return "missing"
+        return _chunk_key_shape(handle.schema, dimension)
+
+    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        require_dimension(dimension)
+        with self._write_lock:
+
+            def attempt() -> None:
+                # Looked at again before each try: a conflict may have been
+                # another writer adding the same column.
+                handle = self._writer(table)
+                if _chunk_key_shape(handle.schema, dimension) == "unkeyed":
+                    handle.add_columns(pa.schema([CHUNK_KEY_FIELD]))
+
+            try:
+                _with_commit_retry(attempt)
+            except (BackendError, ConflictError):
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot add the key column to {table} ({type(exc).__name__})"
+                ) from exc
+            self._swap(table)
+            return _chunk_key_shape(self._writer(table).schema, dimension)
+
+    def chunk_vectors(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> dict[str, dict[str, list[float]]]:
+        check_key_limit(limit)
+        if not uids:
+            return {}
+        name = CHUNK_KEY_FIELD.name
+        where = f"{_uid_clause(uids)} AND {name} IS NOT NULL"
+
+        def read(handle: Any) -> list[Row]:
+            if name not in handle.schema.names:
+                return []
+            rows: list[Row] = (
+                handle.search()
+                .where(where)
+                .select(["uid", name, "vector"])
+                .limit(limit)
+                .to_list()
+            )
+            return rows
+
+        found: dict[str, dict[str, list[float]]] = {}
+        for row in self._read(table, read):
+            found.setdefault(str(row["uid"]), {})[str(row[name])] = list(row["vector"])
+        return found
 
     def chunk_keys(
         self, table: TableName, uids: Sequence[str], *, limit: int
