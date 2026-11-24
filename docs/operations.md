@@ -55,7 +55,7 @@ the action that makes the table again).
 | `vector.search_reason` | Not empty while vector search is on | Vector and hybrid searches do not answer in this process; the reason says why ([vector.md](vector.md)). |
 | `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). Right after a reader starts, `embedding_unavailable` grows while it loads the model: **Wait**. |
 | `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | **Retry**: documents are set aside or wait; see `vector.last_error`, fix the cause, then press **Retry failed embeddings**. |
-| `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: normal on a site without a cache, nothing to do; if a cache was imported, **Fix**: check that the table is there (`tables.vector_caches`), that its fingerprint hash is the model's, and that the writer was started again after the import. `checking`: **Wait**, the sample is checked while embedding. Only chunks whose text the cache holds count toward the sample of 16 (at most two per document); a chunk whose text is not in the cache does not count. The cache is looked up by the text of each chunk, so after an edit the chunks whose text did not change, and chunks with the same text as another document's, are found and count. On a running site where few documents are written again, the state may stay `checking` until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since the texts are embedded by the model as they would be without a cache. A writer started again begins `checking` afresh ([vector.md](vector.md#the-vector-cache)). `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). |
+| `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: normal on a site without a cache, nothing to do; if a cache was imported, **Fix**: check that the table is there (`tables.vector_caches`), that its fingerprint hash is the model's, and that the writer was started again after the import. `checking`: **Wait**, the sample is checked while embedding. Only chunks whose text the cache holds count toward the sample of 16 (at most two per document); a chunk whose text is not in the cache does not count. The cache is looked up by the text of each chunk, so chunks with the same text as another document's are found and count; after an edit, the chunks whose text did not change take the document's own vectors and do not count. On a running site where few documents are written again, the state may stay `checking` until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since the texts are embedded by the model as they would be without a cache. A writer started again begins `checking` afresh ([vector.md](vector.md#the-vector-cache)). `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). |
 | `vector.index_due` | `true` (warning `vector_index_due`) | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). While it is made, `vector.index_building_since` says since when: **Wait**. |
 | `vector.truncated_docs` | Above zero | That many documents are cut at 256 chunks now: the rest of their text is not embedded. List them with `truncated_documents` ([vector.md](vector.md#documents-cut-at-the-chunk-limit)) and shorten or split them if they must be found by their later text. It can be behind until the next pass over every document after a lost transaction ([vector.md](vector.md#documents-cut-at-the-chunk-limit)). `null` on a site whose vectors were built before this count was kept: it is counted from the next **Build the vectors again**. |
 
@@ -109,6 +109,22 @@ Open the status page and look at the warnings `rebuild_needed`,
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
 `CHANGES.md` says which versions need the table to be built again.
+
+### The key column of the chunks table
+
+The writer gives a chunks table made by an earlier version a column for
+the key of each chunk's text and model, in place, the first time it
+embeds after the upgrade: nothing is built again, and searches and writes
+go on. The rows made before have no key; each document is embedded once
+more as before, and from then on an edit uses the vectors of its
+unchanged chunks ([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)).
+When the column cannot be added, the log says `the key column could not
+be added to the chunks table` once, and the writer embeds as before,
+without keys; it tries again when it is started again. A table of a
+shape it does not know is left as it is (log line `the chunks table has a
+shape this version does not give the key column`). Going back to the
+earlier version keeps working with the column; it leaves the keys of the
+rows it writes empty.
 
 ### Dates of the rows read as the catalog reads them
 

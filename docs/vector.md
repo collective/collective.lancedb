@@ -332,6 +332,46 @@ document's row holding another body than the one that failed (after
 going back to the previous table and forward again, for example); while
 the row is the same, the comparison leaves it set aside.
 
+### An edit that leaves the text as it was
+
+Saving a document writes it again, and its vectors are made again. A
+chunk whose text did not change takes the vector the document's own row
+already has, instead of going to the model or the cache: saving without
+a change, or changing only fields outside the searchable text (the dates,
+for example), embeds nothing, and an edit of one sentence embeds the
+chunks it touched. Each
+chunks row carries a key of its text and of the model that made its
+vector (the model, its revision, its token limit, prefix, pooling and
+file); a vector is taken only from a row of the same document with the
+same key. Searches are not changed by it: the new rows get the
+document's present permissions, dates and versions, as before.
+
+It does not help:
+
+- **for the first embedding after upgrading to a version with the key**:
+  rows made before have no key, and each document is embedded once more
+  as before; its new rows have the key. To give all rows their key at
+  once, make a cache from a copy just before (see
+  [the vector cache](#the-vector-cache)), import it and run **Index every
+  document again**.
+- **when the chunks moved**: the chunks are cut from the start of the
+  body, so a change near the start can change where every later chunk
+  ends, and those chunks are embedded again.
+- **when permissions changed between the write and the vectors**: if the
+  worker wrote the edit and, before the document's vectors were made, a
+  change of its permissions or of its workflow state was written as a job
+  of its own, the vectors of the older body are removed (they must not
+  keep the older permissions, nor get the new ones), and the document is
+  embedded whole. When the edit and the change reach the worker together,
+  they are one job and the vectors are used.
+- **for a new document**, and after **Build the vectors again**.
+- **with a model whose revision is not known** (`cache.reason` is
+  `revision_unknown`): no key is made and nothing is used again.
+
+The worker logs a line `<n> chunk vectors were taken from the documents'
+own rows` for the rounds that used some: the status page's cache counts
+do not include them.
+
 ## The status page
 
 The item `vector` shows, for the process that served the page (the model
@@ -487,6 +527,11 @@ embedding does not raise it (saves of other documents still do). It is
 done when `vector.state` is `ready` and `vector.pending` is 0; when
 `vector.failed` is above zero then, some documents are left over: fix the
 cause (`vector.last_error`) and press **Retry failed embeddings**.
+
+While a [vector cache](#the-vector-cache) is `active`, the rebuild takes
+its vectors too: it does not make every vector with the model. To have
+the model make all of them (a cache that turned out wrong, for example),
+drop the cache table first and keep it dropped until the rebuild is done.
 
 Turning vector search off keeps the table and the record: turned on
 again, it embeds the documents that waited, without starting over.
@@ -670,9 +715,9 @@ vectors again**). The status page shows `cache.state`:
 | State | Meaning |
 |---|---|
 | `absent` | No cache table for this model's fingerprint. Normal on a site that uses no cache. After an import, compare the fingerprint hash with the one `build` printed. |
-| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. Only chunks whose text the cache holds count; a chunk whose text is not in the cache does not (the cache is looked up by the text of each chunk, so the unchanged chunks of an edited document still count). A small trial, or a running site where few documents are written again, may stay here until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since every text is embedded by the model. A writer started again begins here afresh. |
+| `checking` | The first 16 hits are embedded again and compared with the cached vectors (at most two per document); until then every hit is embedded. Only chunks whose text the cache holds count; a chunk whose text is not in the cache does not. The unchanged chunks of a document edited since it was embedded take its own vectors (see [An edit that leaves the text as it was](#an-edit-that-leaves-the-text-as-it-was)) and do not count either, so new documents and changed texts fill the sample. A small trial, or a running site where few documents are written again, may stay here until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since every text is embedded by the model. A writer started again begins here afresh. |
 | `active` | Hits are used. |
-| `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
+| `refused` | Not used in this process; `reason` says why: `sample_mismatch` (the cached vectors are not this model's: drop the table and import a right one; vectors that came from it while it was `active` in an earlier process stay in the chunks table as long as their text does not change: drop the table, then **Build the vectors again**), `fingerprint_mismatch`, `revision_unknown`, `unreadable`. The documents are embedded as without a cache. |
 
 The share of texts the cache had is about
 `(used + checked) / (used + checked + missed)` (all since the process
@@ -697,7 +742,10 @@ its fingerprint is not used.
 ### Before a step that embeds every document again
 
 These steps embed every document again, also those whose text did not
-change. To spare the site that work, make a cache from a copy of the site
+change (**Index every document again** uses the documents' own vectors for
+the chunks whose text did not change, once their rows have the key; see
+[An edit that leaves the text as it was](#an-edit-that-leaves-the-text-as-it-was)).
+To spare the site that work, make a cache from a copy of the site
 as it is now and import it first. The first cache embeds every text on
 the other machine; keep its output directory, and the next build there
 embeds only the texts that changed.
@@ -744,6 +792,10 @@ of backups of the directory. A cache whose rows were changed can change
 the ranking of results, never what a user may see: permissions come from
 the site's own rows. The sample check finds a cache of another model, not
 every wrong row.
+
+The chunks table holds such keys too (of each chunk's text and the
+model): treat a copy of it, even without the documents table, like the
+site's text.
 
 ## When the documents table changes
 

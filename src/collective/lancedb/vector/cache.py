@@ -32,6 +32,7 @@ import logging
 import math
 import threading
 import weakref
+from collections.abc import Collection
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -288,20 +289,34 @@ class CacheUse:
         holders: Sequence[Any],
         texts: Sequence[Sequence[str]],
         documents: Sequence[Any] | None = None,
+        skip: Sequence[Collection[int]] | None = None,
     ) -> list[dict[int, Vector]]:
         """For each document (``holders[i]`` with ``texts[i]``), the vectors
         to use by position. While the sample is checked, nothing is used:
         some hits are kept to compare with the model (``settle``).
         ``documents[i]`` names the document (its site and uid) for counting
-        the sample by document; without it each holder counts on its own."""
+        the sample by document; without it each holder counts on its own.
+        Positions in ``skip[i]`` already have their vector: they are not
+        looked up, counted or sampled, and the other positions keep their
+        place (a sample is compared at its own position)."""
         empty: list[dict[int, Vector]] = [{} for _ in texts]
+        skipped: list[Collection[int]] = (
+            list(skip) if skip is not None else [() for _ in texts]
+        )
         with self._lock:
             # Hits taken in an earlier tick that never reached ``settle``
             # (the tick raised) are dropped, not counted.
             self._pending = []
             if not self.looks_up or self.table is None:
                 return empty
-            keys = sorted({text_key(text) for group in texts for text in group})
+            keys = sorted(
+                {
+                    text_key(text)
+                    for group, passed in zip(texts, skipped, strict=True)
+                    for position, text in enumerate(group)
+                    if position not in passed
+                }
+            )
             if not keys:
                 return empty
             try:
@@ -319,9 +334,13 @@ class CacheUse:
             names = (
                 list(documents) if documents is not None else [id(h) for h in holders]
             )
-            for holder, group, name in zip(holders, texts, names, strict=True):
+            for holder, group, name, passed in zip(
+                holders, texts, names, skipped, strict=True
+            ):
                 usable: dict[int, Vector] = {}
                 for position, text in enumerate(group):
+                    if position in passed:
+                        continue
                     raw = found.get(text_key(text))
                     if raw is None:
                         self.missed += 1

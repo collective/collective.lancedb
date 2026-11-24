@@ -128,6 +128,9 @@ class World:
         self.after_call: dict[int, Any] = {}
         #: The vector cache the tick looks up; None: no cache.
         self.cache: Any = None
+        #: The model's description, as a site gives it: the tick then keys
+        #: the chunks and uses a document's own vectors again.
+        self.cache_spec: Any = None
 
     # -- time and the lease -----------------------------------------------------
 
@@ -211,6 +214,7 @@ class World:
             epoch=self.epoch,
             provider=self.model,
             cache=self.cache,
+            cache_spec=self.cache_spec,
         )
 
     def tick(self) -> VectorizeReport:

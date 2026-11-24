@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import weakref
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -59,8 +61,11 @@ from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import embed_blocker
 from collective.lancedb.vector.cache import CacheUse
 from collective.lancedb.vector.cache import cache_use
+from collective.lancedb.vector.cache import cache_vector
 from collective.lancedb.vector.chunker import MAX_CHUNKS_PER_DOCUMENT
 from collective.lancedb.vector.chunker import split
+from collective.lancedb.vector.reuse import embedding_key
+from collective.lancedb.vector.reuse import key_fingerprint
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.state import state_of
 
@@ -117,6 +122,9 @@ class VectorizeReport:
     #: tick ran it or found it waiting; None otherwise. For whoever records
     #: the results of requests: the tick writes none itself.
     rebuild_step: tuple[bool, str] | None = None
+    #: Chunk vectors taken from the documents' own rows instead of the
+    #: model or the cache.
+    reused: int = 0
 
     @property
     def progressed(self) -> bool:
@@ -263,6 +271,9 @@ class _Document:
     #: By position; a position is None until the model or the cache gave
     #: its vector.
     vectors: list[Vector | None] | None = None
+    #: By position, the key of each chunk (``vector.reuse``); None when no
+    #: key is known.
+    keys: list[str] | None = None
 
     @property
     def uid(self) -> str:
@@ -315,14 +326,18 @@ def run_tick(
     provider = context.provider
 
     changed = False
+    if state.state != ABSENT and state.contract != context.contract:
+        # Vectors of two models are never mixed in one table: nothing is
+        # embedded until the table is rebuilt.
+        return _report(unavailable=reasons.MODEL_MISMATCH)
+    keyed = _key_column(context, backend, context.contract.dimension, lease_ok)
+    if keyed is None:
+        # The lease was lost: nothing is begun; another writer looks again.
+        return _report()
     if state.state == ABSENT:
         backend.ensure_chunks_table(context.chunks, context.contract.dimension)
         state.start_building(context.contract, epoch=context.epoch)
         changed = True
-    elif state.contract != context.contract:
-        # Vectors of two models are never mixed in one table: nothing is
-        # embedded until the table is rebuilt.
-        return _report(unavailable=reasons.MODEL_MISMATCH)
     state.see_epoch(context.epoch)
     changed = state.restart_if_missed() or changed
 
@@ -345,6 +360,13 @@ def run_tick(
         documents.extend(scan.documents(context, backend))
         _note_cuts(context, backend, scan.at_limit, provider)
     taken = _select(_chunked(documents, provider, state, failed))
+    fingerprint = None
+    if keyed:
+        spec = context.cache_spec if cache is None else cache.spec
+        fingerprint = key_fingerprint(spec, _revision_of(provider))
+    previous = _previous_vectors(
+        context, backend, taken, fingerprint, context.contract.dimension
+    )
 
     written = 0
     done = 0
@@ -359,7 +381,15 @@ def run_tick(
     with (
         keepalive() if taken or gone or orphans else nullcontext(_NoKeepAlive())
     ) as keep:
-        embedded = _embed(taken, provider, clock, started, failed, cache, backend)
+        embedded = _embed(
+            taken, provider, clock, started, failed, cache, backend, previous
+        )
+        complete = {id(document) for document in embedded}
+        reused = sum(
+            len(found)
+            for document, found in zip(taken, previous, strict=True)
+            if id(document) in complete
+        )
         # A document found without chunks that is cut into none is an
         # empty body: done, with nothing to write.
         sets = [
@@ -430,6 +460,14 @@ def run_tick(
         if finished:
             state.finish_building()
             changed = True
+    if reused:
+        # Tells the vectors this process did not have to make (the cache
+        # counts its own) from the model's work.
+        logger.info(
+            "site %s: %d chunk vectors were taken from the documents' own rows",
+            context.site_id,
+            reused,
+        )
     return _report(
         done=done,
         skipped=skipped,
@@ -437,6 +475,7 @@ def run_tick(
         cursor_moved=moved,
         state_changed=changed,
         written={context.chunks: written} if written else {},
+        reused=reused,
     )
 
 
@@ -450,6 +489,7 @@ def _report(
     state_changed: bool = False,
     written: Mapping[TableName, int] | None = None,
     rebuild_step: tuple[bool, str] | None = None,
+    reused: int = 0,
 ) -> VectorizeReport:
     return VectorizeReport(
         done=done,
@@ -460,6 +500,7 @@ def _report(
         state_changed=state_changed,
         written=dict(written or {}),
         rebuild_step=rebuild_step,
+        reused=reused,
     )
 
 
@@ -702,16 +743,21 @@ def _embed(
     failed: dict[str, str],
     cache: CacheUse | None = None,
     backend: LanceBackend | None = None,
+    previous: Sequence[Mapping[int, Vector]] | None = None,
 ) -> list[_Document]:
     """Embed the chunks, at most ``BATCH_SIZE`` per call to the model.
 
-    Texts the vector cache has are not given to the model. Calls are not
-    aligned with documents. Once the tick is over its time, no further
-    document is begun, except those that are always taken; a document that
-    was begun is finished. Returns the documents that have all their
-    vectors.
+    Positions in ``previous`` take the vector found in the document's own
+    rows; of the others, texts the vector cache has are not given to the
+    model. Calls are not aligned with documents. Once the tick is over its
+    time, no further document is begun, except those that are always
+    taken; a document that was begun is finished. Returns the documents
+    that have all their vectors.
     """
     texts = [document.texts() for document in documents]
+    own: list[Mapping[int, Vector]] = (
+        list(previous) if previous is not None else [{} for _ in documents]
+    )
     known: list[dict[int, Vector]] = [{} for _ in documents]
     if cache is not None and backend is not None and cache.looks_up:
         known = cache.known(
@@ -719,7 +765,9 @@ def _embed(
             documents,
             texts,
             [(document.record.site_id, document.uid) for document in documents],
+            skip=[set(found) for found in own],
         )
+    known = [{**cached, **found} for cached, found in zip(known, own, strict=True)]
     begun: list[_Document] = []
     broken: set[str] = set()
     buffer: list[tuple[_Document, int, str]] = []
@@ -781,6 +829,117 @@ def _embed(
         done = {id(document) for document in complete}
         cache.settle(lambda holder: holder.vectors if id(holder) in done else None)
     return complete
+
+
+# -- the documents' own vectors --------------------------------------------------------
+
+#: Per backend and chunks table, whether this process writes and reads the
+#: key column: found once, then kept for the life of the process.
+_key_columns: weakref.WeakKeyDictionary[Any, dict[TableName, bool]] = (
+    weakref.WeakKeyDictionary()
+)
+_key_columns_lock = threading.Lock()
+
+
+def _note_key_column(backend: LanceBackend, table: TableName, keyed: bool) -> None:
+    with _key_columns_lock:
+        _key_columns.setdefault(backend, {})[table] = keyed
+
+
+def _key_column(
+    context: TickContext,
+    backend: LanceBackend,
+    dimension: int,
+    lease_ok: Callable[[], bool],
+) -> bool | None:
+    """Whether the chunks table has the key column, which it is given when
+    it has the older shape; None when the lease was lost on the way.
+
+    The key only saves embedding: a table that cannot be given the column
+    is written as before, without keys. A table of another shape is left
+    to the checks that were there before (``ensure_chunks_table``).
+    """
+    with _key_columns_lock:
+        found = _key_columns.get(backend, {}).get(context.chunks)
+    if found is not None:
+        return found
+    shape = backend.chunk_key_shape(context.chunks, dimension)
+    if shape == "missing":
+        # ``ensure_chunks_table`` makes it with the column.
+        return True
+    if shape == "unkeyed":
+        if not lease_ok():
+            return None
+        try:
+            shape = backend.add_chunk_key_column(context.chunks, dimension)
+        except ConflictError:
+            raise
+        except Exception as exc:
+            if not lease_ok():
+                return None
+            logger.warning(
+                "site %s: the key column could not be added to the chunks "
+                "table (%s); vectors are not used again in this process",
+                context.site_id,
+                type(exc).__name__,
+            )
+            _note_key_column(backend, context.chunks, False)
+            return False
+        if not lease_ok():
+            return None
+    keyed = shape == "keyed"
+    if not keyed:
+        logger.warning(
+            "site %s: the chunks table has a shape this version does not "
+            "give the key column; vectors are not used again",
+            context.site_id,
+        )
+    _note_key_column(backend, context.chunks, keyed)
+    return keyed
+
+
+def _previous_vectors(
+    context: TickContext,
+    backend: LanceBackend,
+    documents: list[_Document],
+    fingerprint: str | None,
+    dimension: int,
+) -> list[dict[int, Vector]]:
+    """For each document, the vectors by position that its own rows in the
+    chunks table hold for the same key; the documents get their keys.
+
+    Without a fingerprint there are no keys and nothing is used again. A
+    read that fails uses nothing: the vectors are made as without it.
+    """
+    empty: list[dict[int, Vector]] = [{} for _ in documents]
+    if fingerprint is None or not documents:
+        return empty
+    for document in documents:
+        document.keys = [embedding_key(fingerprint, text) for text in document.texts()]
+    try:
+        stored = backend.chunk_vectors(
+            context.chunks,
+            [document.uid for document in documents],
+            limit=len(documents) * MAX_CHUNKS_PER_DOCUMENT,
+        )
+    except ConflictError:
+        raise
+    except Exception:
+        return empty
+    found: list[dict[int, Vector]] = []
+    for document in documents:
+        own = stored.get(document.uid, {})
+        vectors: dict[int, Vector] = {}
+        assert document.keys is not None
+        for position, key in enumerate(document.keys):
+            raw = own.get(key)
+            if raw is None:
+                continue
+            vector = cache_vector(raw, dimension)
+            if vector is not None:
+                vectors[position] = vector
+        found.append(vectors)
+    return found
 
 
 def _revision_of(provider: TickProvider) -> str | None:
@@ -943,6 +1102,7 @@ def _chunk_set(document: _Document) -> ChunkSet:
                 body_version=record.body_version,
                 body_contract=record.body_contract,
                 chunk_total=total,
+                embedding_key=None if document.keys is None else document.keys[index],
             )
             for index, ((start, end), vector) in enumerate(
                 zip(document.spans, vectors, strict=True)
@@ -1033,6 +1193,8 @@ def finish_rebuild(
     if not lease_ok():
         return None
     backend.reset_chunks_table(context.chunks, context.contract.dimension)
+    # The new table has the key column.
+    _note_key_column(backend, context.chunks, True)
     state.finish_reset(context.contract, epoch=context.epoch)
     return True, DONE
 
