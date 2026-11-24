@@ -40,6 +40,7 @@ from collective.lancedb.backend.chunks import vector_page
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.interfaces import ChunkKeyShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
@@ -76,9 +77,11 @@ from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
 from collective.lancedb.backend.schema import CACHE_METADATA_KEY
+from collective.lancedb.backend.schema import CHUNK_KEY_FIELD
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import cache_schema
 from collective.lancedb.backend.schema import chunks_schema
+from collective.lancedb.backend.schema import chunks_schema_without_key
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.backend.vector_index import VectorIndexState
 from collective.lancedb.security.current import CurrentVersions
@@ -89,6 +92,17 @@ from collective.lancedb.text.ast import Phrase
 from collective.lancedb.text.ast import Term
 from collective.lancedb.text.ast import TextQuery
 from collective.lancedb.text.fulltext import FullTextResult
+
+
+def _chunk_key_shape(schema: pa.Schema, dimension: int) -> ChunkKeyShape:
+    # Names, types and order, as the embedded backend compares them.
+    found = [(field.name, field.type) for field in schema]
+    if found == [(field.name, field.type) for field in chunks_schema(dimension)]:
+        return "keyed"
+    without = chunks_schema_without_key(dimension)
+    if found == [(field.name, field.type) for field in without]:
+        return "unkeyed"
+    return "other"
 
 
 @dataclass
@@ -375,9 +389,48 @@ class FakeBackend:
             if existing is None:
                 self._tables[table] = _Table(schema=schema)
                 return True
-            if not existing.schema.equals(schema):
+            if _chunk_key_shape(existing.schema, dimension) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             return False
+
+    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        require_dimension(dimension)
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                return "missing"
+            return _chunk_key_shape(existing.schema, dimension)
+
+    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        self._writable()
+        require_dimension(dimension)
+        with self._lock:
+            state = self._table(table)
+            if _chunk_key_shape(state.schema, dimension) == "unkeyed":
+                state.schema = state.schema.append(CHUNK_KEY_FIELD)
+                state.rows = [{**row, CHUNK_KEY_FIELD.name: None} for row in state.rows]
+                state.version += 1
+            return _chunk_key_shape(state.schema, dimension)
+
+    def chunk_vectors(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> dict[str, dict[str, list[float]]]:
+        check_key_limit(limit)
+        name = CHUNK_KEY_FIELD.name
+        with self._lock:
+            state, _ = self._chunks(table)
+            if name not in state.schema.names:
+                return {}
+            wanted = set(uids)
+            rows = [
+                row
+                for row in state.rows
+                if row["uid"] in wanted and row.get(name) is not None
+            ][:limit]
+        found: dict[str, dict[str, list[float]]] = {}
+        for row in rows:
+            found.setdefault(row["uid"], {})[row[name]] = list(row["vector"])
+        return found
 
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
         self._writable()
@@ -424,7 +477,13 @@ class FakeBackend:
                     )
                 )
                 state.rows = [row for row in state.rows if row["uid"] not in replaced]
-                state.rows.extend(plan.rows)
+                # Columns the table does not have are dropped, as LanceDB
+                # drops them.
+                names = set(state.schema.names)
+                state.rows.extend(
+                    {key: value for key, value in row.items() if key in names}
+                    for row in plan.rows
+                )
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.rows)

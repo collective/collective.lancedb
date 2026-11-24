@@ -21,6 +21,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
+from typing import Literal
 from typing import NewType
 from typing import Protocol
 from typing import runtime_checkable
@@ -50,6 +51,9 @@ if TYPE_CHECKING:
 
 #: The name of a table. Only ``backend.schema`` builds one.
 TableName = NewType("TableName", str)
+
+#: What ``chunk_key_shape`` finds.
+ChunkKeyShape = Literal["keyed", "unkeyed", "other", "missing"]
 
 
 @runtime_checkable
@@ -292,6 +296,27 @@ class LanceBackend(Protocol):
     ) -> ChunkKeyPage:
         """The keys of the chunks of ``uids``, in (uid, chunk_index) order,
         at most ``limit`` rows (stopped by the backend)."""
+        ...
+
+    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        """Whether the chunks table has the key column (``keyed``), has the
+        one older shape without it (``unkeyed``), has another shape
+        (``other``: another dimension, or columns unknown here), or does
+        not exist (``missing``). The whole schema is compared with the one
+        expected for ``dimension``."""
+        ...
+
+    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+        """Give an ``unkeyed`` chunks table the key column, empty, in one
+        commit; returns the shape found afterwards. A table of another
+        shape is left alone."""
+        ...
+
+    def chunk_vectors(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> dict[str, dict[str, list[float]]]:
+        """uid -> {key: vector} of the chunks of ``uids`` that have a key,
+        at most ``limit`` rows; empty when the table has no key column."""
         ...
 
     def chunk_uids_between(

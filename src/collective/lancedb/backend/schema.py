@@ -5,7 +5,8 @@ row is one document; deleted documents stay as tombstones (``is_deleted``)
 so that a late write of an older generation can be recognised and dropped.
 
 A site with vector search also has one chunks table: a row is one chunk of
-a document's body with its vector. It holds no text and no tombstones.
+a document's body with its vector. It holds no text and no tombstones; a
+key of its text and model lets the worker use the vector again.
 """
 
 from __future__ import annotations
@@ -23,9 +24,10 @@ import pyarrow as pa
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.text.normalize import normalize_for_match
 
-#: Raised when the columns change. Tables made with another version are
-#: refused (SchemaMismatch) and rebuilt; there is no migration before the
-#: first release.
+#: Raised when the columns of the documents table change. Tables made with
+#: another version are refused (SchemaMismatch) and rebuilt; there is no
+#: migration of the documents table before the first release. (The chunks
+#: table has one column added in place: ``CHUNK_KEY_FIELD``.)
 SCHEMA_VERSION = "documents-3"
 
 TIMESTAMP = pa.timestamp("us", tz="UTC")
@@ -222,12 +224,24 @@ def chunks_table_name(site_id: str) -> TableName:
     return TableName(f"{CHUNKS_TABLE_PREFIX}{table_key(site_id)}")
 
 
+#: The key of a chunk row's text and of the model that made its vector
+#: (``vector.reuse``); null when it is not known. The last column: a table
+#: made before it was added gets it in place, at the end.
+CHUNK_KEY_FIELD = pa.field("embedding_key", pa.string(), nullable=True)
+
+
 def chunks_schema(dimension: int) -> pa.Schema:
     """The schema of a chunks table for vectors of ``dimension`` values.
 
     The filter columns are taken from the documents schema, so a filter
     means the same on both tables.
     """
+    return chunks_schema_without_key(dimension).append(CHUNK_KEY_FIELD)
+
+
+def chunks_schema_without_key(dimension: int) -> pa.Schema:
+    """The schema of a chunks table made before the key column: the only
+    older shape that is taken as it is and given the column."""
     if isinstance(dimension, bool) or not isinstance(dimension, int) or dimension < 1:
         raise ValueError("dimension must be an integer of 1 or more")
     return pa.schema(
