@@ -275,18 +275,56 @@ def test_400_with_odd_names_is_still_json(site: Site) -> None:
     assert "valueone" not in json.dumps(body(browser))
 
 
-def test_other_400s_keep_the_fixed_message(site: Site) -> None:
+INVALID = "The search request has an argument that is not accepted"
+
+
+@pytest.mark.parametrize(
+    ("query", "reason"),
+    [
+        ("q=", "q is required"),
+        ("q=kumquat&b_size=valueone", "b_size must be an integer"),
+        ("q=kumquat&b_start=valueone", "b_start must be an integer"),
+        ("q=kumquat&b_size=0", "limit must be an integer from 1 to 100"),
+        ("q=kumquat&b_start=-1", "offset must be an integer from 0 to"),
+        ("q=kumquat&mode=valueone", "unknown mode"),
+        ("q=kumquat&path=valueone", "path must start with /"),
+        ("q=kumquat&path.depth=valueone", "path.depth must be an integer"),
+        ("q=kumquat&q=valueone", "q takes one value"),
+        (
+            "q=kumquat&portal_type.query:record=valueone",
+            "filter 'portal_type' takes a string or a list of strings",
+        ),
+        ("q=%21%21%21", "the search text has no word"),
+        (
+            "q=kumquat&effective.query=valueone",
+            "effective.query must be an ISO 8601 date",
+        ),
+        (
+            "q=kumquat&effective.query=0900-01-01",
+            "effective.query is outside the dates that are indexed",
+        ),
+        ("q=kumquat&effective.range=min", "effective.range needs effective.query"),
+        (
+            "q=kumquat&effective.query=2026-01-01&effective.range=valueone",
+            "effective.range takes min, max or min:max",
+        ),
+        (
+            "q=kumquat&effective.query:list=2026-01-01&effective.query:list="
+            "2026-01-02&effective.query:list=2026-01-03",
+            "effective.query takes one or two dates",
+        ),
+    ],
+)
+def test_400_says_why_without_the_value(site: Site, query: str, reason: str) -> None:
     site.match("pub2")
-    for query in ("q=", "q=kumquat&b_size=abc", "q=kumquat&path=nope"):
-        browser = get(site, query)
-        assert status(browser) == 400
-        error = body(browser)["error"]
-        assert error == {
-            "type": "BadRequest",
-            "message": "The search request has an argument that is not accepted.",
-            "reason": "invalid_request",
-        }
-        assert browser.headers["Cache-Control"] == "no-store"
+    browser = get(site, query)
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert (error["type"], error["reason"]) == ("BadRequest", "invalid_request")
+    assert error["message"].startswith(f"{INVALID}: {reason}")
+    assert error["message"].endswith(".")
+    assert "valueone" not in json.dumps(body(browser))
+    assert browser.headers["Cache-Control"] == "no-store"
 
 
 def test_accepted_arguments_are_not_refused(site: Site) -> None:
@@ -376,6 +414,10 @@ def test_vector_mode_deeper_than_100_gives_400(
     browser = get(site, f"q=kumquat&mode=vector&{query}")
     assert status(browser) == 400
     assert body(browser)["error"]["reason"] == "invalid_request"
+    assert body(browser)["error"]["message"] == (
+        f"{INVALID}: vector and hybrid search return the first 100 results "
+        "only: offset + limit must not exceed 100."
+    )
 
 
 @pytest.mark.parametrize(

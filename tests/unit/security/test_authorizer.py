@@ -183,3 +183,19 @@ def test_path_filter_dict_shapes(value: dict[str, Any], accepted: bool) -> None:
     else:
         with pytest.raises(InvalidFilter):
             validate_filters({"path": value})
+
+
+def test_a_refused_key_is_named_cut_to_fifty_characters() -> None:
+    key = "k" * 80
+    with pytest.raises(InvalidFilter) as caught:
+        validate_filters({key: "valueone"})
+    assert str(caught.value) == f"filter {'k' * 50 + '...'!r} is not allowed"
+    with pytest.raises(InvalidFilter) as caught:
+        validate_filters({"Subject": {"valueone": 1}})
+    assert "valueone" not in str(caught.value)
+
+
+def test_a_short_refused_key_is_named_whole() -> None:
+    with pytest.raises(InvalidFilter) as caught:
+        validate_filters({"Creator": "valueone"})
+    assert str(caught.value) == "filter 'Creator' is not allowed"

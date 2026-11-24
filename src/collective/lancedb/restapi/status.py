@@ -20,6 +20,7 @@ from plone.restapi.services.search import get as search_get
 
 from collective.lancedb import reasons
 from collective.lancedb.declare import collected
+from collective.lancedb.security.authorizer import shown_name
 
 MESSAGES = {
     503: ("ServiceUnavailable", "Full-text search is not available."),
@@ -28,9 +29,8 @@ MESSAGES = {
 }
 INVALID_MESSAGE = "The search request has an argument that is not accepted."
 #: The refused arguments named in a message: at most this many, each cut
-#: to this length, so that a request cannot make the answer large.
+#: by ``shown_name``, so that a request cannot make the answer large.
 REFUSED_NAMES = 10
-REFUSED_NAME_LENGTH = 50
 
 
 def status_for(found: Sequence[str], *, strict_syntax: bool) -> tuple[int, str] | None:
@@ -51,21 +51,20 @@ def status_for(found: Sequence[str], *, strict_syntax: bool) -> tuple[int, str] 
 
 
 def error_body(
-    status: int, reason: str, *, refused: Sequence[str] = ()
+    status: int, reason: str, *, refused: Sequence[str] = (), why: str = ""
 ) -> dict[str, Any]:
     """The error body: a type, a fixed message and the reason; never uids,
     counts or the query. ``refused`` names the arguments a request may not
-    give; their values are never shown."""
+    give; their values are never shown. ``why`` is the service's own
+    sentence for a refused request (an ``InvalidRequest``): it names
+    arguments and limits, never the values given."""
     error_type, message = MESSAGES[status]
     if reason == "invalid_request":
         message = INVALID_MESSAGE
+        if why and not refused:
+            message = f"{message.removesuffix('.')}: {why}."
         if refused:
-            shown = [
-                name
-                if len(name) <= REFUSED_NAME_LENGTH
-                else name[:REFUSED_NAME_LENGTH] + "..."
-                for name in refused[:REFUSED_NAMES]
-            ]
+            shown = [shown_name(name) for name in refused[:REFUSED_NAMES]]
             names = ", ".join(shown)
             if len(refused) > REFUSED_NAMES:
                 names += f" and {len(refused) - REFUSED_NAMES} more"

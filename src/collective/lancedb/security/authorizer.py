@@ -34,8 +34,23 @@ AUTH_CHUNK = 200
 MAX_CANDIDATES = 2_000
 
 
+#: A key named in a refusal is cut to this length, so that a caller cannot
+#: make the message large.
+SHOWN_NAME_LENGTH = 50
+
+
 class InvalidFilter(ValueError):
-    """A key that is not allowed, or a value of a shape that is not read."""
+    """A key that is not allowed, or a value of a shape that is not read.
+    The message names the key, never the value: it is shown to callers."""
+
+
+def shown_name(name: object) -> str:
+    """``name`` as a refusal shows it: cut to ``SHOWN_NAME_LENGTH`` with
+    ``...``."""
+    text = str(name)
+    if len(text) <= SHOWN_NAME_LENGTH:
+        return text
+    return text[:SHOWN_NAME_LENGTH] + "..."
 
 
 class TooManyCandidates(ValueError):
@@ -54,10 +69,12 @@ def validate_filters(filters: Mapping[str, Any]) -> dict[str, Any]:
     checked: dict[str, Any] = {}
     for key, value in filters.items():
         if key not in ALLOWED_KEYS:
-            raise InvalidFilter(f"filter {key!r} is not allowed")
+            raise InvalidFilter(f"filter {shown_name(key)!r} is not allowed")
         if key in DATE_FILTERS:
             if not isinstance(value, DateCondition) or value.column != key:
-                raise InvalidFilter(f"filter {key!r} takes a date condition")
+                raise InvalidFilter(
+                    f"filter {shown_name(key)!r} takes a date condition"
+                )
             checked[key] = value
         elif key == "path" and isinstance(value, Mapping):
             checked[key] = _path_query(value)
@@ -75,7 +92,9 @@ def _strings(key: str, value: Any) -> str | list[str]:
         and all(isinstance(item, str) for item in value)
     ):
         return list(value)
-    raise InvalidFilter(f"filter {key!r} takes a string or a list of strings")
+    raise InvalidFilter(
+        f"filter {shown_name(key)!r} takes a string or a list of strings"
+    )
 
 
 def _path_query(value: Mapping[Any, Any]) -> dict[str, Any]:

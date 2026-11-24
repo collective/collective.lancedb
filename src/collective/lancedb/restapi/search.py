@@ -123,9 +123,9 @@ class LanceSearchGet(Service):
         except UnknownArguments as exc:
             response.setStatus(400)
             return error_body(400, INVALID_REQUEST, refused=exc.names)
-        except InvalidRequest:
+        except InvalidRequest as exc:
             response.setStatus(400)
-            return error_body(400, INVALID_REQUEST)
+            return error_body(400, INVALID_REQUEST, why=str(exc))
         except SearchUnavailable as exc:
             if reasons.kind(exc.reason) == "not_offered":
                 response.setStatus(501)
