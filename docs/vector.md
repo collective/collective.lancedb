@@ -354,9 +354,11 @@ It does not help:
   once, make a cache from a copy just before (see
   [the vector cache](#the-vector-cache)), import it and run **Index every
   document again**.
-- **when the chunks moved**: the chunks are cut from the start of the
-  body, so a change near the start can change where every later chunk
-  ends, and those chunks are embedded again.
+- **when the cut of the chunks changed**: a chunk that only moved (text
+  added or removed before it, the chunk itself the same) is found by its
+  text and used again. But the chunks are cut from the start of the body,
+  so a change near the start can change where every later chunk ends;
+  chunks whose text changed that way are embedded again.
 - **when permissions changed between the write and the vectors**: if the
   worker wrote the edit and, before the document's vectors were made, a
   change of its permissions or of its workflow state was written as a job

@@ -120,11 +120,15 @@ more as before, and from then on an edit uses the vectors of its
 unchanged chunks ([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)).
 When the column cannot be added, the log says `the key column could not
 be added to the chunks table` once, and the writer embeds as before,
-without keys; it tries again when it is started again. A table of a
-shape it does not know is left as it is (log line `the chunks table has a
-shape this version does not give the key column`). Going back to the
-earlier version keeps working with the column; it leaves the keys of the
-rows it writes empty.
+without keys; it tries again when it is started again (or after **Build
+the vectors again**, whose new table has the column). A table of a shape
+it does not know is left as it is (log line `the chunks table has a shape
+this version does not give the key column`). Going back to the earlier
+version keeps working with the column; it leaves the keys of the rows it
+writes empty. The earlier version refuses the table where it would make
+one (vector search turned on while its record says it was never on);
+**Build the vectors again** there makes a table without the column, which
+this version gives the column again after the next upgrade.
 
 ### Dates of the rows read as the catalog reads them
 
