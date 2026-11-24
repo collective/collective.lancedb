@@ -321,8 +321,7 @@ def test_400_says_why_without_the_value(site: Site, query: str, reason: str) -> 
     assert status(browser) == 400
     error = body(browser)["error"]
     assert (error["type"], error["reason"]) == ("BadRequest", "invalid_request")
-    assert error["message"].startswith(f"{INVALID}: {reason}")
-    assert error["message"].endswith(".")
+    assert error["message"] == f"{INVALID}: {reason}."
     assert "valueone" not in json.dumps(body(browser))
     assert browser.headers["Cache-Control"] == "no-store"
 
