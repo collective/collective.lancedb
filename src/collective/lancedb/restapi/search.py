@@ -188,6 +188,7 @@ class LanceSearchGet(Service):
             limit=_int(form, "b_size", 25),
             mode=_one(form, "mode") or "keyword",
             include_snippet=snippet,
+            page_names=("b_start", "b_size"),
         )
 
     def _path(self, form: Any) -> Any:

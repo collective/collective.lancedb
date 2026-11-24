@@ -284,8 +284,8 @@ INVALID = "The search request has an argument that is not accepted"
         ("q=", "q is required"),
         ("q=kumquat&b_size=valueone", "b_size must be an integer"),
         ("q=kumquat&b_start=valueone", "b_start must be an integer"),
-        ("q=kumquat&b_size=0", "limit must be an integer from 1 to 100"),
-        ("q=kumquat&b_start=-1", "offset must be an integer from 0 to"),
+        ("q=kumquat&b_size=0", "b_size must be an integer from 1 to 100"),
+        ("q=kumquat&b_start=-1", "b_start must be an integer from 0 to 1000"),
         ("q=kumquat&mode=valueone", "unknown mode"),
         ("q=kumquat&path=valueone", "path must start with /"),
         ("q=kumquat&path.depth=valueone", "path.depth must be an integer"),
@@ -416,7 +416,7 @@ def test_vector_mode_deeper_than_100_gives_400(
     assert body(browser)["error"]["reason"] == "invalid_request"
     assert body(browser)["error"]["message"] == (
         f"{INVALID}: vector and hybrid search return the first 100 results "
-        "only: offset + limit must not exceed 100."
+        "only: b_start + b_size must not exceed 100."
     )
 
 
