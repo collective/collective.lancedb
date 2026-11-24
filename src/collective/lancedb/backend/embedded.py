@@ -50,6 +50,7 @@ from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.errors import WriteStopped
 from collective.lancedb.backend.interfaces import ChunkKeyShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
@@ -1171,11 +1172,21 @@ class EmbeddedBackend:
             return "missing"
         return _chunk_key_shape(handle.schema, dimension)
 
-    def add_chunk_key_column(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def add_chunk_key_column(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> ChunkKeyShape:
         require_dimension(dimension)
         with self._write_lock:
 
             def attempt() -> None:
+                # Before each try: the wait after a conflict may have cost
+                # the writer its lease.
+                if may_continue is not None and not may_continue():
+                    raise WriteStopped(f"the column of {table} was not added")
                 # Looked at again before each try: a conflict may have been
                 # another writer adding the same column.
                 handle = self._writer(table)

@@ -269,3 +269,20 @@ def test_a_filter_update_keeps_keys_and_vectors(harness: Any, keyed: Any) -> Non
         ("a", list(X)),
         ("b", list(Y)),
     ]
+
+
+def test_the_column_is_not_added_once_the_writer_may_not_go_on(harness: Any) -> None:
+    from collective.lancedb.backend.errors import WriteStopped
+
+    table = make_table(harness, chunks_schema_without_key(DIMENSION))
+    with pytest.raises(WriteStopped):
+        harness.backend.add_chunk_key_column(
+            table, DIMENSION, may_continue=lambda: False
+        )
+    assert harness.backend.chunk_key_shape(table, DIMENSION) == "unkeyed"
+    assert (
+        harness.backend.add_chunk_key_column(
+            table, DIMENSION, may_continue=lambda: True
+        )
+        == "keyed"
+    )

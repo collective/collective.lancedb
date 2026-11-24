@@ -32,6 +32,11 @@ class SchemaMismatch(BackendError):
     """An existing table has columns other than the expected schema."""
 
 
+class WriteStopped(BackendError):
+    """The writer may no longer write (its lease or keepalive was lost):
+    the write was not begun."""
+
+
 class ReadOnlyError(BackendError):
     """A write was attempted through a read-only backend."""
 
