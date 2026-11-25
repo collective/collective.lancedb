@@ -35,10 +35,11 @@ permission; the site's search page (`@@search`) does not need it.
 | `path.depth` | (none) | The depth below `path`, as in the catalog. |
 | `portal_type`, `review_state`, `Language`, `Subject` | (none) | Catalog filters; may be given more than once. |
 | `effective.query`, `effective.range` | (none) | A range of publication dates, as the catalog's `effective` index takes it. See [Dates](#dates). |
+| `created.query`, `created.range`, `modified.query`, `modified.range` | (none) | Ranges of the dates a document was made and last changed, as the catalog's `created` and `modified` indexes take them; the same rules as `effective`. See [Dates](#dates). |
 
 ### Dates
 
-`effective.query` takes one or two dates in ISO 8601: a date alone
+`effective.query` (and `created.query`, `modified.query`) takes one or two dates in ISO 8601: a date alone
 (`2026-11-23`, midnight UTC) or a date and time (`2026-11-23T10:00`,
 `2026-11-23T10:00+09:00`). A date and time without a time zone is UTC.
 `effective.range` is given once: `min` (from the date on), `max` (up to

@@ -105,10 +105,54 @@ Open the status page and look at the warnings `rebuild_needed`,
 |---|---|---|---|
 | `none` | go on | goes on | Nothing. |
 | `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` lists `extractor` alone), **Index every document again** is enough. |
-| `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. |
+| `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. A table of the version before the date columns is the exception: searches go on and the writer adds the columns itself ([The date columns](#the-date-columns)). |
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
 `CHANGES.md` says which versions need the table to be built again.
+
+### The date columns
+
+This version keeps `created` and `modified` in both tables, for ranges in
+vector and hybrid search. The writer adds them in place to tables of the
+version before; nothing is built again.
+
+- **The documents table**: until the writer has added the columns, the
+  status page shows `writes_held` `columns` and `manifest.stale` lists
+  `columns`. Searches go on meanwhile (the table of the version before is
+  read as it is), and edits wait in the outbox. The writer adds the
+  columns in its first round, records them, and writes again from the
+  next round; the log says `the documents table ... was given the date
+  columns`. Any other difference of columns is refused as before. Upgrade
+  the reading processes before the writer, or all of them at once: a
+  reader of the version before finds no results (`manifest_mismatch`)
+  once the writer has recorded the columns.
+- **The chunks table** gets them with the key column (below), on the
+  first round with vector search on and the model loaded.
+- **The rows** get their dates when they are written. The extraction
+  version goes up (`rebuild_needed`): run **Index every document again**,
+  once both tables have the columns, to write every row with its dates
+  (and, with vector search on, every chunk with its dates and its key; see
+  [vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
+  warning goes when that run ends; it does not say that the columns are
+  there.
+
+Before **Index every document again**, check, for the site, on the writer
+(a warning that is not there is not enough: the writer may not have tried
+yet):
+
+1. The status page shows `writes_held` empty and `manifest.stale` without
+   `columns`.
+2. The writer's log, since it was last started, has `site <site>: the
+   chunks table has the key and date columns; keys are made for model
+   revision <revision>`. It comes once the writer has embedded with vector
+   search on; a line saying `no keys are made` means the revision of the
+   model is not known, and the vectors will not be used again.
+3. Neither `could not be added` warning is in that log.
+
+When a column could not be added, fix the cause, start the writer again
+and check again. If **Index every document again** ran while the chunks
+table lacked the columns, its chunks were written without dates and keys,
+and adding the columns later does not write them again: run it once more.
 
 ### The key column of the chunks table
 

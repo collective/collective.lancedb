@@ -212,9 +212,10 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
 
 ### Ranges of dates
 
-A range of `effective` (the REST arguments `effective.query` and
-`effective.range`, or the same index in the query of the search page)
-narrows the chunks LanceDB looks among. Without it, a narrow range could
+A range of `effective`, `created` or `modified` (the REST arguments
+`effective.query` and `effective.range`, and the same for `created` and
+`modified`, or the same indexes in the query of the search page, which
+asks for `created`) narrows the chunks LanceDB looks among. Without it, a narrow range could
 find no document by meaning: the nearest chunks would all be outside it
 and the catalog would drop them. The catalog still checks every result
 against the range, as it always did.
@@ -222,10 +223,18 @@ against the range, as it always did.
 LanceDB's range never leaves out a document the catalog returns: its ends
 are widened to whole minutes, as the catalog compares them, and a chunk
 without a date (a document without one, or one whose date could not be
-read) is kept. It is given to LanceDB only when the catalog's `effective`
-index is a date index of whole minutes (Plone's), and only for a range
+read) is kept. It is given to LanceDB only when the catalog's index of the
+same name is a date index of whole minutes (Plone's), and only for a range
 (`min`, `max`, `min:max`), not for a match. Otherwise the catalog applies
 the condition alone.
+
+The chunks keep `created` and `modified` of their document from this
+version on. Rows written before have none, and are kept by every range
+until they are written again ([After upgrading the
+add-on](operations.md#the-date-columns)): the answers stay those of the
+catalog, but fewer documents may be found by meaning in a narrow range
+until then. A chunks table that does not have the columns yet is searched
+without the range of `created` and `modified`.
 
 On a server whose time zone is not UTC, rows written before this version
 can carry dates off by the server's offset until they are written again:
