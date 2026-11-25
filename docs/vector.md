@@ -388,8 +388,10 @@ Adding, deleting, moving, renaming or reordering an item makes Plone
 again, and changes the folder's `modified`. This add-on takes that as a
 new text of the folder, so the folder is embedded again; its text being
 the same, the vectors of its chunks are used again and the model is not
-called (once its rows have the key, with a model whose revision is
-known: the first time after the upgrade, it is embedded).
+called, but only when its rows have a key of the same model and revision
+as now: the first time after the upgrade, after the model or its revision
+changed, after **Build the vectors again**, or with a model whose revision
+is not known, it is embedded.
 
 It does not help:
 

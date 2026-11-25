@@ -126,13 +126,18 @@ version before; nothing is built again.
   the reading processes before the writer, or all of them at once: a
   reader of the version before finds no results (`manifest_mismatch`)
   once the writer has recorded the columns.
-- **The chunks table** gets them with the key column (below), on the
-  first round with vector search on and the model loaded.
+- **The chunks table** gets them with the key column (below), in the
+  first round with vector search on; the line that says so comes once the
+  model is loaded (step 2 below). A site without vector search keeps its
+  chunks table as it is.
 - **The rows** get their dates when they are written. The extraction
   version goes up (`rebuild_needed`): run **Index every document again**,
-  once both tables have the columns, to write every row with its dates
-  (and, with vector search on, every chunk with its dates and its key; see
+  once the documents table has the columns (and, with vector search on,
+  the chunks table too), to write every row with its dates (and, with
+  vector search on, every chunk with its dates, and with its key when the
+  revision of the model is known; see
   [vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
+  exceptions are in the checks below. The
   warning goes when that run ends; it does not say that the columns are
   there.
 
@@ -179,8 +184,8 @@ and adding the columns later does not write them again: run it once more.
 ### The key column of the chunks table
 
 The chunks table gets a column for the key of each chunk's text and
-model with the date columns, in place, the first time the writer embeds
-after the upgrade: nothing is built again, and searches and writes go on.
+model with the date columns, in place, in the writer's first round with
+vector search on after the upgrade: nothing is built again, and searches and writes go on.
 The rows made before have no key; each document is embedded once more as
 before, and from then on an edit uses the vectors of its unchanged chunks
 ([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). When
@@ -190,10 +195,11 @@ keys and dates; it tries again when it is started again (or after
 **Build the vectors again**, whose new table has the columns). A table of
 a shape this version does not know is not written to (above).
 
-The run of **Index every document again** after the checks above gives
-every row its key as well as its dates: every document is embedded once
-and its keys are written; later edits use the vectors of their unchanged
-chunks. A cache made from a copy of the site just before the upgrade and
+When the writer can write keys (step 2 above names the revision of the
+model), the run of **Index every document again** after the checks above
+gives every chunk its key as well as its dates: every document is
+embedded once and its keys are written; later edits use the vectors of
+their unchanged chunks. A cache made from a copy of the site just before the upgrade and
 imported spares the model (see
 [vector.md](vector.md#before-a-step-that-embeds-every-document-again)):
 once it is `active` it answers for the texts it holds; while it is
