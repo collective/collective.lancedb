@@ -130,13 +130,23 @@ one (vector search turned on while its record says it was never on);
 **Build the vectors again** there makes a table without the column, which
 this version gives the column again after the next upgrade.
 
-To give every row its key before documents are edited, make a cache from
-a copy of the site just before the upgrade and import it (see
-[vector.md](vector.md#before-a-step-that-embeds-every-document-again)),
-then press **Index every document again** after the upgrade. Every
-document is embedded once, the cache answers for the texts it holds, and
-the keys are written; later edits use the vectors of their unchanged
-chunks.
+To give every row its key before documents are edited, press **Index
+every document again** after the upgrade, once the writer can write keys:
+it has embedded since it was started, its log has neither of the two
+lines above, and `vector.model_revision` on the status page is not
+`null` (a model whose revision is not known gets no keys, see
+[vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
+absence of a warning alone does not tell that: a writer that has not
+embedded yet has not tried. Every document is then embedded once and its
+keys are written; later edits use the vectors of their unchanged chunks.
+A cache made from a copy of the site just before the upgrade and imported
+spares the model (see
+[vector.md](vector.md#before-a-step-that-embeds-every-document-again)):
+once it is `active` it answers for the texts it holds; while it is
+`checking`, and for texts it does not hold, the model embeds. If the
+build ran while the column could not be added, its rows have no keys:
+fix the cause, start the writer again, check the above, and press
+**Index every document again** once more.
 
 ### Dates of the rows read as the catalog reads them
 
