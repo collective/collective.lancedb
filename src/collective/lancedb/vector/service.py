@@ -573,9 +573,11 @@ def site_ranked_hits(
     of ``query`` before it was ranked (``QueryAuthorizer``), and both sides
     are kept whole: the catalog lists all of them.
 
-    Only an unavailable vector search falls back, and nothing is declared
-    for it: the keyword answer is a whole answer. An error of the
-    authorization or of the body versions is raised.
+    Only an unavailable vector search falls back here, and nothing is
+    declared for it: the keyword answer is a whole answer. An error of the
+    authorization or of the body versions is raised; the full-text index
+    answers by keywords for any but ``ConflictError`` and
+    ``VersionsUnreadable``.
     """
     from collective.lancedb.security.authorizer import QueryAuthorizer
     from collective.lancedb.site import refresh_extra_table

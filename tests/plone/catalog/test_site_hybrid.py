@@ -140,15 +140,17 @@ def test_unreadable_versions_on_the_vector_side_refuse(
     assert world.lance.declared == [reasons.LANCE_ERROR]
 
 
-def test_failed_authorization_refuses(
+def test_failed_authorization_answers_by_keywords(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The authorization inside the ranking only: the catalog's own search
+    # still checks the keyword answer (see test_site_search_fallback).
     def broken(*args: Any, **kw: Any) -> Any:
         raise RuntimeError("the catalog failed")
 
     monkeypatch.setattr(restricted, "requery", broken)
-    assert world.search() == []
-    assert world.lance.declared == [reasons.LANCE_ERROR]
+    assert world.search() == world.ordered("search") == ["kw", "mid"]
+    assert world.lance.declared == []
 
 
 def test_conflict_error_in_the_authorization_is_raised(
@@ -287,16 +289,15 @@ def test_both_sides_are_kept_whole(
     assert set(found) == {*words, *meaning}
 
 
-def test_backend_error_in_the_authorization_refuses(
+def test_backend_error_in_the_authorization_answers_by_keywords(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Not an unavailable vector search: never answered by keywords.
     def broken(*args: Any, **kw: Any) -> Any:
         raise BackendUnavailable("raised while authorizing")
 
     monkeypatch.setattr(restricted, "requery", broken)
-    assert world.search() == []
-    assert world.lance.declared == [reasons.LANCE_ERROR]
+    assert world.search() == world.ordered("search") == ["kw", "mid"]
+    assert world.lance.declared == []
 
 
 def test_a_document_near_by_a_stale_chunk_only_is_not_found_by_meaning(
