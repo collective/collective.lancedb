@@ -531,15 +531,14 @@ def test_empty_words_with_a_tag_list_the_tag(
     assert ">1</span>" in count_line(html)
 
 
-def test_words_not_a_string_are_left_to_plone(
-    lance: Lance, catalog_calls: list[Any]
-) -> None:
+def test_words_not_a_string_are_left_to_plone(lance: Lance) -> None:
+    # Not read as empty: what Plone makes of it is Plone's (Plone 6.0
+    # cannot render the page with a list of words at all).
     require_text(lance)
-    catalog_calls.clear()
-    view(lance, SearchableText=[])()
-    # Plone reads an empty list as no words, and searches the defaults
-    # it adds (sort order, types): the setting does not stop it.
-    assert ENTER_EN not in view(lance, SearchableText=[])()
+    page = view(lance, SearchableText=[])
+    assert page._asks_for_words({}) is False
+    assert page._asks_for_words({"SearchableText": []}) is False
+    assert page._asks_for_words({"SearchableText": ""}) is True
 
 
 def test_words_in_the_form_when_the_query_has_none(lance: Lance) -> None:
