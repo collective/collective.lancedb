@@ -13,6 +13,11 @@ from plone.app.testing import login
 
 from plone import api
 
+#: "Enter the words to search for." in Japanese.
+ENTER_JA = (
+    "\u691c\u7d22\u8a9e\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044\u3002"
+)
+
 
 def test_the_installed_wheel_runs_a_site(functional: Any, tmp_path: Path) -> None:
     from plone.base.utils import get_installer
@@ -33,6 +38,20 @@ def test_the_installed_wheel_runs_a_site(functional: Any, tmp_path: Path) -> Non
     for template in ("status.pt", "search_unavailable.pt"):
         found = Path(collective.lancedb.__file__).parent / "browser" / "templates"
         assert (found / template).is_file(), template
+
+    # The Japanese translation comes with the wheel (a built .mo), without
+    # the environment variable that makes zope.i18n compile .po files.
+    import os
+
+    from zope.i18n import translate
+    from zope.i18n.config import COMPILE_MO_FILES_KEY
+
+    from collective.lancedb.browser.search import ENTER_WORDS
+
+    assert not os.environ.get(COMPILE_MO_FILES_KEY)
+    locales = Path(collective.lancedb.__file__).parent / "locales"
+    assert (locales / "ja" / "LC_MESSAGES" / "collective.lancedb.mo").is_file()
+    assert translate(ENTER_WORDS, target_language="ja") == ENTER_JA
 
     portal = functional["portal"]
     login(functional["app"], SITE_OWNER_NAME)

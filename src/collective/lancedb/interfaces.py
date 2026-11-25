@@ -104,3 +104,16 @@ class ILanceDBSettings(Interface):
         default="keyword",
         required=True,
     )
+    site_search_require_text = schema.Bool(
+        title="Search page: ask for words",
+        description=(
+            "When on, the search page does not search when the search text "
+            "is empty or only spaces and no filter was chosen, and asks for "
+            "words instead. A filter chosen by the visitor (a tag, a "
+            "location, a content type, a date) is still searched without "
+            "words, as before. Live search and the REST searches are not "
+            "changed."
+        ),
+        default=False,
+        required=False,
+    )

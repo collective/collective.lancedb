@@ -324,6 +324,18 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   hybrid search (from local files only), and that search waits for it.
 - Plone 6.0 and 6.1 have no `[vector]`: the page keeps the keyword
   ranking.
+- When the page asked for the hybrid ranking, this process can give it
+  and there is at least one result, the count line says that pages close
+  in meaning are included, some of which may not contain the words
+  ("12 items matching your search terms or close to them in meaning
+  (some may not contain the words).", translated where a translation
+  exists). The line changes only when the page holds Plone's own markup
+  for it; otherwise (a template of the site's own of another shape), with
+  no result, when this process cannot give the hybrid ranking, or when
+  the page is sorted, it is Plone's line. In a language without a
+  translation of the sentence it is shown in English: this package
+  translates it into Japanese (its `.mo` files are in the wheel), and a
+  `.po` file of another language translates it there.
 
 ### Ranking your own search view
 
@@ -342,6 +354,9 @@ class MySearch(Search):
         return query if query is None else hybrid_query(self.context, query)
 ```
 
+The count line of your own view is not changed: your template says
+what it says.
+
 It returns a new query whose `SearchableText` is
 `{"query": <text>, "lancedb_mode": "hybrid"}` when all of these hold:
 `collective.lancedb.site_search_mode` is `hybrid`, `SearchableText` is a
@@ -351,6 +366,50 @@ not changed. When one of them does not hold, it returns the query given,
 the same object. The index uses the mark only when it can give the hybrid
 ranking; otherwise the query is answered by keywords, as on the search
 page.
+
+### Telling a filter from the form's own values
+
+`collective.lancedb.browser.search.has_visitor_filter(form, index_names,
+all_types, defaults=None)` tells whether a search form narrows the search
+by a choice of the visitor. The search page uses it for
+[`site_search_require_text`](configuration.md#collectivelancedbsite_search_require_text);
+a search view of your own can use it the same way:
+
+```python
+from collective.lancedb.browser.search import has_visitor_filter
+
+catalog = getToolByName(self.context, "portal_catalog")
+narrowed = has_visitor_filter(self.request.form, catalog.indexes(), self.types_list())
+```
+
+It is true when the form holds a catalog index other than
+`SearchableText` with a value that is not empty and not one of the
+form's own values:
+
+| In the form | Counted |
+|---|---|
+| `SearchableText` | never: it is the words, not a filter (words of spaces only are words) |
+| `sort_on`, `sort_order`, `b_start`, `b_size`, `advanced_search`, `pt_toggle`, `ajax_load`, `_authenticator`, `facet.*` and every other name that is not a catalog index | never |
+| an index with no value, an empty string, a string of spaces, a list of those, a record whose `query` is one of those | no |
+| `portal_type` with every type of `all_types` (the page's `types_list()`), as a string, a list or a record with a `query` only | no: the form's default |
+| `portal_type` with some of the types, or a record with an `operator` | yes |
+| `created` whose `query` is not after 1970-01-03 ("ever" in the form is 1970-01-02) or is missing | no: Plone drops it |
+| `created` that is not a mapping, or whose `query` cannot be compared with a date | no: it narrows nothing. Plone does not search with it: it drops the one, and raises an error of its own on the other (and Plone's search page cannot render a `created` that is not a mapping at all) |
+| `created` after that date | yes |
+| `Subject`, `path` and any other index with a value | yes |
+
+`defaults` names what a form of your own sends without a choice of the
+visitor, such as a hidden `path` of its section:
+`defaults={"path": "/site/section"}`. A value equal to its default is not
+counted; a single string and a list of one are the same, empty items
+(empty or spaces only) are left out of both, and the other strings are
+compared as they are (not trimmed). Another value, a path the
+visitor chose, is counted. Defaults never make counted what the table
+above does not count.
+
+The form is not validated or repaired: a value that is counted goes to
+Plone as it is. A `created` Plone cannot read next to a `Subject` is
+counted for the `Subject`, and Plone's error about the `created` stays.
 
 ### Explaining the ranking (Python only)
 
