@@ -106,7 +106,9 @@ See also [configuration.md](configuration.md).
 3. The indexing worker creates the site's chunks table
    (`chunks__<site key>`), records the model, and embeds every document,
    a few at a time: at most 8 documents or about 64 chunks per round, and
-   no new document after 5 seconds of a round.
+   no new document after 5 seconds of a round. The first document of a
+   round is embedded to its end whatever its size; the worker has one
+   thread, so other sites, upkeep and keyword writes wait meanwhile.
 4. Until every document has been seen once, vector and hybrid searches
    answer `chunks_not_built` (`503`). Keyword search is not affected.
 
@@ -235,6 +237,30 @@ add-on](operations.md#the-date-columns)): the answers stay those of the
 catalog, but fewer documents may be found by meaning in a narrow range
 until then. A chunks table that does not have the columns yet is searched
 without the range of `created` and `modified`.
+
+The range narrows the candidates; it does not make room for more of them.
+A search takes at most 909 chunks as candidates (up to three rounds of
+303, three for each of the 101 documents it ranks; one document may take
+many of them), and chunks without a date are kept by the range. When
+many of those are nearer to the query than the documents of the range,
+some of these can still be missed. A match (`effective.query` without
+`effective.range`) is not narrowed in LanceDB at all: documents of that
+date that are not among the nearest chunks are missed the same way. The
+catalog still decides the answer, so no result outside the condition is
+shown. `truncated` is true when the candidates ran out of budget before
+enough documents were found while more chunks were left; it is not a
+proof that nothing was missed when it is false. To narrow by one date,
+give it twice with `min:max`
+(`effective.query=2026-11-23T10:15&effective.query=2026-11-23T10:15&effective.range=min:max`):
+LanceDB then keeps that minute (and the chunks without a date).
+
+On the search page the dates are read by `DateTime`, as in Plone's own
+search: an ISO 8601 value without a time zone (`2010-06-16`,
+`2010-06-16T00:00`) is UTC, as in the REST arguments, but a date written
+with slashes (`2010/06/16`) is midnight in the server's time zone. For
+example,
+`@@search?SearchableText=...&effective.query:record:date=2010-06-16&effective.range:record=min`
+finds what was published from midnight UTC of that day on.
 
 On a server whose time zone is not UTC, rows written before this version
 can carry dates off by the server's offset until they are written again:
@@ -759,7 +785,11 @@ the chunks whose text did not change, once their rows have the key; see
 To spare the site that work, make a cache from a copy of the site
 as it is now and import it first. The first cache embeds every text on
 the other machine; keep its output directory, and the next build there
-embeds only the texts that changed.
+embeds only the texts that changed. A chunk whose text is in no
+document of the copy is not in the cache: it is embedded by the model
+and counted in `vector.cache.missed`, which keeps growing while such
+texts are written; that is not a fault. Make the cache just before the
+step to keep them few.
 
 ### Size, and removing a cache
 

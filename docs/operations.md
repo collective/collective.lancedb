@@ -104,7 +104,7 @@ Open the status page and look at the warnings `rebuild_needed`,
 | `manifest.kind` | Searches | Writing | What to do |
 |---|---|---|---|
 | `none` | go on | goes on | Nothing. |
-| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` lists `extractor` alone), **Index every document again** is enough. |
+| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` has `extractor` as its only key, with the recorded and the current version), **Index every document again** is enough. |
 | `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. A table of the version before the date columns is the exception: searches go on and the writer adds the columns itself ([The date columns](#the-date-columns)). |
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
@@ -174,6 +174,24 @@ one (vector search turned on while its record says it was never on);
 **Build the vectors again** there makes a table without the column, which
 this version gives the column again after the next upgrade.
 
+To give every row its key before documents are edited, press **Index
+every document again** after the upgrade, once the writer can write keys:
+it has embedded since it was started, its log has neither of the two
+lines above, and `vector.model_revision` on the status page is not
+`null` (a model whose revision is not known gets no keys, see
+[vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
+absence of a warning alone does not tell that: a writer that has not
+embedded yet has not tried. Every document is then embedded once and its
+keys are written; later edits use the vectors of their unchanged chunks.
+A cache made from a copy of the site just before the upgrade and imported
+spares the model (see
+[vector.md](vector.md#before-a-step-that-embeds-every-document-again)):
+once it is `active` it answers for the texts it holds; while it is
+`checking`, and for texts it does not hold, the model embeds. If the
+build ran while the column could not be added, its rows have no keys:
+fix the cause, start the writer again, check the above, and press
+**Index every document again** once more.
+
 ### Dates of the rows read as the catalog reads them
 
 From this version the worker reads the publication dates of a document
@@ -184,12 +202,17 @@ or a Python `datetime`) could be written off by the server's offset.
 
 The version of the text extraction was raised for this, so after the
 upgrade every site whose table was up to date before shows
-`rebuild_needed`, with `extractor` alone in `manifest.stale` (when this is
-the only change of the upgrade). This is expected, on a UTC server too: whether rows were
-written on a server in another time zone before is often not known. To
-bring the rows up to date:
+`rebuild_needed`, with `extractor` as the only key of `manifest.stale`
+(for example `{"extractor": ["extract-1", "extract-2"]}`, the recorded and
+the current version; when this is the only change of the upgrade). This
+is expected, on a UTC server too: whether rows were written on a server
+in another time zone before is often not known. To bring the rows up to
+date:
 
-1. Upgrade the code in every process.
+1. Upgrade the code in every process. With vector search on, make a
+   cache from a copy of the site just before the upgrade and import it, to
+   spare the model (see
+   [vector.md](vector.md#before-a-step-that-embeds-every-document-again)).
 2. Press **Index every document again** and let it finish. Searches go on
    meanwhile with the rows and vectors there are; their dates stay as
    they were until a document is written again.
@@ -199,9 +222,9 @@ bring the rows up to date:
    `outbox.build` is `null` (no build under way). The build ends before
    the documents it had to try again are written: they wait as ordinary
    jobs. So, after that and with few documents being edited, wait until
-   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is above zero, fix the
-   cause, press **Retry failed jobs** and wait again for both counts to be
-   0.
+   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is
+   above zero, fix the cause, press **Retry failed jobs** and wait again
+   for both counts to be 0.
 4. Only then look at the vectors. With vector search on, wait until
    `vector.state` is `ready` with `vector.pending` and `vector.failed` at
    0. Every document is embedded again (without a
@@ -211,7 +234,17 @@ bring the rows up to date:
 5. Only then rely on ranges of `effective` in vector and hybrid search.
    Until the rows are written again, a row whose date is off can be left
    out by the range in LanceDB; keyword search and the catalog's own
-   answers are right meanwhile.
+   answers are right meanwhile. A site whose rows were all written on a
+   UTC server is not affected; the order above is still the safe one when
+   that is not known.
+
+Steps 2 to 4 overlap: the vectors are embedded while the build runs, so
+`vector.pending` grows during step 2. Read the three as one stretch: look
+at the cache's state and at how its counts grow over the whole stretch,
+not over step 4 alone. `vector.cache.missed` counts the texts a lookup did
+not find in the cache; it is not the whole work of the model, nor its
+time (while the cache is `checking`, texts it holds are embedded by the
+model too, and documents are also embedded whole for other reasons).
 
 The warning goes away when the build ends, before the retries of step 3
 are written: **the warning gone does not mean that the rows are up to
@@ -510,7 +543,10 @@ access since the switch does not find it until it is indexed again.
 **Index every document again**, run to the end, mends both at once, and
 also deletes the rows of documents deleted since the switch (the catalog
 no longer has them, and the final authorization never shows them). It is
-not required for safety; run it to be back to the current state soon.
+not required for safety; press it right after going back to be back to
+the current state soon. A document edited since the switch is not found
+until its row is written again and the readers have it; the build is one
+of the ways it is written again (see below).
 
 A document edited since the switch stays out of the search until its
 row is written again and the readers have the new version: its older
@@ -653,6 +689,14 @@ shrink after the optimization; with this package's capacities it stayed
 near 1.5 GiB over the same run. These are the resident sizes of that
 process in that run, not a promise for a site with other documents,
 models or searches.
+
+Under a memory limit (a container or a cgroup), the writer's usage as the
+limit counts it can climb near the limit: it includes file pages, among
+them those of the Lance files the process maps, much of which the kernel
+can take back when it needs the memory. A reading close to the limit is
+not a fault by itself. Watch the anonymous memory (`anon` in the cgroup's
+`memory.stat`) for growth, and the cgroup's `memory.events` (`high`,
+`max`, `oom`) for the limit being hit.
 
 ### Fragments
 
