@@ -253,3 +253,35 @@ def test_an_older_table_that_cannot_be_given_the_columns_is_written(
     assert world.embedded_texts() == texts_of(world, body)
     assert "a" not in world.state.pending
     assert world.generations() == {"a": world.doc("a", 2).generation}
+
+
+def test_a_table_put_right_is_written_at_the_next_tick(
+    world: World,  # noqa: F811
+) -> None:
+    from collective.lancedb.backend.schema import TIMESTAMP
+
+    body = words("a", 2)
+    keyed(world).ready(world.doc("a", 1, body=body))
+    drop_columns(world, ["modified"])
+    world.write(dated(world, "a", 2, body=body))
+    assert world.tick().unavailable == "lance_unavailable"
+    # Put right by hand; the process forgets nothing of what it found.
+    backend: Any = world.backend
+    if hasattr(backend, "uri"):
+        import lancedb
+
+        lancedb.connect(str(backend.uri)).open_table(world.chunks).add_columns(
+            pa.schema([pa.field("modified", TIMESTAMP)])
+        )
+        backend.refresh(world.chunks)
+    else:
+        state = backend._table(world.chunks)
+        state.schema = state.schema.append(pa.field("modified", TIMESTAMP))
+        state.rows = [{**row, "modified": None} for row in state.rows]
+    assert shape(world) == "current"
+    report = world.tick()
+    assert report.unavailable is None
+    assert "a" not in world.state.pending
+    assert world.generations() == {"a": world.doc("a", 2).generation}
+    assert all(row["embedding_key"] for row in rows(world, "a"))
+    assert {aware(r["modified"]) for r in rows(world, "a")} == {MODIFIED}
