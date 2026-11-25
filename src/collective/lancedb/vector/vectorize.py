@@ -370,6 +370,7 @@ def run_tick(
     if keyed:
         spec = context.cache_spec if cache is None else cache.spec
         fingerprint = key_fingerprint(spec, _revision_of(provider))
+        _say_complete(context, backend, _revision_of(provider), fingerprint)
     previous = _previous_vectors(
         context, backend, taken, fingerprint, context.contract.dimension
     )
@@ -848,6 +849,42 @@ _key_columns: weakref.WeakKeyDictionary[Any, dict[TableName, bool]] = (
 _key_columns_lock = threading.Lock()
 
 
+#: Per backend, the chunks tables this process said were complete.
+_said_complete: weakref.WeakKeyDictionary[Any, set[TableName]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _say_complete(
+    context: TickContext,
+    backend: LanceBackend,
+    revision: str | None,
+    fingerprint: str | None,
+) -> None:
+    """Log once per process and site that its chunks table has every
+    column, seen on the table itself: the operator's sign that the dates
+    and keys can be written (a missing table made in this round is seen
+    there now, after ``ensure_chunks_table``)."""
+    with _key_columns_lock:
+        if context.chunks in _said_complete.get(backend, set()):
+            return
+    shape = backend.chunk_table_shape(context.chunks, context.contract.dimension)  # type: ignore[union-attr]
+    if shape != "current":
+        return
+    _note_key_column(backend, context.chunks, True)
+    with _key_columns_lock:
+        _said_complete.setdefault(backend, set()).add(context.chunks)
+    if fingerprint is None:
+        made = "no keys are made: the revision of the model is not known"
+    else:
+        made = f"keys are made for model revision {revision}"
+    logger.info(
+        "site %s: the chunks table has the key and date columns; %s",
+        context.site_id,
+        made,
+    )
+
+
 def _note_key_column(backend: LanceBackend, table: TableName, keyed: bool) -> None:
     with _key_columns_lock:
         _key_columns.setdefault(backend, {})[table] = keyed
@@ -1122,6 +1159,8 @@ def _chunk_set(document: _Document) -> ChunkSet:
                 body_contract=record.body_contract,
                 chunk_total=total,
                 embedding_key=None if document.keys is None else document.keys[index],
+                created=record.created,
+                modified=record.modified,
             )
             for index, ((start, end), vector) in enumerate(
                 zip(document.spans, vectors, strict=True)

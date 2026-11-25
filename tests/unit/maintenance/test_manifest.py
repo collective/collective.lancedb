@@ -183,7 +183,7 @@ def test_columns_hash_follows_the_columns(monkeypatch: pytest.MonkeyPatch) -> No
     before = manifest.columns_hash()
     derived = dict(schema.DERIVED_COLUMNS)
     derived["title_extra"] = derived["title_icu"]
-    monkeypatch.setattr(manifest, "DERIVED_COLUMNS", derived)
+    # The hash follows the documents table's schema.
     monkeypatch.setattr(schema, "DERIVED_COLUMNS", derived)
     assert manifest.columns_hash() != before
 

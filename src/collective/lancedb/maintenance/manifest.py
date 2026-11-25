@@ -38,8 +38,6 @@ from typing import Any
 from typing import Literal
 
 from collective.lancedb.backend.interfaces import TableName
-from collective.lancedb.backend.schema import DERIVED_COLUMNS
-from collective.lancedb.backend.schema import DOCUMENTS_SCHEMA
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import SCHEMA_VERSION
 from collective.lancedb.backend.schema import IndexSpec
@@ -129,10 +127,14 @@ def _hash(value: Any) -> str:
 
 
 def columns_hash() -> str:
-    """The names and types of the stored and derived columns."""
-    names = [field.name for field in DOCUMENTS_SCHEMA] + list(DERIVED_COLUMNS)
-    schema = table_schema()
-    return _hash([[name, str(schema.field(name).type)] for name in names])
+    """The names and types of the columns of the documents table."""
+    return _hash([[field.name, str(field.type)] for field in table_schema()])
+
+
+#: The columns hash of the version before the dates (``DATE_FIELDS``): the
+#: one change of columns that is brought up to date in place instead of
+#: refused. Fixed here, never computed from the schema of this version.
+PREVIOUS_COLUMNS_HASH = "8a0c873a8f579cc7"
 
 
 def index_config_hash(plan: tuple[IndexSpec, ...]) -> str:
@@ -540,6 +542,34 @@ def check_drift(record: ManifestRecord | None, current: TableVersions) -> Drift:
         if _HEAVIER[found] > _HEAVIER[kind]:
             kind = found
     return Drift(manifest_missing=False, stale=stale, kind=kind)
+
+
+def columns_migratable(site: Any) -> bool:
+    """Whether the active table's record differs from the code in its
+    columns only, and is of the version before the dates: searched as it
+    is, and written once the writer has added the dates."""
+    return _migratable(read(site))
+
+
+def _migratable(record: ManifestRecord | None) -> bool:
+    drift = check_drift(record, current_versions())
+    if drift.kind != "columns":
+        return False
+    columns = drift.stale.get("columns")
+    return columns is not None and columns[0] == PREVIOUS_COLUMNS_HASH
+
+
+def record_columns_migrated(site: Any) -> bool:
+    """The dates were added to the active table: its record gets this
+    version's columns, and nothing else (the rows were not extracted
+    again). False, changing nothing, unless the record was migratable."""
+    record = _read_for_write(site)
+    if not _migratable(record):
+        return False
+    assert record.versions is not None
+    versions = replace(record.versions, columns=current_versions().columns)
+    _store(site, replace(record, versions=versions))
+    return True
 
 
 def writes_held(site: Any) -> Held | None:

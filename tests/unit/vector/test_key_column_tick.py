@@ -35,6 +35,7 @@ def keyed(world: World) -> World:  # noqa: F811
 def new_process(world: World) -> None:  # noqa: F811
     """Forget what this process found of the table, as a restart does."""
     vectorize._key_columns.pop(world.backend, None)
+    vectorize._said_complete.pop(world.backend, None)
 
 
 def make_table(world: World, schema: pa.Schema) -> None:  # noqa: F811

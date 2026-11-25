@@ -121,10 +121,16 @@ def fresh_pending(site: Any) -> bool:
 def columns_differ(site: Any) -> bool:
     """Whether the active table's columns or schema differ from the code's.
 
-    The code's versions are computed once per process. A table without a
+    The one exception is a table of the version before the dates, which
+    is read as it is (``manifest.columns_migratable``). The code's versions
+    are computed once per process. A table without a
     record (installed before the manifest, or never built) is read.
     """
-    drift = manifest.check_drift(manifest.read(site), manifest.current_versions())
+    record = manifest.read(site)
+    drift = manifest.check_drift(record, manifest.current_versions())
+    if drift.kind == "columns" and manifest.columns_migratable(site):
+        # A table of the version before the dates: read without them.
+        return False
     return drift.kind in ("columns", "schema")
 
 

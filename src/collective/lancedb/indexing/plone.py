@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 #: Raise when extract_document reads other fields or builds values in
 #: another way; the manifest records it.
-EXTRACTOR_VERSION = "extract-2"
+EXTRACTOR_VERSION = "extract-3"
 
 
 #: The request that makes the vector index (``vectorize.INDEX_ACTION``).
@@ -102,7 +102,7 @@ def _value(wrapper: Any, name: str) -> Any:
 
 #: The date columns of a row, each read as the catalog's index of the same
 #: name reads it.
-DATE_COLUMNS = ("effective", "expires")
+DATE_COLUMNS = ("effective", "expires", "created", "modified")
 
 
 def naive_settings(catalog: Any) -> dict[str, bool | None]:
@@ -166,6 +166,8 @@ def extract_document(
     """
     if not isinstance(body_version, int) or isinstance(body_version, bool):
         raise ValueError("an extracted document needs its body version")
+    if naive is None:
+        naive = naive_settings(catalog)
     wrapper = _indexable(obj, catalog)
     description = _value(wrapper, "Description")
     return DocumentRecord(
@@ -178,6 +180,8 @@ def extract_document(
         filters=extract_filter_columns(obj, catalog, naive),
         body_version=body_version,
         body_contract=versions.BODY_CONTRACT,
+        created=_date(_value(wrapper, "created"), naive.get("created")),
+        modified=_date(_value(wrapper, "modified"), naive.get("modified")),
     )
 
 
@@ -396,6 +400,19 @@ class PloneSession:
         # outlived its keepalive stops the tick, and no later step may
         # start (nor take the lease again) before the next tick's checks.
         # A request taken and not run says so.
+        if manifest.columns_migratable(self.site) and lease_ok():
+            # Writes are held until the table has the dates: the next tick
+            # writes again once they are recorded.
+            from collective.lancedb.maintenance import columns
+
+            outcome = columns.migrate(
+                self.site,
+                backend,
+                self.table,
+                lease_ok=lease_ok,
+                keepalive=keepalive,
+            )
+            did = outcome is True or did
         if "drop_unused" in requested:
             detail = self._drop_unused(backend, lease_ok, keepalive)
             self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
