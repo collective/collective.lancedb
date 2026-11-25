@@ -195,13 +195,17 @@ check-forbidden: ## Check for content that must not be published (WORDS=<file> [
 # --- Distribution -------------------------------------------------------------
 
 TWINE_VERSION := 6.1.0
+# The compiler of the translations, as zope.i18n uses it (uv.lock's version).
+PYTHON_GETTEXT_VERSION := 5.0
+GETTEXT_RUN = $(UV) run --quiet --isolated --no-project --with python-gettext==$(PYTHON_GETTEXT_VERSION) python
 
 .PHONY: dist
 dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and check them
 	@test -z "$$(git status --porcelain)" || { echo "the tree has changes: build from a clean checkout" >&2; exit 2; }
 	@test ! -e dist || { echo "dist/ exists: run make clean first" >&2; exit 2; }
+	@$(GETTEXT_RUN) scripts/compile_mo.py
 	@$(UV) build --quiet --sdist --wheel --out-dir dist .
-	@python3 scripts/check_dist.py dist/*.tar.gz dist/*.whl
+	@$(GETTEXT_RUN) scripts/check_dist.py dist/*.tar.gz dist/*.whl
 	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
 
 .PHONY: smoke-wheel
@@ -307,3 +311,4 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 .PHONY: clean
 clean: ## Remove environments, build output and caches
 	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt
+	@find src -name '*.mo' -path '*/LC_MESSAGES/*' -delete

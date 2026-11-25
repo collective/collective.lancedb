@@ -4,6 +4,8 @@
 
 - every file of the package that is not Python (ZCML, XML, page
   templates, DTML, translations) is in both;
+- each .po file has its .mo next to it in both, with the translations
+  the .po gives now (built with the same compiler, python-gettext);
 - nothing of the development tree is (tests, probes, benchmarks, raw
   measurements, local notes, series environments, pinned tools);
 - the wheel's metadata names the license, its file, the Python versions
@@ -11,13 +13,15 @@
 
 It prints the sha256 of both files, to compare with the files uploaded.
 Exit status 1 when a check fails. It reads the archives only; nothing is
-extracted.
+extracted. ``make dist`` runs it with the python-gettext of uv.lock.
 """
 
 from __future__ import annotations
 
 import argparse
+import gettext
 import hashlib
+import io
 import subprocess
 import sys
 import tarfile
@@ -69,6 +73,62 @@ def package_data_files(root: Path = ROOT) -> list[str]:
     )
 
 
+def compile_po(data: bytes, name: str) -> bytes:
+    """The .mo the compiler zope.i18n uses makes of a .po file."""
+    from pythongettext.msgfmt import Msgfmt
+
+    return bytes(Msgfmt(io.BytesIO(data), name=name).get())
+
+
+def catalog_of(mo: bytes) -> dict[str, str]:
+    """The translations a .mo gives (msgid -> msgstr)."""
+    return dict(gettext.GNUTranslations(io.BytesIO(mo))._catalog)  # type: ignore[attr-defined]
+
+
+def expected_translations(root: Path = ROOT) -> dict[str, dict[str, str]]:
+    """For each tracked .po under src/: the .mo's name relative to src/ and
+    the translations built from the .po as it is now."""
+    found = {}
+    for name in package_data_files(root):
+        if name.endswith(".po"):
+            po = root / "src" / name
+            mo_name = name[: -len(".po")] + ".mo"
+            found[mo_name] = catalog_of(compile_po(po.read_bytes(), po.stem))
+    return found
+
+
+def sdist_member(path: Path, name: str) -> bytes | None:
+    """A file of the sdist by its name without the top directory."""
+    with tarfile.open(path) as archive:
+        for member in archive.getmembers():
+            if "/" in member.name and member.name.split("/", 1)[1] == name:
+                stream = archive.extractfile(member)
+                return stream.read() if stream is not None else None
+    return None
+
+
+def wheel_member(path: Path, name: str) -> bytes | None:
+    with zipfile.ZipFile(path) as archive:
+        return archive.read(name) if name in archive.namelist() else None
+
+
+def translation_problems(
+    sdist: Path, wheel: Path, translations: dict[str, dict[str, str]]
+) -> list[str]:
+    problems = []
+    for name, wanted in translations.items():
+        for label, data in (
+            (f"src/{name}", sdist_member(sdist, f"src/{name}")),
+            (name, wheel_member(wheel, name)),
+        ):
+            where = "sdist" if label.startswith("src/") else "wheel"
+            if data is None:
+                problems.append(f"{where} lacks {label}")
+            elif catalog_of(data) != wanted:
+                problems.append(f"{where} has a stale {label}")
+    return sorted(problems, key=lambda p: (not p.startswith("sdist"), p))
+
+
 def sdist_names(path: Path) -> list[str]:
     """Names inside the sdist, without its top directory."""
     with tarfile.open(path) as archive:
@@ -117,7 +177,12 @@ def metadata_problems(headers: list[tuple[str, str]]) -> list[str]:
     return problems
 
 
-def check(sdist: Path, wheel: Path, data: list[str]) -> list[str]:
+def check(
+    sdist: Path,
+    wheel: Path,
+    data: list[str],
+    translations: dict[str, dict[str, str]] | None = None,
+) -> list[str]:
     problems: list[str] = []
     in_sdist = sdist_names(sdist)
     in_wheel = wheel_names(wheel)
@@ -126,6 +191,7 @@ def check(sdist: Path, wheel: Path, data: list[str]) -> list[str]:
     problems.extend(f"sdist ships {n}" for n in excluded(in_sdist))
     problems.extend(f"wheel ships {n}" for n in excluded(in_wheel))
     problems.extend(metadata_problems(wheel_metadata(wheel)))
+    problems.extend(translation_problems(sdist, wheel, translations or {}))
     return problems
 
 
@@ -138,7 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("sdist", type=Path)
     parser.add_argument("wheel", type=Path)
     args = parser.parse_args(argv)
-    problems = check(args.sdist, args.wheel, package_data_files())
+    problems = check(
+        args.sdist, args.wheel, package_data_files(), expected_translations()
+    )
     for path in (args.sdist, args.wheel):
         print(f"sha256 {sha256(path)}  {path.name}")
     for problem in problems:
