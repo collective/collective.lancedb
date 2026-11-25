@@ -26,8 +26,8 @@ def test_the_column_is_added_beside_the_approximate_index(
     monkeypatch.setattr(vector_index, "MIN_ROWS", 1_000)
     table = Table(tmp_path / "db", 1_500)
     raw = lancedb.connect(str(tmp_path / "db")).open_table(CHUNKS)
-    # The table as the older version made it.
-    raw.drop_columns([CHUNK_KEY_FIELD.name])
+    # The table as the version before the key made it.
+    raw.drop_columns([CHUNK_KEY_FIELD.name, "created", "modified"])
     backend = table.backend
     backend.refresh(CHUNKS)
     assert backend.chunk_table_shape(CHUNKS, DIM) == "older"

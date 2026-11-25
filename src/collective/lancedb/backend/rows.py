@@ -72,6 +72,9 @@ def document_row(record: DocumentRecord, indexed_at: datetime) -> Row:
             "indexed_at": indexed_at,
             "body_version": record.body_version,
             "body_contract": record.body_contract,
+            # A table without the columns drops them (``DATE_FIELDS``).
+            "created": record.created,
+            "modified": record.modified,
         }
     )
 
@@ -92,6 +95,8 @@ def tombstone_row(tombstone: Tombstone, indexed_at: datetime) -> Row:
             "indexed_at": indexed_at,
             "body_version": None,
             "body_contract": None,
+            "created": None,
+            "modified": None,
         }
     )
 
@@ -246,6 +251,9 @@ def document_record(row: Row, *, with_body: bool = True) -> DocumentRecord:
         ),
         body_version=_optional_int(row.get("body_version")),
         body_contract=_optional_int(row.get("body_contract")),
+        # Absent from a row of a table made before the dates.
+        created=_aware(row.get("created")),
+        modified=_aware(row.get("modified")),
     )
 
 

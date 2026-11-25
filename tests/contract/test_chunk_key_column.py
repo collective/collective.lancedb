@@ -108,13 +108,14 @@ def answers(backend: Any, harness: Any, table: Any) -> list[tuple[str, int]]:
 # -- the shapes --------------------------------------------------------------------
 
 
-def test_the_key_is_the_last_column_of_a_new_table() -> None:
+def test_the_key_follows_the_columns_of_the_older_shape() -> None:
     schema = chunks_schema(DIMENSION)
-    assert schema.names[-1] == KEY
+    # The dates come after it (``test_date_columns``).
+    assert schema.names[-3] == KEY
     assert schema.field(KEY).type == pa.string()
     assert schema.field(KEY).nullable
-    # The older shape is the same without it, in the same order.
-    assert chunks_schema_without_key(DIMENSION).names == schema.names[:-1]
+    # The older shape is the same without it and the dates, in the same order.
+    assert chunks_schema_without_key(DIMENSION).names == schema.names[:-3]
 
 
 def test_a_new_table_has_the_key_column(harness: Any) -> None:

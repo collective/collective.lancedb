@@ -51,8 +51,8 @@ from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.errors import WriteStopped
-from collective.lancedb.backend.interfaces import ChunkTableShape
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import compile_chunk_predicate
 from collective.lancedb.backend.predicate import compile_predicate
@@ -98,11 +98,14 @@ from collective.lancedb.backend.schema import CACHE_INDEX_PLAN
 from collective.lancedb.backend.schema import CACHE_METADATA_KEY
 from collective.lancedb.backend.schema import CHUNK_KEY_FIELD
 from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
+from collective.lancedb.backend.schema import DATE_COLUMN_NAMES
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import IndexSpec
 from collective.lancedb.backend.schema import cache_schema
+from collective.lancedb.backend.schema import chunk_table_shape
 from collective.lancedb.backend.schema import chunks_schema
-from collective.lancedb.backend.schema import chunks_schema_without_key
+from collective.lancedb.backend.schema import document_table_shape
+from collective.lancedb.backend.schema import missing_fields
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
@@ -219,19 +222,21 @@ def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
     return [(field.name, field.type) for field in schema]
 
 
-def _chunk_table_shape(schema: pa.Schema, dimension: int) -> ChunkTableShape:
-    found = _shape(schema)
-    if found == _shape(chunks_schema(dimension)):
-        return "current"
-    if found == _shape(chunks_schema_without_key(dimension)):
-        return "older"
-    return "other"
+_chunk_table_shape = chunk_table_shape
 
 
 def _stored_metadata(schema: pa.Schema) -> bytes | None:
     metadata = schema.metadata or {}
     value = metadata.get(CACHE_METADATA_KEY)
     return None if value is None else bytes(value)
+
+
+def _with_dates(columns: list[str], handle: Any) -> list[str]:
+    """``columns`` and the dates the table of ``handle`` has: a table made
+    before them is read without them (as no date). Only the dates may be
+    missing; every other column is asked for."""
+    names = set(handle.schema.names)
+    return [*columns, *(name for name in DATE_COLUMN_NAMES if name in names)]
 
 
 def _uid_clause(uids: Sequence[str]) -> str:
@@ -418,18 +423,29 @@ class EmbeddedBackend:
                 ) from exc
             connection = self._connect()
             try:
-                _with_commit_retry(
-                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
-                )
-            except ValueError as exc:
-                # create_table refuses an existing table with another schema.
-                raise SchemaMismatch(f"table {table} has other columns") from exc
-            except Exception as exc:
-                raise BackendError(
-                    f"cannot create table {table} ({type(exc).__name__})"
-                ) from exc
+                self._open(table)
+                created = False
+            except TableMissing:
+                created = True
+            if created:
+                # Only a missing table is created: a table of the older shape
+                # is taken as it is (the writer gives it the dates).
+                try:
+                    _with_commit_retry(
+                        lambda: connection.create_table(
+                            table, schema=schema, exist_ok=True
+                        )
+                    )
+                except ValueError as exc:
+                    # create_table refuses an existing table with another
+                    # schema.
+                    raise SchemaMismatch(f"table {table} has other columns") from exc
+                except Exception as exc:
+                    raise BackendError(
+                        f"cannot create table {table} ({type(exc).__name__})"
+                    ) from exc
             handle = self._writer(table)
-            if _shape(handle.schema) != _shape(schema):
+            if document_table_shape(handle.schema) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             for spec in INDEX_PLAN:
                 self._ensure_index(handle, spec)
@@ -715,13 +731,19 @@ class EmbeddedBackend:
             return self._read(
                 table,
                 lambda handle: self._newest_records(
-                    handle, site_id, sorted(set(uids)), limit, columns, with_body
+                    handle,
+                    site_id,
+                    sorted(set(uids)),
+                    limit,
+                    _with_dates(columns, handle),
+                    with_body,
                 ),
             )
 
         def read(handle: Any) -> list[DocumentRecord]:
             # The small columns first, to choose the uids; the text only for
             # those. Both reads use one handle, so one version.
+            wanted = _with_dates(columns, handle)
             live = live_newest(self._rows(handle, where, _STATE_COLUMNS))
             chosen = selected_uids(live, after_uid=after_uid, uids=uids)[:limit]
             if not chosen:
@@ -729,7 +751,7 @@ class EmbeddedBackend:
             rows = self._rows(
                 handle,
                 f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
-                columns,
+                wanted,
             )
             found = live_newest(rows)
             return [
@@ -1163,7 +1185,7 @@ class EmbeddedBackend:
         where = f"site_id = {quote_literal(site_id)} AND is_deleted = false"
         return int(self._read(table, lambda handle: handle.count_rows(where)))
 
-    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
+    def chunk_table_shape(self, table: TableName, dimension: int) -> TableShape:
         require_dimension(dimension)
         try:
             # The latest version: another process may have changed it.
@@ -1178,7 +1200,7 @@ class EmbeddedBackend:
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkTableShape:
+    ) -> TableShape:
         require_dimension(dimension)
         with self._write_lock:
 
@@ -1191,7 +1213,9 @@ class EmbeddedBackend:
                 # another writer adding the same column.
                 handle = self._writer(table)
                 if _chunk_table_shape(handle.schema, dimension) == "older":
-                    handle.add_columns(pa.schema([CHUNK_KEY_FIELD]))
+                    handle.add_columns(
+                        missing_fields(handle.schema, chunks_schema(dimension))
+                    )
 
             try:
                 _with_commit_retry(attempt)
@@ -1203,6 +1227,42 @@ class EmbeddedBackend:
                 ) from exc
             self._swap(table)
             return _chunk_table_shape(self._writer(table).schema, dimension)
+
+    def document_table_shape(self, table: TableName) -> TableShape:
+        try:
+            # The latest version: another process may have changed it.
+            handle = self._open(table)
+        except TableMissing:
+            return "missing"
+        return document_table_shape(handle.schema)
+
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        with self._write_lock:
+
+            def attempt() -> None:
+                # Before each try: the wait after a conflict may have cost
+                # the writer its lease.
+                if may_continue is not None and not may_continue():
+                    raise WriteStopped(f"the dates of {table} were not added")
+                handle = self._writer(table)
+                if document_table_shape(handle.schema) == "older":
+                    handle.add_columns(missing_fields(handle.schema, table_schema()))
+
+            try:
+                _with_commit_retry(attempt)
+            except (BackendError, ConflictError):
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot add the dates to {table} ({type(exc).__name__})"
+                ) from exc
+            self._swap(table)
+            return document_table_shape(self._writer(table).schema)
 
     def chunk_vectors(
         self, table: TableName, uids: Sequence[str], *, limit: int
@@ -1329,10 +1389,12 @@ class EmbeddedBackend:
     ) -> VectorPage:
         dimension = self._dimension(self._handle(table), table)
         require_search_arguments(query, dimension, limit, offset)
-        where = compile_chunk_predicate(predicate)
         vector = [float(value) for value in query]
 
         def read(handle: Any) -> tuple[vector_index.Route, list[tuple[float, Row]]]:
+            # The ranges are chosen by the columns of the handle the rows
+            # come from: a table made before the dates drops their ranges.
+            where = compile_chunk_predicate(predicate, columns=handle.schema.names)
             # The route is read from the handle the rows come from: a handle
             # taken again after its files vanished decides it again.
             route = vector_index.vector_route(handle, table)

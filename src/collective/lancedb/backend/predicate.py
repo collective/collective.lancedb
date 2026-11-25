@@ -12,6 +12,7 @@ backend); the contract tests check that both give the same answer.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
@@ -72,7 +73,7 @@ ANY_TIME: Final = _AnyTime()
 DateCheck = ActiveAt | _AnyTime
 
 #: The date columns a range may be asked of (in the chunks table).
-RANGE_COLUMNS: Final = ("effective",)
+RANGE_COLUMNS: Final = ("effective", "created", "modified")
 
 
 @dataclass(frozen=True)
@@ -150,17 +151,26 @@ def compile_predicate(predicate: Predicate) -> str:
     return " AND ".join(_clauses(predicate, tombstones=True))
 
 
-def compile_chunk_predicate(predicate: Predicate) -> str:
+def compile_chunk_predicate(
+    predicate: Predicate, *, columns: Collection[str] | None = None
+) -> str:
     """The LanceDB filter for ``predicate`` on a chunks table.
 
     The same clauses as for documents, without the one on ``is_deleted``:
     a chunks table has no tombstones (the chunks of a deleted document are
-    removed).
+    removed). Given the ``columns`` of the table, a range of a column it
+    does not have (a table made before the dates) is left out: its rows
+    have no date, and a range never leaves out a row without one.
     """
-    return " AND ".join(_clauses(predicate, tombstones=False))
+    return " AND ".join(_clauses(predicate, tombstones=False, columns=columns))
 
 
-def _clauses(predicate: Predicate, *, tombstones: bool) -> list[str]:
+def _clauses(
+    predicate: Predicate,
+    *,
+    tombstones: bool,
+    columns: Collection[str] | None = None,
+) -> list[str]:
     clauses = [f"site_id = {quote_literal(predicate.site_id)}"]
     if tombstones:
         clauses.append("is_deleted = false")
@@ -172,6 +182,8 @@ def _clauses(predicate: Predicate, *, tombstones: bool) -> list[str]:
         clauses.append(f"(effective IS NULL OR effective <= {now})")
         clauses.append(f"(expires IS NULL OR expires > {now})")
     for item in predicate.ranges:
+        if columns is not None and item.column not in columns:
+            continue
         if item.at_least is not None:
             low = timestamp_literal(item.at_least)
             clauses.append(f"({item.column} IS NULL OR {item.column} >= {low})")
@@ -217,7 +229,8 @@ def chunk_predicate_matches(predicate: Predicate, row: Mapping[str, object]) -> 
         if expires is not None and not expires > now:
             return False
     for item in predicate.ranges:
-        value = row[item.column]
+        # A row of a table without the column has no date.
+        value = row.get(item.column)
         assert value is None or isinstance(value, datetime)
         if value is None:
             continue

@@ -15,6 +15,7 @@ import hashlib
 import re
 from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from types import MappingProxyType
@@ -22,6 +23,7 @@ from types import MappingProxyType
 import pyarrow as pa
 
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.text.normalize import normalize_for_match
 
 #: Raised when the columns of the documents table change. Tables made with
@@ -146,8 +148,27 @@ _TABLE_KEY_MAX = 40
 _NOT_KEY_CHARS = re.compile(r"[^a-z0-9]+")
 
 
+#: The dates searches may take a range of, besides ``effective``: the last
+#: columns of both tables. A table made before them gets them in place, at
+#: the end; until then a row is read without them (as no date).
+DATE_FIELDS: tuple[pa.Field, ...] = (
+    pa.field("created", TIMESTAMP, nullable=True),
+    pa.field("modified", TIMESTAMP, nullable=True),
+)
+DATE_COLUMN_NAMES: tuple[str, ...] = tuple(field.name for field in DATE_FIELDS)
+
+
 def table_schema() -> pa.Schema:
-    """``DOCUMENTS_SCHEMA`` with the derived columns."""
+    """``DOCUMENTS_SCHEMA`` with the derived columns, then the dates."""
+    schema = table_schema_before_dates()
+    for date in DATE_FIELDS:
+        schema = schema.append(date)
+    return schema
+
+
+def table_schema_before_dates() -> pa.Schema:
+    """The documents table as made before the dates: the one older shape
+    that is taken as it is and given them."""
     schema = DOCUMENTS_SCHEMA
     for name, derived in DERIVED_COLUMNS.items():
         schema = schema.append(pa.field(name, derived.type, nullable=True))
@@ -236,12 +257,20 @@ def chunks_schema(dimension: int) -> pa.Schema:
     The filter columns are taken from the documents schema, so a filter
     means the same on both tables.
     """
+    schema = chunks_schema_before_dates(dimension)
+    for date in DATE_FIELDS:
+        schema = schema.append(date)
+    return schema
+
+
+def chunks_schema_before_dates(dimension: int) -> pa.Schema:
+    """A chunks table made with the key column, before the dates: one of
+    the two older shapes given the missing columns in place."""
     return chunks_schema_without_key(dimension).append(CHUNK_KEY_FIELD)
 
 
 def chunks_schema_without_key(dimension: int) -> pa.Schema:
-    """The schema of a chunks table made before the key column: the only
-    older shape that is taken as it is and given the column."""
+    """A chunks table made before the key column: the other older shape."""
     if isinstance(dimension, bool) or not isinstance(dimension, int) or dimension < 1:
         raise ValueError("dimension must be an integer of 1 or more")
     return pa.schema(
@@ -309,3 +338,42 @@ def cache_schema(dimension: int, metadata: bytes) -> pa.Schema:
         ],
         metadata={CACHE_METADATA_KEY: metadata},
     )
+
+
+# -- the shapes of a table ----------------------------------------------------------
+
+
+def _columns(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
+    # Names, types and order; nullability is not compared.
+    return [(field.name, field.type) for field in schema]
+
+
+def table_shape(
+    found: pa.Schema, current: pa.Schema, older: Sequence[pa.Schema]
+) -> TableShape:
+    """``current`` when ``found`` has the columns of ``current``, ``older``
+    when it has those of one of the known older shapes, ``other`` else."""
+    columns = _columns(found)
+    if columns == _columns(current):
+        return "current"
+    if any(columns == _columns(shape) for shape in older):
+        return "older"
+    return "other"
+
+
+def missing_fields(found: pa.Schema, current: pa.Schema) -> pa.Schema:
+    """The columns an older shape lacks: those after its own, at the end."""
+    return pa.schema(list(current)[len(found) :])
+
+
+def chunk_shapes_before(dimension: int) -> tuple[pa.Schema, ...]:
+    """The older shapes of a chunks table that are brought up to date."""
+    return (chunks_schema_without_key(dimension), chunks_schema_before_dates(dimension))
+
+
+def chunk_table_shape(found: pa.Schema, dimension: int) -> TableShape:
+    return table_shape(found, chunks_schema(dimension), chunk_shapes_before(dimension))
+
+
+def document_table_shape(found: pa.Schema) -> TableShape:
+    return table_shape(found, table_schema(), (table_schema_before_dates(),))

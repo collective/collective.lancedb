@@ -41,8 +41,8 @@ from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.errors import WriteStopped
-from collective.lancedb.backend.interfaces import ChunkTableShape
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
 from collective.lancedb.backend.predicate import predicate_matches
@@ -81,8 +81,10 @@ from collective.lancedb.backend.schema import CACHE_METADATA_KEY
 from collective.lancedb.backend.schema import CHUNK_KEY_FIELD
 from collective.lancedb.backend.schema import INDEX_PLAN
 from collective.lancedb.backend.schema import cache_schema
+from collective.lancedb.backend.schema import chunk_table_shape
 from collective.lancedb.backend.schema import chunks_schema
-from collective.lancedb.backend.schema import chunks_schema_without_key
+from collective.lancedb.backend.schema import document_table_shape
+from collective.lancedb.backend.schema import missing_fields
 from collective.lancedb.backend.schema import table_schema
 from collective.lancedb.backend.vector_index import VectorIndexState
 from collective.lancedb.security.current import CurrentVersions
@@ -94,16 +96,21 @@ from collective.lancedb.text.ast import Term
 from collective.lancedb.text.ast import TextQuery
 from collective.lancedb.text.fulltext import FullTextResult
 
+_chunk_table_shape = chunk_table_shape
 
-def _chunk_table_shape(schema: pa.Schema, dimension: int) -> ChunkTableShape:
-    # Names, types and order, as the embedded backend compares them.
-    found = [(field.name, field.type) for field in schema]
-    if found == [(field.name, field.type) for field in chunks_schema(dimension)]:
-        return "current"
-    without = chunks_schema_without_key(dimension)
-    if found == [(field.name, field.type) for field in without]:
-        return "older"
-    return "other"
+
+def _in_schema(row: Row, schema: pa.Schema) -> Row:
+    """The row with the columns the table has only, as LanceDB writes it."""
+    names = set(schema.names)
+    return {key: value for key, value in row.items() if key in names}
+
+
+def _add_missing(state: _Table, current: pa.Schema) -> None:
+    added = missing_fields(state.schema, current)
+    for added_field in added:
+        state.schema = state.schema.append(added_field)
+    state.rows = [{**row, **dict.fromkeys(added.names)} for row in state.rows]
+    state.version += 1
 
 
 @dataclass
@@ -190,8 +197,30 @@ class FakeBackend:
             existing = self._tables.get(table)
             if existing is None:
                 self._tables[table] = _Table(schema=table_schema())
-            elif not existing.schema.equals(table_schema()):
+            elif document_table_shape(existing.schema) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
+
+    def document_table_shape(self, table: TableName) -> TableShape:
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                return "missing"
+            return document_table_shape(existing.schema)
+
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        self._writable()
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the dates of {table} were not added")
+        with self._lock:
+            state = self._table(table)
+            if document_table_shape(state.schema) == "older":
+                _add_missing(state, table_schema())
+            return document_table_shape(state.schema)
 
     def list_tables(self) -> list[TableName]:
         return sorted(self._tables)
@@ -211,7 +240,9 @@ class FakeBackend:
             uids = [item.uid for item in batch.items()]
             plan = plan_batch(batch, state.by_uid(uids))
             if plan.repaired:
-                state.rows.extend(dict(row) for row in plan.repaired)
+                state.rows.extend(
+                    _in_schema(row, state.schema) for row in plan.repaired
+                )
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.repaired)
@@ -231,7 +262,7 @@ class FakeBackend:
             if plan.rows:
                 written = {row["uid"] for row in plan.rows}
                 state.rows = [row for row in state.rows if row["uid"] not in written]
-                state.rows.extend(dict(row) for row in plan.rows)
+                state.rows.extend(_in_schema(row, state.schema) for row in plan.rows)
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.rows)
@@ -394,7 +425,7 @@ class FakeBackend:
                 raise SchemaMismatch(f"table {table} has other columns")
             return False
 
-    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
+    def chunk_table_shape(self, table: TableName, dimension: int) -> TableShape:
         require_dimension(dimension)
         with self._lock:
             existing = self._tables.get(table)
@@ -408,7 +439,7 @@ class FakeBackend:
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkTableShape:
+    ) -> TableShape:
         self._writable()
         require_dimension(dimension)
         if may_continue is not None and not may_continue():
@@ -416,9 +447,7 @@ class FakeBackend:
         with self._lock:
             state = self._table(table)
             if _chunk_table_shape(state.schema, dimension) == "older":
-                state.schema = state.schema.append(CHUNK_KEY_FIELD)
-                state.rows = [{**row, CHUNK_KEY_FIELD.name: None} for row in state.rows]
-                state.version += 1
+                _add_missing(state, chunks_schema(dimension))
             return _chunk_table_shape(state.schema, dimension)
 
     def chunk_vectors(

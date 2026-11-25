@@ -81,6 +81,11 @@ class DocumentRecord:
     #: written before the columns existed.
     body_version: int | None = None
     body_contract: int | None = None
+    #: When the document was made and last changed, as the catalog's
+    #: indexes read them (UTC); None when it has none, and on rows written
+    #: before the columns existed.
+    created: datetime | None = None
+    modified: datetime | None = None
 
     def __post_init__(self) -> None:
         _require_item(self.site_id, self.uid, self.generation)
@@ -243,6 +248,9 @@ class ChunkRow:
     #: (``vector.reuse``); None when it is not known. Written with the
     #: vector, always: a row's key says what its vector is.
     embedding_key: str | None = None
+    #: Copied from the document row the chunks were made from.
+    created: datetime | None = None
+    modified: datetime | None = None
 
     def __post_init__(self) -> None:
         if not self.uid:

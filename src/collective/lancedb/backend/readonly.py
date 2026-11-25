@@ -19,8 +19,8 @@ from typing import Any
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import ReadOnlyError
-from collective.lancedb.backend.interfaces import ChunkTableShape
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.backend.records import BatchResult
 from collective.lancedb.backend.records import CacheWrite
 from collective.lancedb.backend.records import ChunkSet
@@ -116,13 +116,21 @@ class ReadOnlyBackend(EmbeddedBackend):
     def build_vector_index(self, table: TableName) -> str:
         raise ReadOnlyError("a reader does not make indexes")
 
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        raise ReadOnlyError("a reader does not change tables")
+
     def add_chunk_columns(
         self,
         table: TableName,
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkTableShape:
+    ) -> TableShape:
         raise ReadOnlyError("a reader does not change tables")
 
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:

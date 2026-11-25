@@ -51,18 +51,21 @@ def make_table(world: World, schema: pa.Schema) -> None:  # noqa: F811
 
 
 def drop_key_column(world: World) -> None:  # noqa: F811
-    """Take the column away again, keeping the rows: the table as the older
-    version left it."""
+    """Take the key column (and the dates after it) away again, keeping
+    the rows: the table as the version before the key left it."""
     backend: Any = world.backend
+    gone = [KEY, "created", "modified"]
     if hasattr(backend, "uri"):
         import lancedb
 
-        lancedb.connect(str(backend.uri)).open_table(world.chunks).drop_columns([KEY])
+        lancedb.connect(str(backend.uri)).open_table(world.chunks).drop_columns(gone)
         backend.refresh(world.chunks)
     else:
         state = backend._table(world.chunks)
         state.schema = chunks_schema_without_key(DIMENSION)
-        state.rows = [{k: v for k, v in row.items() if k != KEY} for row in state.rows]
+        state.rows = [
+            {k: v for k, v in row.items() if k not in gone} for row in state.rows
+        ]
     new_process(world)
 
 

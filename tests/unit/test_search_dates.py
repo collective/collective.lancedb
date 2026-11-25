@@ -139,7 +139,7 @@ def test_ranges_are_not_given_to_the_documents_table() -> None:
         predicate_matches(predicate, {})
 
 
-@pytest.mark.parametrize("column", ["expires", "created", "effective IS NULL OR 1"])
+@pytest.mark.parametrize("column", ["expires", "title", "effective IS NULL OR 1"])
 def test_a_range_is_only_on_a_known_column(column: str) -> None:
     with pytest.raises(ValueError):
         DateRange(column, at(10, 0), None)

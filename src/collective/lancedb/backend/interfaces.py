@@ -52,8 +52,8 @@ if TYPE_CHECKING:
 #: The name of a table. Only ``backend.schema`` builds one.
 TableName = NewType("TableName", str)
 
-#: What ``chunk_table_shape`` finds.
-ChunkTableShape = Literal["current", "older", "other", "missing"]
+#: What ``chunk_table_shape`` and ``document_table_shape`` find.
+TableShape = Literal["current", "older", "other", "missing"]
 
 
 @runtime_checkable
@@ -298,7 +298,7 @@ class LanceBackend(Protocol):
         at most ``limit`` rows (stopped by the backend)."""
         ...
 
-    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
+    def chunk_table_shape(self, table: TableName, dimension: int) -> TableShape:
         """Whether the chunks table has every column of this version
         (``current``), has the older shape without the key column
         (``older``), has another shape
@@ -313,12 +313,30 @@ class LanceBackend(Protocol):
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkTableShape:
-        """Give an ``older`` chunks table the key column, empty, in one
-        commit; returns the shape found afterwards. A table of another
-        shape is left alone. ``may_continue`` is asked before each try (a
-        commit conflict is tried again): when it says no, nothing more is
-        begun and ``WriteStopped`` is raised."""
+    ) -> TableShape:
+        """Give an ``older`` chunks table the columns it lacks (the key, the
+        dates), empty, in one commit; returns the shape found afterwards.
+        A table of another shape is left alone. ``may_continue`` is asked
+        before each try (a commit conflict is tried again): when it says
+        no, nothing more is begun and ``WriteStopped`` is raised."""
+        ...
+
+    def document_table_shape(self, table: TableName) -> TableShape:
+        """Whether the documents table has every column of this version
+        (``current``), has the shape before the dates (``older``), has
+        another shape (``other``) or does not exist (``missing``)."""
+        ...
+
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        """Give an ``older`` documents table the dates, empty, in one commit;
+        returns the shape found afterwards. Another shape is left alone.
+        ``may_continue`` is asked before each try; when it says no, nothing
+        more is begun and ``WriteStopped`` is raised."""
         ...
 
     def chunk_vectors(

@@ -88,6 +88,8 @@ def chunk_row(site_id: str, row: ChunkRow) -> Row:
         "chunk_total": row.chunk_total,
         # A table without the column drops it (``CHUNK_KEY_FIELD``).
         "embedding_key": row.embedding_key,
+        "created": row.created,
+        "modified": row.modified,
     }
 
 
