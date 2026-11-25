@@ -32,6 +32,7 @@ from typing import Protocol
 from ZODB.POSException import ConflictError
 
 from collective.lancedb import reasons
+from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import WriteStopped
 from collective.lancedb.backend.interfaces import LanceBackend
 from collective.lancedb.backend.interfaces import TableName
@@ -334,9 +335,15 @@ def run_tick(
         # Vectors of two models are never mixed in one table: nothing is
         # embedded until the table is rebuilt.
         return _report(unavailable=reasons.MODEL_MISMATCH)
-    keyed = _key_column(
-        context, backend, context.contract.dimension, lease_ok, keepalive
-    )
+    try:
+        keyed = _key_column(
+            context, backend, context.contract.dimension, lease_ok, keepalive
+        )
+    except SchemaMismatch as exc:
+        # Not raised: the tick runs in the transaction that also records
+        # the documents table's columns, which must not be lost with it.
+        # The work stays pending, and the next tick looks at the table again.
+        return _report(unavailable=reasons.reason_for_error(exc))
     if keyed is None:
         # The lease was lost: nothing is begun; another writer looks again.
         return _report()
@@ -902,9 +909,10 @@ def _key_column(
     adding is kept alive like an embedding, and every try of it first asks
     whether the writer may go on.
 
-    The key only saves embedding: a table that cannot be given the column
-    is written as before, without keys. A table of another shape is left
-    to the checks that were there before (``ensure_chunks_table``).
+    The key only saves embedding: a table of the older shape that cannot
+    be given the columns is written as before, without keys. A table of
+    another shape raises ``SchemaMismatch``, before anything is embedded or
+    written, and is not remembered: it is looked at again in every tick.
     """
     with _key_columns_lock:
         found = _key_columns.get(backend, {}).get(context.chunks)
@@ -943,15 +951,15 @@ def _key_column(
                 return False
             if not may_continue():
                 return None
-    keyed = shape == "current"
-    if not keyed:
+    if shape != "current":
         logger.warning(
             "site %s: the chunks table has a shape this version does not "
-            "give the key column; vectors are not used again",
+            "write; nothing is embedded until it is rebuilt",
             context.site_id,
         )
-    _note_key_column(backend, context.chunks, keyed)
-    return keyed
+        raise SchemaMismatch(f"table {context.chunks} has other columns")
+    _note_key_column(backend, context.chunks, True)
+    return True
 
 
 def _previous_vectors(

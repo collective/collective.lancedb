@@ -1,5 +1,6 @@
 """The tick gives a chunks table of the older shape its key column; when it
-cannot, it writes as before, unless the lease was lost."""
+cannot, it writes as before, unless the lease was lost. A table of another
+shape is not written."""
 
 from __future__ import annotations
 
@@ -234,22 +235,30 @@ def test_a_conflict_while_adding_the_column_is_raised(
         world.tick()
 
 
-# -- other shapes keep the checks they had ------------------------------------------
+# -- other shapes are refused before anything is embedded -------------------------
 
 
 def wrong_key() -> pa.Schema:
     return chunks_schema_without_key(DIMENSION).append(pa.field(KEY, pa.int64()))
 
 
+def assert_refused(world: World, report: Any) -> None:  # noqa: F811
+    assert report.unavailable == "lance_unavailable"
+    assert world.embedded_texts() == []
+    assert world.backend.replaces == []
+
+
 def test_an_unknown_shape_is_refused_when_vector_search_starts(world: World) -> None:  # noqa: F811
     make_table(world, wrong_key())
     keyed(world).write(world.doc("a", 1, body=words("a", 2)), tell=False)
-    with pytest.raises(SchemaMismatch):
-        world.tick()
+    assert_refused(world, world.tick())
     assert world.state.state == "absent"
+    assert shape(world) == "other"
+    with pytest.raises(SchemaMismatch):
+        world.backend.ensure_chunks_table(world.chunks, DIMENSION)
 
 
-def test_an_unknown_shape_later_is_written_without_keys(
+def test_an_unknown_shape_later_is_refused(
     world: World,  # noqa: F811
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -272,11 +281,11 @@ def test_an_unknown_shape_later_is_written_without_keys(
     assert shape(world) == "other"
     with caplog.at_level(logging.WARNING, logger="collective.lancedb.vector.vectorize"):
         world.write(world.doc("a", 2, body=body))
-        report = world.tick()
-    assert report.reused == 0
-    assert world.embedded_texts() == texts_of(world, body)
-    assert [row[KEY] for row in rows(world, "a")] == [None, None]
-    assert "does not give the key column" in caplog.text
+        assert_refused(world, world.tick())
+        assert_refused(world, world.tick())
+    assert "a" in world.state.pending
+    assert world.state.state == "ready"
+    assert "a shape this version does not write" in caplog.text
 
 
 # -- the lease between the tries of adding the column -----------------------------

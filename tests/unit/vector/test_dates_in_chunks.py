@@ -11,6 +11,7 @@ from datetime import UTC
 from datetime import datetime
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from collective.lancedb.backend.errors import BackendError
@@ -25,6 +26,7 @@ from .test_key_column_tick import make_table
 from .test_key_column_tick import new_process
 from .test_key_column_tick import shape
 from .test_reuse_vectors import rows
+from .test_reuse_vectors import texts_of
 from .test_reuse_vectors import words
 
 CREATED = datetime(2026, 3, 1, 9, 30, tzinfo=UTC)
@@ -177,3 +179,77 @@ def test_a_missing_table_is_not_said_complete(
         with contextlib.suppress(Exception):
             world.tick()
     assert complete_lines(caplog) == []
+
+
+# -- a table of another shape is refused, an older one that fails goes on ---------
+
+
+def drop_columns(world: World, names: list[str]) -> None:  # noqa: F811
+    """Take ``names`` away from the chunks table, keeping its rows."""
+    backend: Any = world.backend
+    if hasattr(backend, "uri"):
+        import lancedb
+
+        lancedb.connect(str(backend.uri)).open_table(world.chunks).drop_columns(names)
+        backend.refresh(world.chunks)
+    else:
+        state = backend._table(world.chunks)
+        state.schema = pa.schema([f for f in state.schema if f.name not in names])
+        state.rows = [
+            {k: v for k, v in row.items() if k not in names} for row in state.rows
+        ]
+    new_process(world)
+
+
+def schema_of(world: World) -> Any:  # noqa: F811
+    backend: Any = world.backend
+    if hasattr(backend, "uri"):
+        import lancedb
+
+        return lancedb.connect(str(backend.uri)).open_table(world.chunks).schema
+    return backend._table(world.chunks).schema
+
+
+def test_a_ready_table_with_one_date_only_is_refused_and_the_work_stays(
+    world: World,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    body = words("a", 2)
+    keyed(world).ready(world.doc("a", 1, body=body))
+    drop_columns(world, ["modified"])
+    assert shape(world) == "other"
+    before = schema_of(world)
+    world.write(dated(world, "a", 2, body=body))
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        for _ in range(2):
+            # Refused every time, not only the first: nothing is remembered.
+            report = world.tick()
+            assert report.unavailable == "lance_unavailable"
+    assert world.embedded_texts() == []
+    assert world.backend.replaces == []
+    assert "a" in world.state.pending
+    assert world.state.state == "ready"
+    assert schema_of(world) == before
+    assert "a shape this version does not write" in caplog.text
+    assert complete_lines(caplog) == []
+
+
+def test_an_older_table_that_cannot_be_given_the_columns_is_written(
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = words("a", 2)
+    keyed(world).ready(world.doc("a", 1, body=body))
+    drop_columns(world, ["embedding_key", "created", "modified"])
+    assert shape(world) == "older"
+
+    def refuse(*args: Any, **kw: Any) -> Any:
+        raise BackendError("the commit failed")
+
+    monkeypatch.setattr(world.backend, "add_chunk_columns", refuse)
+    world.write(dated(world, "a", 2, body=body))
+    report = world.tick()
+    assert report.unavailable is None
+    assert world.embedded_texts() == texts_of(world, body)
+    assert "a" not in world.state.pending
+    assert world.generations() == {"a": world.doc("a", 2).generation}
