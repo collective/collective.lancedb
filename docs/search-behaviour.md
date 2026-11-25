@@ -47,8 +47,8 @@ never does.
   once the worker has written it, and in other processes once they have
   picked up the new version (see [zeo.md](zeo.md)). A worker with nothing
   to do waits longer between looks, doubling the wait from 1 second up to
-  10 seconds, so the first save after a quiet time is picked up within 0
-  to 10 seconds and written a fraction of a second later. With vector
+  10 seconds, so its wait before it looks again is at most 10 seconds;
+  how long the writing takes then depends on the work and the load. With vector
   search on, the worker has one thread: while it embeds a long document,
   the keyword writes of other saves wait (see
   [vector.md](vector.md#turning-it-on)).

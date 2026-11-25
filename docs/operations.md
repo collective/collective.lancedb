@@ -647,11 +647,12 @@ process in that run, not a promise for a site with other documents,
 models or searches.
 
 Under a memory limit (a container or a cgroup), the writer's usage as the
-limit counts it climbs near the limit: it includes the page cache and the
-Lance files mapped into the process, which the kernel takes back when it
-needs the memory. A reading close to the limit is not a fault by itself;
-watch the anonymous memory (`anon` in the cgroup's `memory.stat`, or the
-resident size without its file pages) for growth.
+limit counts it can climb near the limit: it includes file pages, among
+them those of the Lance files the process maps, much of which the kernel
+can take back when it needs the memory. A reading close to the limit is
+not a fault by itself. Watch the anonymous memory (`anon` in the cgroup's
+`memory.stat`) for growth, and the cgroup's `memory.events` (`high`,
+`max`, `oom`) for the limit being hit.
 
 ### Fragments
 
