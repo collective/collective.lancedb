@@ -185,10 +185,12 @@ date:
    that is not known.
 
 Steps 2 to 4 overlap: the vectors are embedded while the build runs, so
-`vector.pending` grows during step 2. Read the three as one stretch. The
-work of the model over it is what `vector.cache.missed` (counted since the
-writer started, in step 1) reached by the end of step 4, together with the
-texts of a site without a cache; not what step 4 alone adds.
+`vector.pending` grows during step 2. Read the three as one stretch: look
+at the cache's state and at how its counts grow over the whole stretch,
+not over step 4 alone. `vector.cache.missed` counts the texts a lookup did
+not find in the cache; it is not the whole work of the model, nor its
+time (while the cache is `checking`, texts it holds are embedded by the
+model too, and documents are also embedded whole for other reasons).
 
 The warning goes away when the build ends, before the retries of step 3
 are written: **the warning gone does not mean that the rows are up to

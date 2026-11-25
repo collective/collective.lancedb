@@ -773,10 +773,11 @@ the chunks whose text did not change, once their rows have the key; see
 To spare the site that work, make a cache from a copy of the site
 as it is now and import it first. The first cache embeds every text on
 the other machine; keep its output directory, and the next build there
-embeds only the texts that changed. Texts changed or added after the copy was taken
-are not in the cache: they are embedded by the model and counted in
-`vector.cache.missed`, which keeps growing while they are written. Make
-the cache just before the step to keep them few.
+embeds only the texts that changed. A chunk whose text is in no
+document of the copy is not in the cache: it is embedded by the model
+and counted in `vector.cache.missed`, which keeps growing while such
+texts are written; that is not a fault. Make the cache just before the
+step to keep them few.
 
 ### Size, and removing a cache
 
