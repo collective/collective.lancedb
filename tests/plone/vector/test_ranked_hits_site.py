@@ -279,3 +279,36 @@ def test_backend_error_of_the_authorization_is_a_reason_as_before(
     with pytest.raises(SearchUnavailable) as refused:
         searching.search("search", "vector")
     assert refused.value.reason == reasons.LANCE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+@pytest.mark.parametrize("error", ["runtime", "filter", "too_many", "backend"])
+def test_an_authorization_error_is_never_answered_by_keywords(
+    searching: Searching, monkeypatch: pytest.MonkeyPatch, mode: str, error: str
+) -> None:
+    # Unlike the search page, the service answers in the mode asked for,
+    # or not at all: the same errors that make the page answer by
+    # keywords are raised or refused here.
+    from collective.lancedb.backend.errors import BackendUnavailable
+    from collective.lancedb.security import authorizer
+    from collective.lancedb.security.authorizer import InvalidFilter
+    from collective.lancedb.security.authorizer import TooManyCandidates
+
+    raised = {
+        "runtime": RuntimeError("x"),
+        "filter": InvalidFilter("x"),
+        "too_many": TooManyCandidates("x"),
+        "backend": BackendUnavailable("x"),
+    }[error]
+    site = searching.site
+    site.backend.script_matches(site.documents, [searching.uids["index"]])
+
+    def broken(*args: Any, **kw: Any) -> Any:
+        raise raised
+
+    monkeypatch.setattr(authorizer, "restricted_search", broken)
+    expected: type[Exception] = (
+        SearchUnavailable if error == "backend" else type(raised)
+    )
+    with pytest.raises(expected):
+        searching.search("search index", mode)

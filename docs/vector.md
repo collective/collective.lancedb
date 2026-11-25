@@ -303,6 +303,14 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   search by hybrid search (`vector.site_search_answered`, empty results
   included) and how many times it fell back to keywords, by reason
   (`vector.site_search_fallbacks`), for all its sites together.
+- An unexpected failure part way through the ranking (for example while
+  the candidates are authorized) gives the keyword results too: the log
+  says `site search answered by keywords` with the type of the error, and
+  `vector.site_search_fallbacks` counts it under `lance_error`. The
+  catalog still applies its own conditions and permissions to them. A
+  conflict is retried as before, and a body version that cannot be read
+  still refuses the search. `@lancedb-search` is not changed: it answers
+  in the mode asked for or not at all.
 - Each process that answers the search page loads the model at its first
   hybrid search (from local files only), and that search waits for it.
 - Plone 6.0 and 6.1 have no `[vector]`: the page keeps the keyword
@@ -472,7 +480,7 @@ is never loaded by the page):
 | `pending`, `failed` | Documents waiting to be embedded; documents set aside after failures. Counts only, apart from the keyword queue. |
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
-| `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search or of the authorization) counts in neither. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
+| `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search) or by it (a conflict, a body version that cannot be read) counts in neither; an unexpected exception that escapes the ranking (one it has no reason of its own for) counts under `lance_error`. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
 | `truncated_docs` | The documents whose chunks are cut at 256 chunks now, or `null` until the vectors are built again on a site built before the count was kept. See [Documents cut at the chunk limit](#documents-cut-at-the-chunk-limit). |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
 | `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table when the worker found it (a table changes only while the writer is stopped), the `fingerprint` hash of the model, `used` (hits whose vector was handed to the worker's round; a document the round had no time left for is counted too), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |

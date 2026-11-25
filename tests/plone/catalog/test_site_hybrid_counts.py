@@ -62,12 +62,12 @@ def test_the_explanation_api_counts_too(world: World) -> None:
     assert site_search_counts() == (1, {})
 
 
-def test_a_refused_authorization_counts_nothing(
+def test_a_failed_authorization_is_counted_as_a_lance_error(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(*args: Any, **kw: Any) -> Any:
         raise RuntimeError("the catalog failed")
 
     monkeypatch.setattr(restricted, "requery", broken)
-    assert world.search() == []
-    assert site_search_counts() == (0, {})
+    assert world.search() == ["kw", "mid"]
+    assert site_search_counts() == (0, {reasons.LANCE_ERROR: 1})

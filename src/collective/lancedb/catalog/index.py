@@ -50,6 +50,7 @@ from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
 from collective.lancedb.security.acl import index_predicate
 from collective.lancedb.security.acl import read_tokens
+from collective.lancedb.security.current import VersionsUnreadable
 from collective.lancedb.security.current import current_versions
 from collective.lancedb.text.fulltext import FullTextResult
 from collective.lancedb.text.syntax import parse_catalog_text
@@ -182,16 +183,29 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
             from collective.lancedb.vector.service import count_site_search
             from collective.lancedb.vector.service import site_ranked_hits
 
-            ranked, fallback = site_ranked_hits(
-                handle,
-                _zcatalog(catalog),
-                portal_of(catalog),
-                request,
-                parsed.node,
-                acl,  # type: ignore[arg-type]
-                result,
-                current,
-            )
+            try:
+                ranked, fallback = site_ranked_hits(
+                    handle,
+                    _zcatalog(catalog),
+                    portal_of(catalog),
+                    request,
+                    parsed.node,
+                    acl,  # type: ignore[arg-type]
+                    result,
+                    current,
+                )
+            except (ConflictError, VersionsUnreadable):
+                # A retry, or a body that cannot be checked: never answered.
+                raise
+            except Exception as exc:
+                # Only the ranking is given up: the keyword answer above is
+                # whole and checked, and the catalog that asked still
+                # applies its own conditions and authorization to it. The
+                # type only: a message may carry paths or text.
+                logger.warning(
+                    "site search answered by keywords (%s)", type(exc).__name__
+                )
+                ranked, fallback = None, reasons.LANCE_ERROR
             count_site_search(fallback)
             if ranked is not None:
                 first = tuple(hit.uid for hit in ranked.hits)
