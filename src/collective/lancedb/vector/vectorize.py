@@ -873,11 +873,11 @@ def _key_column(
         found = _key_columns.get(backend, {}).get(context.chunks)
     if found is not None:
         return found
-    shape = backend.chunk_key_shape(context.chunks, dimension)
+    shape = backend.chunk_table_shape(context.chunks, dimension)
     if shape == "missing":
         # ``ensure_chunks_table`` makes it with the column.
         return True
-    if shape == "unkeyed":
+    if shape == "older":
         if not lease_ok():
             return None
         with keepalive() as keep:
@@ -886,7 +886,7 @@ def _key_column(
                 return keep.may_continue() and lease_ok()
 
             try:
-                shape = backend.add_chunk_key_column(
+                shape = backend.add_chunk_columns(
                     context.chunks, dimension, may_continue=may_continue
                 )
             except WriteStopped:
@@ -906,7 +906,7 @@ def _key_column(
                 return False
             if not may_continue():
                 return None
-    keyed = shape == "keyed"
+    keyed = shape == "current"
     if not keyed:
         logger.warning(
             "site %s: the chunks table has a shape this version does not "

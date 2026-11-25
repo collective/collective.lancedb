@@ -51,7 +51,7 @@ from collective.lancedb.backend.errors import BackendUnavailable
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.errors import WriteStopped
-from collective.lancedb.backend.interfaces import ChunkKeyShape
+from collective.lancedb.backend.interfaces import ChunkTableShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import compile_chunk_predicate
@@ -219,12 +219,12 @@ def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
     return [(field.name, field.type) for field in schema]
 
 
-def _chunk_key_shape(schema: pa.Schema, dimension: int) -> ChunkKeyShape:
+def _chunk_table_shape(schema: pa.Schema, dimension: int) -> ChunkTableShape:
     found = _shape(schema)
     if found == _shape(chunks_schema(dimension)):
-        return "keyed"
+        return "current"
     if found == _shape(chunks_schema_without_key(dimension)):
-        return "unkeyed"
+        return "older"
     return "other"
 
 
@@ -847,7 +847,7 @@ class EmbeddedBackend:
                         f"cannot create table {table} ({type(exc).__name__})"
                     ) from exc
             handle = self._writer(table)
-            if _chunk_key_shape(handle.schema, dimension) == "other":
+            if _chunk_table_shape(handle.schema, dimension) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             for spec in CHUNKS_INDEX_PLAN:
                 self._ensure_index(handle, spec)
@@ -1163,22 +1163,22 @@ class EmbeddedBackend:
         where = f"site_id = {quote_literal(site_id)} AND is_deleted = false"
         return int(self._read(table, lambda handle: handle.count_rows(where)))
 
-    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
         require_dimension(dimension)
         try:
             # The latest version: another process may have changed it.
             handle = self._open(table)
         except TableMissing:
             return "missing"
-        return _chunk_key_shape(handle.schema, dimension)
+        return _chunk_table_shape(handle.schema, dimension)
 
-    def add_chunk_key_column(
+    def add_chunk_columns(
         self,
         table: TableName,
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkKeyShape:
+    ) -> ChunkTableShape:
         require_dimension(dimension)
         with self._write_lock:
 
@@ -1190,7 +1190,7 @@ class EmbeddedBackend:
                 # Looked at again before each try: a conflict may have been
                 # another writer adding the same column.
                 handle = self._writer(table)
-                if _chunk_key_shape(handle.schema, dimension) == "unkeyed":
+                if _chunk_table_shape(handle.schema, dimension) == "older":
                     handle.add_columns(pa.schema([CHUNK_KEY_FIELD]))
 
             try:
@@ -1202,7 +1202,7 @@ class EmbeddedBackend:
                     f"cannot add the key column to {table} ({type(exc).__name__})"
                 ) from exc
             self._swap(table)
-            return _chunk_key_shape(self._writer(table).schema, dimension)
+            return _chunk_table_shape(self._writer(table).schema, dimension)
 
     def chunk_vectors(
         self, table: TableName, uids: Sequence[str], *, limit: int

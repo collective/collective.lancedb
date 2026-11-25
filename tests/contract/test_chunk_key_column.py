@@ -119,15 +119,15 @@ def test_the_key_is_the_last_column_of_a_new_table() -> None:
 
 def test_a_new_table_has_the_key_column(harness: Any) -> None:
     table = chunks_table_name(harness.site_id)
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "missing"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "missing"
     harness.backend.ensure_chunks_table(table, DIMENSION)
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "keyed"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "current"
 
 
 def test_a_table_of_the_older_shape_is_taken_by_ensure(harness: Any) -> None:
     table = make_table(harness, chunks_schema_without_key(DIMENSION))
     assert harness.backend.ensure_chunks_table(table, DIMENSION) is False
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "unkeyed"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "older"
 
 
 @pytest.mark.parametrize(
@@ -144,11 +144,11 @@ def test_a_table_of_the_older_shape_is_taken_by_ensure(harness: Any) -> None:
 )
 def test_other_shapes_are_still_refused(harness: Any, schema: pa.Schema) -> None:
     table = make_table(harness, schema)
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "other"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "other"
     with pytest.raises(SchemaMismatch):
         harness.backend.ensure_chunks_table(table, DIMENSION)
     # Not given the column either.
-    assert harness.backend.add_chunk_key_column(table, DIMENSION) == "other"
+    assert harness.backend.add_chunk_columns(table, DIMENSION) == "other"
 
 
 # -- adding the column ---------------------------------------------------------------
@@ -165,8 +165,8 @@ def test_the_column_is_added_in_place(harness: Any) -> None:
     before = answers(harness.backend, harness, table)
     reader = harness.reader()
     assert answers(reader, harness, table) == before
-    assert harness.backend.add_chunk_key_column(table, DIMENSION) == "keyed"
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "keyed"
+    assert harness.backend.add_chunk_columns(table, DIMENSION) == "current"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "current"
     # The rows stay, without a key; searches answer the same, also for a
     # reader that had the table open before and after its refresh.
     assert [key for _, key, _ in stored(harness, table, "u1")] == [None, None]
@@ -175,15 +175,15 @@ def test_the_column_is_added_in_place(harness: Any) -> None:
     reader.refresh(table)
     assert answers(reader, harness, table) == before
     # Once there, adding it again changes nothing.
-    assert harness.backend.add_chunk_key_column(table, DIMENSION) == "keyed"
+    assert harness.backend.add_chunk_columns(table, DIMENSION) == "current"
     assert harness.backend.ensure_chunks_table(table, DIMENSION) is False
 
 
 def test_a_reader_does_not_add_the_column(harness: Any) -> None:
     table = make_table(harness, chunks_schema_without_key(DIMENSION))
     with pytest.raises(ReadOnlyError):
-        harness.reader().add_chunk_key_column(table, DIMENSION)
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "unkeyed"
+        harness.reader().add_chunk_columns(table, DIMENSION)
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "older"
 
 
 def test_keys_are_dropped_by_a_table_without_the_column(harness: Any) -> None:
@@ -193,7 +193,7 @@ def test_keys_are_dropped_by_a_table_without_the_column(harness: Any) -> None:
         table, harness.table, [chunk_set(harness, "u1", 1, [X, Y], ["k0", "k1"])]
     )
     assert result.rows_written == 2
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "unkeyed"
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "older"
     assert [key for _, key, _ in stored(harness, table, "u1")] == [None, None]
     assert harness.backend.chunk_vectors(table, ["u1"], limit=10) == {}
 
@@ -276,13 +276,9 @@ def test_the_column_is_not_added_once_the_writer_may_not_go_on(harness: Any) -> 
 
     table = make_table(harness, chunks_schema_without_key(DIMENSION))
     with pytest.raises(WriteStopped):
-        harness.backend.add_chunk_key_column(
-            table, DIMENSION, may_continue=lambda: False
-        )
-    assert harness.backend.chunk_key_shape(table, DIMENSION) == "unkeyed"
+        harness.backend.add_chunk_columns(table, DIMENSION, may_continue=lambda: False)
+    assert harness.backend.chunk_table_shape(table, DIMENSION) == "older"
     assert (
-        harness.backend.add_chunk_key_column(
-            table, DIMENSION, may_continue=lambda: True
-        )
-        == "keyed"
+        harness.backend.add_chunk_columns(table, DIMENSION, may_continue=lambda: True)
+        == "current"
     )

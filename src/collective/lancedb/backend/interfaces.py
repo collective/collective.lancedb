@@ -52,8 +52,8 @@ if TYPE_CHECKING:
 #: The name of a table. Only ``backend.schema`` builds one.
 TableName = NewType("TableName", str)
 
-#: What ``chunk_key_shape`` finds.
-ChunkKeyShape = Literal["keyed", "unkeyed", "other", "missing"]
+#: What ``chunk_table_shape`` finds.
+ChunkTableShape = Literal["current", "older", "other", "missing"]
 
 
 @runtime_checkable
@@ -298,22 +298,23 @@ class LanceBackend(Protocol):
         at most ``limit`` rows (stopped by the backend)."""
         ...
 
-    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
-        """Whether the chunks table has the key column (``keyed``), has the
-        one older shape without it (``unkeyed``), has another shape
+    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
+        """Whether the chunks table has every column of this version
+        (``current``), has the older shape without the key column
+        (``older``), has another shape
         (``other``: another dimension, or columns unknown here), or does
         not exist (``missing``). The whole schema is compared with the one
         expected for ``dimension``."""
         ...
 
-    def add_chunk_key_column(
+    def add_chunk_columns(
         self,
         table: TableName,
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkKeyShape:
-        """Give an ``unkeyed`` chunks table the key column, empty, in one
+    ) -> ChunkTableShape:
+        """Give an ``older`` chunks table the key column, empty, in one
         commit; returns the shape found afterwards. A table of another
         shape is left alone. ``may_continue`` is asked before each try (a
         commit conflict is tried again): when it says no, nothing more is

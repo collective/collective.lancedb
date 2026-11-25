@@ -67,7 +67,7 @@ def drop_key_column(world: World) -> None:  # noqa: F811
 
 
 def shape(world: World) -> str:  # noqa: F811
-    found: str = world.backend.chunk_key_shape(world.chunks, DIMENSION)
+    found: str = world.backend.chunk_table_shape(world.chunks, DIMENSION)
     return found
 
 
@@ -78,10 +78,10 @@ def test_a_table_left_by_the_older_version_gets_the_column(world: World) -> None
     body = words("a", 2)
     keyed(world).ready(world.doc("a", 1, body=body))
     drop_key_column(world)
-    assert shape(world) == "unkeyed"
+    assert shape(world) == "older"
     world.write(world.doc("a", 2, body=body))
     world.tick()
-    assert shape(world) == "keyed"
+    assert shape(world) == "current"
     # The rows had no key: embedded once, now with keys.
     assert world.embedded_texts() == texts_of(world, body)
     assert all(row[KEY] for row in rows(world, "a"))
@@ -94,7 +94,7 @@ def test_an_older_table_found_when_vector_search_starts(world: World) -> None:  
     # The record says absent, the table is there (a record taken back).
     make_table(world, chunks_schema_without_key(DIMENSION))
     keyed(world).ready(world.doc("a", 1, body=words("a", 2)))
-    assert shape(world) == "keyed"
+    assert shape(world) == "current"
     assert all(row[KEY] for row in rows(world, "a"))
 
 
@@ -114,7 +114,7 @@ def fail_adding(
             then()
         raise BackendError("the commit failed")
 
-    monkeypatch.setattr(world.backend, "add_chunk_key_column", refuse)
+    monkeypatch.setattr(world.backend, "add_chunk_columns", refuse)
     return calls
 
 
@@ -151,7 +151,7 @@ def test_when_the_column_cannot_be_added_the_tick_writes_as_before(
     new_process(world)
     world.write(world.doc("a", 4, body=body))
     world.run()
-    assert shape(world) == "keyed"
+    assert shape(world) == "current"
 
 
 @pytest.mark.parametrize("absent", [True, False])
@@ -198,14 +198,14 @@ def test_a_lease_lost_after_adding_the_column_stops_the_tick(
     body = words("a", 2)
     keyed(world).ready(world.doc("a", 1, body=body))
     drop_key_column(world)
-    original = world.backend.add_chunk_key_column
+    original = world.backend.add_chunk_columns
 
     def add_then_lose(*args: Any, **kw: Any) -> Any:
         found = original(*args, **kw)
         world.lease = False
         return found
 
-    monkeypatch.setattr(world.backend, "add_chunk_key_column", add_then_lose)
+    monkeypatch.setattr(world.backend, "add_chunk_columns", add_then_lose)
     world.write(world.doc("a", 2, body=body))
     world.tick()
     assert world.embedded_texts() == []
@@ -224,7 +224,7 @@ def test_a_conflict_while_adding_the_column_is_raised(
     def conflict(*args: Any, **kw: Any) -> Any:
         raise ConflictError()
 
-    monkeypatch.setattr(world.backend, "add_chunk_key_column", conflict)
+    monkeypatch.setattr(world.backend, "add_chunk_columns", conflict)
     world.write(world.doc("a", 2, body=body))
     with pytest.raises(ConflictError):
         world.tick()
@@ -328,7 +328,7 @@ def test_a_conflict_then_a_lost_lease_stops_before_trying_again(
     conflicts = Conflicts(world, monkeypatch, lose)
     world.tick()
     assert conflicts.calls == 1
-    assert shape(world) == "unkeyed"
+    assert shape(world) == "older"
     assert world.embedded_texts() == []
     assert world.backend.replaces == []
     assert "a" in world.state.pending
@@ -346,7 +346,7 @@ def test_a_conflict_then_a_stopped_keepalive_stops_before_trying_again(
     conflicts = Conflicts(world, monkeypatch, stop)
     world.tick()
     assert conflicts.calls == 1
-    assert shape(world) == "unkeyed"
+    assert shape(world) == "older"
     assert world.embedded_texts() == []
     assert world.backend.replaces == []
     assert "a" in world.state.pending
@@ -360,6 +360,6 @@ def test_a_conflict_with_the_lease_kept_adds_the_column_on_the_next_try(
     conflicts = Conflicts(world, monkeypatch, lambda: None)
     world.tick()
     assert conflicts.calls == 2
-    assert shape(world) == "keyed"
+    assert shape(world) == "current"
     assert world.embedded_texts() == texts_of(world, body)
     assert all(row[KEY] for row in rows(world, "a"))

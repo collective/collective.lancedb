@@ -41,7 +41,7 @@ from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.errors import WriteStopped
-from collective.lancedb.backend.interfaces import ChunkKeyShape
+from collective.lancedb.backend.interfaces import ChunkTableShape
 from collective.lancedb.backend.interfaces import TableName
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
@@ -95,14 +95,14 @@ from collective.lancedb.text.ast import TextQuery
 from collective.lancedb.text.fulltext import FullTextResult
 
 
-def _chunk_key_shape(schema: pa.Schema, dimension: int) -> ChunkKeyShape:
+def _chunk_table_shape(schema: pa.Schema, dimension: int) -> ChunkTableShape:
     # Names, types and order, as the embedded backend compares them.
     found = [(field.name, field.type) for field in schema]
     if found == [(field.name, field.type) for field in chunks_schema(dimension)]:
-        return "keyed"
+        return "current"
     without = chunks_schema_without_key(dimension)
     if found == [(field.name, field.type) for field in without]:
-        return "unkeyed"
+        return "older"
     return "other"
 
 
@@ -390,36 +390,36 @@ class FakeBackend:
             if existing is None:
                 self._tables[table] = _Table(schema=schema)
                 return True
-            if _chunk_key_shape(existing.schema, dimension) == "other":
+            if _chunk_table_shape(existing.schema, dimension) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             return False
 
-    def chunk_key_shape(self, table: TableName, dimension: int) -> ChunkKeyShape:
+    def chunk_table_shape(self, table: TableName, dimension: int) -> ChunkTableShape:
         require_dimension(dimension)
         with self._lock:
             existing = self._tables.get(table)
             if existing is None:
                 return "missing"
-            return _chunk_key_shape(existing.schema, dimension)
+            return _chunk_table_shape(existing.schema, dimension)
 
-    def add_chunk_key_column(
+    def add_chunk_columns(
         self,
         table: TableName,
         dimension: int,
         *,
         may_continue: Callable[[], bool] | None = None,
-    ) -> ChunkKeyShape:
+    ) -> ChunkTableShape:
         self._writable()
         require_dimension(dimension)
         if may_continue is not None and not may_continue():
             raise WriteStopped(f"the column of {table} was not added")
         with self._lock:
             state = self._table(table)
-            if _chunk_key_shape(state.schema, dimension) == "unkeyed":
+            if _chunk_table_shape(state.schema, dimension) == "older":
                 state.schema = state.schema.append(CHUNK_KEY_FIELD)
                 state.rows = [{**row, CHUNK_KEY_FIELD.name: None} for row in state.rows]
                 state.version += 1
-            return _chunk_key_shape(state.schema, dimension)
+            return _chunk_table_shape(state.schema, dimension)
 
     def chunk_vectors(
         self, table: TableName, uids: Sequence[str], *, limit: int

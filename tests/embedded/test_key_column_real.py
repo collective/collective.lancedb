@@ -30,14 +30,14 @@ def test_the_column_is_added_beside_the_approximate_index(
     raw.drop_columns([CHUNK_KEY_FIELD.name])
     backend = table.backend
     backend.refresh(CHUNKS)
-    assert backend.chunk_key_shape(CHUNKS, DIM) == "unkeyed"
+    assert backend.chunk_table_shape(CHUNKS, DIM) == "older"
     assert backend.build_vector_index(CHUNKS) == "created"
     raw.checkout_latest()
     indexes = sorted(index.name for index in raw.list_indices())
     assert "vector_idx" in indexes
     query = table.query()
     before = backend.search_vector(CHUNKS, EVERYTHING, query, limit=20).hits
-    assert backend.add_chunk_key_column(CHUNKS, DIM) == "keyed"
+    assert backend.add_chunk_columns(CHUNKS, DIM) == "current"
     raw.checkout_latest()
     assert sorted(index.name for index in raw.list_indices()) == indexes
     assert raw.count_rows(f"{CHUNK_KEY_FIELD.name} IS NULL") == raw.count_rows()
