@@ -255,6 +255,15 @@ give it twice with `min:max`
 (`effective.query=2026-11-23T10:15&effective.query=2026-11-23T10:15&effective.range=min:max`):
 LanceDB then keeps that minute (and the chunks without a date).
 
+Only the dates (and the roles of the user) narrow the chunks in LanceDB.
+The other conditions, `path` and the catalog filters such as
+`portal_type`, are applied by the catalog after the nearest chunks were
+read. A search in a small part of the site, such as a folder with few
+documents, may therefore find few documents by meaning alone, or none:
+the nearest chunks of the whole site are mostly elsewhere. The keyword
+side is not affected: it still finds every keyword match inside the
+conditions.
+
 On the search page the dates are read by `DateTime`, as in Plone's own
 search: an ISO 8601 value without a time zone (`2010-06-16`,
 `2010-06-16T00:00`) is UTC, as in the REST arguments, but a date written
@@ -958,7 +967,14 @@ downloads it; other readers load it on first use. While it loads, the
 search page answers by keywords (`embedding_unavailable` in
 `vector.site_search_fallbacks`); a search that comes before the load
 starts may load it in its request. After switching the search page to
-hybrid, restart the readers to have the model loaded at start-up. Its
+hybrid, restart the readers to have the model loaded at start-up. A site
+that uses vector or hybrid search through `@lancedb-search` only, with
+the search page on `keyword`, has no such load: each reader loads the
+model with its first vector or hybrid search, and that search waits for
+it. To have it loaded before people search, send one small vector or
+hybrid search to each reader after it starts, to that process directly
+rather than through the load balancer, and check on the status page of
+the same process that `vector.engine_state` is `loaded`. Its
 size and the time an embedding takes were not measured for this version:
 allow memory for the model in each such process and measure it in your
 deployment. Choose
