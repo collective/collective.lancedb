@@ -230,17 +230,20 @@ index is a date index of whole minutes (Plone's), and only for a range
 the condition alone.
 
 The range narrows the candidates; it does not make room for more of them.
-A search reads at most 909 chunks (three rounds of three chunks for each
-of the 101 documents it ranks), and chunks without a date are kept by
-the range. When many of those are nearer to the query than the documents
-of the range, some of these can still be missed, and the result says
-`truncated: true`. A match (`effective.query` without `effective.range`)
-is not narrowed in LanceDB at all: documents of that date that are not
-among the nearest chunks are missed the same way. The catalog still
-decides the answer, so no result outside the condition is shown. To
-narrow by one date, give it twice with `min:max`
+A search takes at most 909 chunks as candidates (up to three rounds of
+303, three for each of the 101 documents it ranks; one document may take
+many of them), and chunks without a date are kept by the range. When
+many of those are nearer to the query than the documents of the range,
+some of these can still be missed. A match (`effective.query` without
+`effective.range`) is not narrowed in LanceDB at all: documents of that
+date that are not among the nearest chunks are missed the same way. The
+catalog still decides the answer, so no result outside the condition is
+shown. `truncated` is true when the candidates ran out of budget before
+enough documents were found while more chunks were left; it is not a
+proof that nothing was missed when it is false. To narrow by one date,
+give it twice with `min:max`
 (`effective.query=2026-11-23T10:15&effective.query=2026-11-23T10:15&effective.range=min:max`):
-LanceDB then looks within that minute.
+LanceDB then keeps that minute (and the chunks without a date).
 
 On the search page the dates are read by `DateTime`, as in Plone's own
 search: an ISO 8601 value without a time zone (`2010-06-16`,
