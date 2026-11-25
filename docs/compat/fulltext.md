@@ -15,6 +15,9 @@ CI image. The run used `probes/f_fulltext.py` at git blob
 <commit>:<path>` gives the blob of a file in a commit; blobs survive a
 rebase, commit ids do not). The raw result (package versions and relative
 paths only) is `raw/f-fulltext-lancedb-0.41.0+pylance-14.0.2.json`.
+The same probe passed with pylance 14.0.3 (2026-11-25,
+`raw/f-fulltext-lancedb-0.41.0+pylance-14.0.3.json`, see
+[version-spike.md](version-spike.md#later-pairs)).
 
 ## Environment
 

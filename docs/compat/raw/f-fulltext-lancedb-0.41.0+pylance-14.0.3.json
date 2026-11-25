@@ -1,0 +1,543 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.3"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "f-fulltext",
+  "results": {
+    "P1": {
+      "leaves": [
+        {
+          "expected": [
+            "j1",
+            "j2"
+          ],
+          "found": [
+            "j1",
+            "j2"
+          ],
+          "leaf": "\u5929\u6c17",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "j1",
+            "j3"
+          ],
+          "found": [
+            "j1",
+            "j3"
+          ],
+          "leaf": "\u6771\u4eac",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "j1"
+          ],
+          "found": [
+            "j1"
+          ],
+          "leaf": "\u90fd",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "e1",
+            "e2"
+          ],
+          "found": [
+            "e1",
+            "e2"
+          ],
+          "leaf": "plone",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "e1"
+          ],
+          "found": [
+            "e1"
+          ],
+          "leaf": "tokyo",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "e3",
+            "f1"
+          ],
+          "found": [
+            "e3",
+            "f1"
+          ],
+          "leaf": "abc",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "f2"
+          ],
+          "found": [
+            "f2"
+          ],
+          "leaf": "windows",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "f2"
+          ],
+          "found": [
+            "f2"
+          ],
+          "leaf": "2026",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "s1",
+            "s2"
+          ],
+          "found": [
+            "s1",
+            "s2"
+          ],
+          "leaf": "strasse",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "c1"
+          ],
+          "found": [
+            "c1"
+          ],
+          "leaf": "cafe",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "c1"
+          ],
+          "found": [
+            "c1"
+          ],
+          "leaf": "caf\u00e9",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [],
+          "found": [],
+          "leaf": "conf",
+          "pass": true,
+          "phrase": false,
+          "tokens": 1
+        },
+        {
+          "expected": [
+            "e1"
+          ],
+          "found": [
+            "e1"
+          ],
+          "leaf": "conference in",
+          "pass": true,
+          "phrase": true,
+          "tokens": 2
+        },
+        {
+          "expected": [
+            "j3"
+          ],
+          "found": [
+            "j3"
+          ],
+          "leaf": "\u6771\u4eac\u30bf\u30ef\u30fc",
+          "pass": true,
+          "phrase": false,
+          "tokens": 2
+        },
+        {
+          "expected": [
+            "p1"
+          ],
+          "found": [
+            "p1"
+          ],
+          "leaf": "alpha beta",
+          "pass": true,
+          "phrase": true,
+          "tokens": 2
+        }
+      ],
+      "pass": true
+    },
+    "P2": {
+      "expected": [
+        "p1"
+      ],
+      "found": [
+        "p1"
+      ],
+      "pass": true
+    },
+    "P3": {
+      "pass": true,
+      "words": [
+        {
+          "expected": [
+            "t1",
+            "t2",
+            "t5"
+          ],
+          "found": [
+            "t1",
+            "t2",
+            "t5"
+          ],
+          "pass": true,
+          "word": "\u4eac\u90fd"
+        },
+        {
+          "expected": [
+            "t1",
+            "t4"
+          ],
+          "found": [
+            "t1",
+            "t4"
+          ],
+          "pass": true,
+          "word": "\u6771\u4eac"
+        },
+        {
+          "expected": [
+            "t3",
+            "t5"
+          ],
+          "found": [
+            "t3",
+            "t5"
+          ],
+          "pass": true,
+          "word": "\u5927\u962a"
+        },
+        {
+          "expected": [
+            "t1"
+          ],
+          "found": [
+            "t1"
+          ],
+          "pass": true,
+          "word": "\u90fd\u5e81"
+        }
+      ]
+    },
+    "P4": {
+      "examples_missing": [],
+      "examples_not_intersection": [],
+      "leaves": 300,
+      "leaves_crossing_space_or_symbol": 139,
+      "pass": true,
+      "rows": 2000,
+      "violations_missing_substring_rows": 0,
+      "violations_not_an_intersection": 0
+    },
+    "P5": {
+      "leaves": [
+        {
+          "leaf": "\u5929\u6c17",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "\u5929\u6c17"
+          ]
+        },
+        {
+          "leaf": "\u6771\u4eac",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "\u6771\u4eac"
+          ]
+        },
+        {
+          "leaf": "\u90fd",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "\u90fd"
+          ]
+        },
+        {
+          "leaf": "plone",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "plone"
+          ]
+        },
+        {
+          "leaf": "tokyo",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "tokyo"
+          ]
+        },
+        {
+          "leaf": "abc",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "abc"
+          ]
+        },
+        {
+          "leaf": "windows",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "windows"
+          ]
+        },
+        {
+          "leaf": "2026",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "2026"
+          ]
+        },
+        {
+          "leaf": "strasse",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "strasse"
+          ]
+        },
+        {
+          "leaf": "cafe",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "cafe"
+          ]
+        },
+        {
+          "leaf": "caf\u00e9",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "cafe"
+          ]
+        },
+        {
+          "leaf": "conf",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "conf"
+          ]
+        },
+        {
+          "leaf": "conference in",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "conference",
+            "in"
+          ]
+        },
+        {
+          "leaf": "\u6771\u4eac\u30bf\u30ef\u30fc",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "\u6771\u4eac",
+            "\u30bf\u30ef\u30fc"
+          ]
+        },
+        {
+          "leaf": "alpha beta",
+          "pass": true,
+          "same_tokens_on_every_icu_column": true,
+          "tokens": [
+            "alpha",
+            "beta"
+          ]
+        }
+      ],
+      "pass": true
+    },
+    "P6": {
+      "columns": [
+        "uid",
+        "_score"
+      ],
+      "expected": 1234,
+      "extra": 0,
+      "limit": 5001,
+      "missing": 0,
+      "pass": true,
+      "returned": 1234
+    },
+    "P7": {
+      "order_default": [
+        "A",
+        "C",
+        "B"
+      ],
+      "order_reversed": [
+        "B",
+        "C",
+        "A"
+      ],
+      "pass": true
+    },
+    "P8": {
+      "checks": [
+        {
+          "check": "icu word in an added row",
+          "expected": [
+            "n1"
+          ],
+          "found": [
+            "n1"
+          ],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "icu word after an update",
+          "expected": [
+            "u0"
+          ],
+          "found": [
+            "u0"
+          ],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "icu word before an update",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "icu word of a tombstone",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "icu word of a tombstone, no filter",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "phrase in an added row",
+          "expected": [
+            "n1"
+          ],
+          "found": [
+            "n1"
+          ],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "phrase before an update",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "bigram MUST, added and updated",
+          "expected": [
+            "n1",
+            "u0"
+          ],
+          "found": [
+            "n1",
+            "u0"
+          ],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "bigram MUST before an update",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        },
+        {
+          "check": "bigram MUST of a tombstone",
+          "expected": [],
+          "found": [],
+          "has_score": true,
+          "pass": true
+        }
+      ],
+      "pass": true,
+      "unindexed_rows_per_index": {
+        "body_icu_idx": 3,
+        "description_icu_idx": 3,
+        "description_ng_idx": 3,
+        "title_icu_idx": 3,
+        "title_ng_idx": 3
+      },
+      "unindexed_rows_present": true
+    }
+  },
+  "summary": {
+    "P1": true,
+    "P2": true,
+    "P3": true,
+    "P4": true,
+    "P5": true,
+    "P6": true,
+    "P7": true,
+    "P8": true
+  }
+}

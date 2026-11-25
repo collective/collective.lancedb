@@ -4,6 +4,7 @@
 #
 #   uv run --project probes --group pair-0.41 python probes/<probe>.py
 #   uv run --project probes --group pair-0.40 python probes/<probe>.py
+#   uv run --project probes --group pair-0.41-14.0.3 python probes/<probe>.py
 
 [project]
 name = "collective-lancedb-probes"
@@ -14,10 +15,14 @@ dependencies = []
 [dependency-groups]
 "pair-0.41" = ["lancedb==0.41.0", "pylance==14.0.2"]
 "pair-0.40" = ["lancedb==0.40.0", "pylance==13.0.0"]
+# A later patch of pylance with the same lancedb.
+"pair-0.41-14.0.3" = ["lancedb==0.41.0", "pylance==14.0.3"]
 
 [tool.uv]
 package = false
 exclude-newer = "10 days"
 required-version = ">=0.13.7"
 environments = ["sys_platform == 'linux'"]
-conflicts = [[{ group = "pair-0.41" }, { group = "pair-0.40" }]]
+conflicts = [
+    [{ group = "pair-0.41" }, { group = "pair-0.40" }, { group = "pair-0.41-14.0.3" }],
+]

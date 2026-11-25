@@ -2,11 +2,13 @@ version = 1
 revision = 5
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
-    "python_full_version >= '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41'",
-    "python_full_version < '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41'",
-    "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41'",
-    "python_full_version < '3.12' and sys_platform == 'linux' and extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41'",
-    "sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41'",
+    "python_full_version >= '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "python_full_version < '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "python_full_version >= '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra != 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "python_full_version < '3.12' and sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra != 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "python_full_version >= '3.12' and sys_platform == 'linux' and extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41' and extra != 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "python_full_version < '3.12' and sys_platform == 'linux' and extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41' and extra != 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
+    "sys_platform == 'linux' and extra != 'group-25-collective-lancedb-probes-pair-0-40' and extra != 'group-25-collective-lancedb-probes-pair-0-41' and extra != 'group-25-collective-lancedb-probes-pair-0-41-14-0-3'",
 ]
 supported-markers = [
     "sys_platform == 'linux'",
@@ -14,6 +16,7 @@ supported-markers = [
 conflicts = [[
     { package = "collective-lancedb-probes", group = "pair-0-40" },
     { package = "collective-lancedb-probes", group = "pair-0-41" },
+    { package = "collective-lancedb-probes", group = "pair-0-41-14-0-3" },
 ]]
 
 [options]
@@ -43,6 +46,10 @@ pair-0-41 = [
     { name = "lancedb", version = "0.41.0", source = { registry = "https://pypi.org/simple" } },
     { name = "pylance", version = "14.0.2", source = { registry = "https://pypi.org/simple" } },
 ]
+pair-0-41-14-0-3 = [
+    { name = "lancedb", version = "0.41.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "pylance", version = "14.0.3", source = { registry = "https://pypi.org/simple" } },
+]
 
 [package.metadata]
 
@@ -54,6 +61,10 @@ pair-0-40 = [
 pair-0-41 = [
     { name = "lancedb", specifier = "==0.41.0" },
     { name = "pylance", specifier = "==14.0.2" },
+]
+pair-0-41-14-0-3 = [
+    { name = "lancedb", specifier = "==0.41.0" },
+    { name = "pylance", specifier = "==14.0.3" },
 ]
 
 [[package]]
@@ -149,8 +160,8 @@ resolution-markers = [
 dependencies = [
     { name = "deprecation" },
     { name = "lance-namespace", version = "0.11.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
     { name = "overrides", marker = "python_full_version < '3.12'" },
     { name = "packaging" },
     { name = "pyarrow" },
@@ -173,8 +184,8 @@ resolution-markers = [
 dependencies = [
     { name = "deprecation" },
     { name = "lance-namespace", version = "0.13.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
     { name = "overrides", marker = "python_full_version < '3.12'" },
     { name = "packaging" },
     { name = "pyarrow" },
@@ -394,8 +405,8 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "lance-namespace", version = "0.11.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-40') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
     { name = "pyarrow" },
 ]
 wheels = [
@@ -415,8 +426,8 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "lance-namespace", version = "0.13.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
     { name = "pyarrow" },
 ]
 wheels = [
@@ -424,6 +435,27 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/16/83/549de52f97a36a5cbb226019b14fc929afb605a8c0741049cade001b1c0a/pylance-14.0.2-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8b3a913cb3ce88d7d5d55a4e771194ebb7574a7ececee4084a4e3e5439318d9f", size = 85324584, upload-time = "2026-10-29T05:44:56.132Z" },
     { url = "https://files.pythonhosted.org/packages/99/5b/7981a6be54c61c71b4e2303397382df699931432ef339e22bab2e94850ac/pylance-14.0.2-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:74dc23534a645ac52bfb754716f1f2c295b3f0e062d8e27fa6d9da10cb4a682d", size = 80918562, upload-time = "2026-10-29T05:34:20.046Z" },
     { url = "https://files.pythonhosted.org/packages/45/8e/16a52e7dc034a4b03d7fedcdf18de56efa4363bdac90e02a42b8990b88e5/pylance-14.0.2-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:01a571675ecf613f9988f8a6adc36fde00c1b1f8100c221ac602d122237e6ad6", size = 85324923, upload-time = "2026-10-29T05:34:30.511Z" },
+]
+
+[[package]]
+name = "pylance"
+version = "14.0.3"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.12' and sys_platform == 'linux'",
+    "python_full_version < '3.12' and sys_platform == 'linux'",
+]
+dependencies = [
+    { name = "lance-namespace", version = "0.13.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41') or (extra == 'group-25-collective-lancedb-probes-pair-0-40' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3') or (extra == 'group-25-collective-lancedb-probes-pair-0-41' and extra == 'group-25-collective-lancedb-probes-pair-0-41-14-0-3')" },
+    { name = "pyarrow" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/61/e8/9144845106aed0210ec0eff833a2154f0bc2b7b0386916d5efe0acd566e4/pylance-14.0.3-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:2557754ad9008105a666d4fab1041652bed400f7d8485cd8ec043b08c6273fa1", size = 80910738, upload-time = "2026-11-15T06:52:36.282Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/47/1fdf43ae978fb336f65f7e4ed1b3d878d07a0432d224156b4934251c4dcd/pylance-14.0.3-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:dd9c4457284532bfccf874f87d3024aee4c9afb2ed6f35a1e4d2a01942837b37", size = 85335706, upload-time = "2026-11-15T07:01:47.888Z" },
+    { url = "https://files.pythonhosted.org/packages/17/b6/da9ca6aee877b1a52ebcdd2b2de5ee1e60bea1ae5d2a98d59286a6a76cc0/pylance-14.0.3-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:4a3bb895705235d2ea930f50a085182d679857465df233bebce0756a4f814e69", size = 80934425, upload-time = "2026-11-15T06:51:38.956Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/09/b76892021cef4676ad5c5f30f4ac4658dd876acc73469633d7308483db88/pylance-14.0.3-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:5e243a163bcea26d5762e1d5325bb49a81afa80b259aad923ec58521461a370c", size = 85340490, upload-time = "2026-11-15T06:53:51.239Z" },
 ]
 
 [[package]]
