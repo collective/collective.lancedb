@@ -147,7 +147,10 @@ is expected, on a UTC server too: whether rows were written on a server
 in another time zone before is often not known. To bring the rows up to
 date:
 
-1. Upgrade the code in every process.
+1. Upgrade the code in every process. With vector search on, make a
+   cache from a copy of the site just before the upgrade and import it, to
+   spare the model (see
+   [vector.md](vector.md#before-a-step-that-embeds-every-document-again)).
 2. Press **Index every document again** and let it finish. Searches go on
    meanwhile with the rows and vectors there are; their dates stay as
    they were until a document is written again.
@@ -157,9 +160,9 @@ date:
    `outbox.build` is `null` (no build under way). The build ends before
    the documents it had to try again are written: they wait as ordinary
    jobs. So, after that and with few documents being edited, wait until
-   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is above zero, fix the
-   cause, press **Retry failed jobs** and wait again for both counts to be
-   0.
+   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is
+   above zero, fix the cause, press **Retry failed jobs** and wait again
+   for both counts to be 0.
 4. Only then look at the vectors. With vector search on, wait until
    `vector.state` is `ready` with `vector.pending` and `vector.failed` at
    0. Every document is embedded again (without a
@@ -169,7 +172,15 @@ date:
 5. Only then rely on ranges of `effective` in vector and hybrid search.
    Until the rows are written again, a row whose date is off can be left
    out by the range in LanceDB; keyword search and the catalog's own
-   answers are right meanwhile.
+   answers are right meanwhile. A site whose rows were all written on a
+   UTC server is not affected; the order above is still the safe one when
+   that is not known.
+
+Steps 2 to 4 overlap: the vectors are embedded while the build runs, so
+`vector.pending` grows during step 2. Read the three as one stretch. The
+work of the model over it is what `vector.cache.missed` (counted since the
+writer started, in step 1) reached by the end of step 4, together with the
+texts of a site without a cache; not what step 4 alone adds.
 
 The warning goes away when the build ends, before the retries of step 3
 are written: **the warning gone does not mean that the rows are up to
