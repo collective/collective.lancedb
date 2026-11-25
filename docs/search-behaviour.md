@@ -65,6 +65,9 @@ never does.
   one machine). A document whose text keeps failing stays out of the
   search until **Retry failed jobs** writes it (see
   [operations.md](operations.md)).
+- **After moving or renaming**: the document is written again, with a
+  new body version. Until the worker has written it, it may be found
+  neither at its old path nor at its new one; it is never found at both.
 - **After changing permissions or the workflow state**: these do not change
   the body version, so the document stays in the search. Who may see a
   document is checked twice, in LanceDB with the roles stored with the

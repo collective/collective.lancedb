@@ -383,6 +383,14 @@ file); a vector is taken only from a row of the same document with the
 same key. Searches are not changed by it: the new rows get the
 document's present permissions, dates and versions, as before.
 
+Adding, deleting, moving, renaming or reordering an item makes Plone
+(the subscriber `reindexOnModify` of plone.dexterity) index its folder
+again, and changes the folder's `modified`. This add-on takes that as a
+new text of the folder, so the folder is embedded again; its text being
+the same, the vectors of its chunks are used again and the model is not
+called (once its rows have the key, with a model whose revision is
+known: the first time after the upgrade, it is embedded).
+
 It does not help:
 
 - **for the first embedding after upgrading to a version with the key**:
