@@ -113,7 +113,7 @@ def test_upgrade_adds_the_search_page_setting(site: Site) -> None:
     assert steps
     setup.upgradeProfile("collective.lancedb:default")
     assert registry.records[key].value == "keyword"
-    assert setup.getLastVersionForProfile("collective.lancedb:default") == ("1001",)
+    assert setup.getLastVersionForProfile("collective.lancedb:default") == ("1002",)
 
 
 def test_upgrade_keeps_the_other_settings(site: Site) -> None:

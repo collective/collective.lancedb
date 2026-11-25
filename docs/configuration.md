@@ -15,6 +15,7 @@ runs.
 | `collective.lancedb.vector_enabled` | registry | on or off | off | the writer and every process that searches |
 | `collective.lancedb.vector_model` | registry | the id of an embedding model | `intfloat/multilingual-e5-small` | the same processes |
 | `collective.lancedb.site_search_mode` | registry | `keyword` or `hybrid` | `keyword` | every process that answers the search page |
+| `collective.lancedb.site_search_require_text` | registry | on or off | off | every process that answers the search page |
 | `FASTEMBED_CACHE_PATH` | environment | absolute local path | not set: a temporary directory | the writer and every process that answers vector or hybrid searches (read by the embedding library) |
 
 ## `COLLECTIVE_LANCEDB_ROLE`
@@ -87,6 +88,36 @@ full-text ranking otherwise (see [vector.md](vector.md), "The search
 page"). It applies to results sorted by relevance only; live search,
 collections and plone.restapi's `@search` and `@querystring-search` keep
 the full-text ranking (`@lancedb-search` has its own `mode`).
+
+## `collective.lancedb.site_search_require_text`
+
+Whether the site's search page (`@@search`) asks for words instead of
+searching when it is given none. Off: the page searches as Plone's does;
+without words it lists everything the form allows. On: when the search
+text is empty or only spaces **and** the visitor chose no filter, the
+page does not search; its count line says "Enter the words to search
+for." (translated where a translation exists), the count badge and
+Plone's "No results were found." under it are hidden.
+
+A filter chosen by the visitor is still searched without words, as
+before: a tag (the tag links of documents open the search page with the
+tag and no words), a location (`path`), some of the content types, a
+date after "ever", or another catalog index given in the address. The
+search form's own values are not a filter: every content type checked,
+"ever" in "New items since", the sort order and the paging. How a filter
+is told from the form's own values is
+[`has_visitor_filter`](vector.md#telling-a-filter-from-the-forms-own-values).
+
+Words of spaces only and empty words differ when a filter is given: with
+empty words the page lists what the filter finds; with spaces only, the
+spaces are passed to the search as Plone passes them, and nothing is
+found. A page or link of your own that sends a filter without words
+should send the words empty.
+
+The setting applies while the page is rendered only: code that calls the
+view's `results()` itself is answered as before. Live search and the
+REST searches are not changed. In a language without a translation of
+the sentence it is shown in English.
 
 ## `collective.lancedb.vector_model`
 
