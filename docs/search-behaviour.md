@@ -45,7 +45,13 @@ never does.
 - **After saving**: the text is written to LanceDB by the indexing worker
   after the transaction that saved it, not in it. A saved document is found
   once the worker has written it, and in other processes once they have
-  picked up the new version (see [zeo.md](zeo.md)).
+  picked up the new version (see [zeo.md](zeo.md)). A worker with nothing
+  to do waits longer between looks, doubling the wait from 1 second up to
+  10 seconds, so the first save after a quiet time is picked up within 0
+  to 10 seconds and written a fraction of a second later. With vector
+  search on, the worker has one thread: while it embeds a long document,
+  the keyword writes of other saves wait (see
+  [vector.md](vector.md#turning-it-on)).
 - **After editing the text**: the document is out of the search from the
   save until the worker has written its new text. Each save of a text gives
   the document a new body version in the same transaction, and a search
@@ -64,6 +70,8 @@ never does.
   text, and again in the catalog, which is up to date at once. A document
   that someone may no longer see is hidden immediately; a document that
   someone may now see is found once the worker has written its new roles.
+  So making a document private hides it at once, and publishing it waits
+  for the worker.
 
 ## How a document comes back
 

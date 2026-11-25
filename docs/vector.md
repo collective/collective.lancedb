@@ -106,7 +106,9 @@ See also [configuration.md](configuration.md).
 3. The indexing worker creates the site's chunks table
    (`chunks__<site key>`), records the model, and embeds every document,
    a few at a time: at most 8 documents or about 64 chunks per round, and
-   no new document after 5 seconds of a round.
+   no new document after 5 seconds of a round. The first document of a
+   round is embedded to its end whatever its size; the worker has one
+   thread, so other sites, upkeep and keyword writes wait meanwhile.
 4. Until every document has been seen once, vector and hybrid searches
    answer `chunks_not_built` (`503`). Keyword search is not affected.
 
