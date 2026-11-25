@@ -56,7 +56,8 @@ years as no date (Plone marks "no date" with such years).
 A date that cannot be read or is outside these years, `effective.range`
 without `effective.query`,
 `effective.range` given twice or without `min` or `max`, and more than two
-dates are refused with `400` (`invalid_request`).
+dates are refused with `400` (`invalid_request`); the same for `created`
+and `modified`.
 
 In every mode the range is a condition of the catalog. In `vector` and
 `hybrid` it also narrows the chunks LanceDB looks among, so that the

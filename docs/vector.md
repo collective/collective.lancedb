@@ -240,11 +240,12 @@ without the range of `created` and `modified`.
 
 The range narrows the candidates; it does not make room for more of them.
 A search takes at most 909 chunks as candidates (up to three rounds of
-303, three for each of the 101 documents it ranks; one document may take
-many of them), and chunks without a date are kept by the range. When
+303 candidates, three times the target of 101 documents; one document may
+take many of them), and chunks without a date are kept by the range. When
 many of those are nearer to the query than the documents of the range,
 some of these can still be missed. A match (`effective.query` without
-`effective.range`) is not narrowed in LanceDB at all: documents of that
+`effective.range`, and the same for `created` and `modified`) is not
+narrowed in LanceDB at all: documents of that
 date that are not among the nearest chunks are missed the same way. The
 catalog still decides the answer, so no result outside the condition is
 shown. `truncated` is true when the candidates ran out of budget before
@@ -260,7 +261,8 @@ search: an ISO 8601 value without a time zone (`2010-06-16`,
 with slashes (`2010/06/16`) is midnight in the server's time zone. For
 example,
 `@@search?SearchableText=...&effective.query:record:date=2010-06-16&effective.range:record=min`
-finds what was published from midnight UTC of that day on.
+finds what was published from midnight UTC of that day on; `created` and
+`modified` are read the same way.
 
 On a server whose time zone is not UTC, rows written before this version
 can carry dates off by the server's offset until they are written again:
@@ -785,8 +787,8 @@ the chunks whose text did not change, once their rows have the key; see
 To spare the site that work, make a cache from a copy of the site
 as it is now and import it first. The first cache embeds every text on
 the other machine; keep its output directory, and the next build there
-embeds only the texts that changed. A chunk whose text is in no
-document of the copy is not in the cache: it is embedded by the model
+embeds only the texts that changed. A chunk whose text is not
+found in the cache is embedded by the model
 and counted in `vector.cache.missed`, which keeps growing while such
 texts are written; that is not a fault. Make the cache just before the
 step to keep them few.
