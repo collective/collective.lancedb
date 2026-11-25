@@ -130,6 +130,14 @@ one (vector search turned on while its record says it was never on);
 **Build the vectors again** there makes a table without the column, which
 this version gives the column again after the next upgrade.
 
+To give every row its key before documents are edited, make a cache from
+a copy of the site just before the upgrade and import it (see
+[vector.md](vector.md#before-a-step-that-embeds-every-document-again)),
+then press **Index every document again** after the upgrade. Every
+document is embedded once, the cache answers for the texts it holds, and
+the keys are written; later edits use the vectors of their unchanged
+chunks.
+
 ### Dates of the rows read as the catalog reads them
 
 From this version the worker reads the publication dates of a document
