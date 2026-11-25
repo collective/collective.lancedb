@@ -180,15 +180,168 @@ def test_a_reindex_while_the_chunks_lack_the_columns_is_needed_again(
     (document,) = older.rows(older.documents)
     assert document["created"] is not None
     assert all(KEY not in row for row in older.rows(older.chunk_table))
-    # Started again, the writer adds the columns; the rows stay as they are.
+    # Started again, the writer adds the columns, with nothing saved: the
+    # rows written without them stay without dates and keys.
     refusing[0] = False
     older.restart()
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        older.save()
+        older.world.worker.tick()
         older.until_ready()
     assert older.shapes() == ("current", "current")
     assert "the chunks table has the key and date columns" in caplog.text
+    chunks = older.rows(older.chunk_table)
+    assert chunks and all(row[KEY] is None and row["created"] is None for row in chunks)
+    # Only Index every document again fills them.
     older.reindex()
     chunks = older.rows(older.chunk_table)
     assert chunks and all(row[KEY] and row["created"] is not None for row in chunks)
+
+
+def test_an_edit_waits_while_the_dates_cannot_be_added(
+    older: Older, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = older.world  # noqa: F811
+    backend = world.backend
+    original = backend.add_document_columns
+    refusing = [True]
+
+    def refuse(*args: Any, **kw: Any) -> Any:
+        if refusing[0]:
+            raise BackendError("the commit failed")
+        return original(*args, **kw)
+
+    monkeypatch.setattr(backend, "add_document_columns", refuse)
+    with caplog.at_level(logging.WARNING):
+        world.document("other", "Lighthouse visiting times")
+        world.drain()
+    assert "could not be added to the documents table" in caplog.text
+    assert older.shapes()[0] == "older"
+    transaction.begin()
+    assert manifest.writes_held(world.portal) == "columns"
+    # The edit is kept, not written; searches go on meanwhile.
+    assert world.search("Lighthouse") == []
+    assert world.search("Harbor") == ["page"]
+    refusing[0] = False
+    world.drain()
+    assert older.shapes()[0] == "current"
+    assert world.search("Lighthouse") == ["other"]
+
+
+def test_a_record_lost_after_the_columns_were_added_is_written_again(
+    older: Older, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ZODB.POSException import ConflictError
+
+    world = older.world  # noqa: F811
+    original = manifest.record_columns_migrated
+    conflicting = [True]
+
+    def record_then_conflict(site: Any) -> bool:
+        found = original(site)
+        if conflicting[0]:
+            # The worker aborts its transaction: the record goes with it.
+            raise ConflictError()
+        return found
+
+    monkeypatch.setattr(manifest, "record_columns_migrated", record_then_conflict)
+    world.worker.tick()
+    assert older.shapes()[0] == "current"
+    transaction.begin()
+    versions = manifest.read(world.portal).versions
+    assert versions is not None
+    assert versions.columns == manifest.PREVIOUS_COLUMNS_HASH
+    assert manifest.writes_held(world.portal) == "columns"
+    conflicting[0] = False
+    world.worker.tick()
+    transaction.begin()
+    versions = manifest.read(world.portal).versions
+    assert versions is not None
+    assert versions.columns == manifest.columns_hash()
+    assert manifest.writes_held(world.portal) is None
+    world.document("other", "Lighthouse visiting times")
+    world.drain()
+    assert world.search("Lighthouse") == ["other"]
+
+
+# -- a reader in another interpreter ------------------------------------------------
+
+# Another interpreter reads, as a reading Plone process does: its own
+# LanceDB handles, and the site's record as stored. ``previous`` makes its
+# code the version before the dates, which computes the previous hash.
+_READER = """
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from collective.lancedb.backend.readonly import ReadOnlyBackend
+from collective.lancedb.catalog import gate
+from collective.lancedb.maintenance import manifest
+
+uri, table, site_id, stored, code = sys.argv[1:6]
+record = manifest._decode(json.loads(stored))
+manifest.read = lambda site: record
+if code == "previous":
+    current = manifest.current_versions()
+    previous = replace(current, columns=manifest.PREVIOUS_COLUMNS_HASH)
+    manifest.current_versions = lambda: previous
+backend = ReadOnlyBackend(Path(uri))
+records = backend.read_records(table, site_id, limit=10)
+print(json.dumps({
+    "refused": gate.columns_differ(None),
+    "shape": backend.document_table_shape(table),
+    "created": sorted({r.created is not None for r in records}),
+}))
+"""
+
+
+def read_elsewhere(older: Older, code: str = "this") -> dict[str, Any]:
+    import json
+    import subprocess
+    import sys
+
+    transaction.begin()
+    portal = older.world.portal
+    stored = dict(manifest._annotations(portal)[manifest.MANIFEST_KEY])
+    for key in ("versions", "previous_versions"):
+        if stored.get(key) is not None:
+            stored[key] = dict(stored[key])
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _READER,
+            str(older.world.uri),
+            older.documents,
+            site_id_of(portal),
+            json.dumps(stored),
+            code,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    found: dict[str, Any] = json.loads(done.stdout.splitlines()[-1])
+    return found
+
+
+def test_a_reader_elsewhere_reads_the_older_table_then_the_new_one(
+    older: Older,
+) -> None:
+    before = {"refused": False, "shape": "older", "created": [False]}
+    assert read_elsewhere(older) == before
+    # A reader of the version before the dates reads its own table.
+    assert read_elsewhere(older, "previous") == before
+    older.world.worker.tick()
+    older.until_ready()
+    assert read_elsewhere(older) == {
+        "refused": False,
+        "shape": "current",
+        "created": [False],
+    }
+    # That reader refuses the record of this version.
+    assert read_elsewhere(older, "previous")["refused"] is True
+    older.reindex()
+    assert read_elsewhere(older)["created"] == [True]
