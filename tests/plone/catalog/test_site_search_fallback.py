@@ -166,12 +166,16 @@ def test_a_ranking_failing_half_way_leaves_nothing_of_the_vectors(
     calls = break_requery(monkeypatch, RuntimeError(MARK), after=1)
     with caplog.at_level(logging.WARNING):
         found = mixed.hybrid()
+        # One call authorized, the next one failed.
+        assert len(calls) == 2
+        # The explanation fails half way too, not at its first call.
+        calls.clear()
         explained = explain_site_search(
             mixed.portal,
             {"SearchableText": {"query": "search", "lancedb_mode": "hybrid"}}
             | mixed.conditions(),
         )
-    assert len(calls) >= 2
+        assert len(calls) == 2
     assert found == VISIBLE
     assert explained.mode == "keyword"
     assert explained.fallback_reason == reasons.LANCE_ERROR
