@@ -1,0 +1,2643 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.3"
+    },
+    "python": "3.13.5"
+  },
+  "iterations": 50,
+  "modes": {
+    "a_no_refresh": {
+      "detail": [
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-000",
+          "writers": [
+            {
+              "committed_version": 3,
+              "label": "w1",
+              "opened_version": 1
+            },
+            {
+              "committed_version": 2,
+              "label": "w2",
+              "opened_version": 1
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-001",
+          "writers": [
+            {
+              "committed_version": 4,
+              "label": "w1",
+              "opened_version": 3
+            },
+            {
+              "committed_version": 5,
+              "label": "w2",
+              "opened_version": 3
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-002",
+          "writers": [
+            {
+              "committed_version": 7,
+              "label": "w1",
+              "opened_version": 5
+            },
+            {
+              "committed_version": 6,
+              "label": "w2",
+              "opened_version": 5
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-003",
+          "writers": [
+            {
+              "committed_version": 9,
+              "label": "w1",
+              "opened_version": 7
+            },
+            {
+              "committed_version": 8,
+              "label": "w2",
+              "opened_version": 7
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-004",
+          "writers": [
+            {
+              "committed_version": 10,
+              "label": "w1",
+              "opened_version": 9
+            },
+            {
+              "committed_version": 11,
+              "label": "w2",
+              "opened_version": 9
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-005",
+          "writers": [
+            {
+              "committed_version": 13,
+              "label": "w1",
+              "opened_version": 11
+            },
+            {
+              "committed_version": 12,
+              "label": "w2",
+              "opened_version": 11
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-006",
+          "writers": [
+            {
+              "committed_version": 15,
+              "label": "w1",
+              "opened_version": 13
+            },
+            {
+              "committed_version": 14,
+              "label": "w2",
+              "opened_version": 13
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-007",
+          "writers": [
+            {
+              "committed_version": 16,
+              "label": "w1",
+              "opened_version": 15
+            },
+            {
+              "committed_version": 17,
+              "label": "w2",
+              "opened_version": 15
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-008",
+          "writers": [
+            {
+              "committed_version": 19,
+              "label": "w1",
+              "opened_version": 17
+            },
+            {
+              "committed_version": 18,
+              "label": "w2",
+              "opened_version": 17
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-009",
+          "writers": [
+            {
+              "committed_version": 21,
+              "label": "w1",
+              "opened_version": 19
+            },
+            {
+              "committed_version": 20,
+              "label": "w2",
+              "opened_version": 19
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-010",
+          "writers": [
+            {
+              "committed_version": 23,
+              "label": "w1",
+              "opened_version": 21
+            },
+            {
+              "committed_version": 22,
+              "label": "w2",
+              "opened_version": 21
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-011",
+          "writers": [
+            {
+              "committed_version": 25,
+              "label": "w1",
+              "opened_version": 23
+            },
+            {
+              "committed_version": 24,
+              "label": "w2",
+              "opened_version": 23
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-012",
+          "writers": [
+            {
+              "committed_version": 27,
+              "label": "w1",
+              "opened_version": 25
+            },
+            {
+              "committed_version": 26,
+              "label": "w2",
+              "opened_version": 25
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-013",
+          "writers": [
+            {
+              "committed_version": 29,
+              "label": "w1",
+              "opened_version": 27
+            },
+            {
+              "committed_version": 28,
+              "label": "w2",
+              "opened_version": 27
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-014",
+          "writers": [
+            {
+              "committed_version": 30,
+              "label": "w1",
+              "opened_version": 29
+            },
+            {
+              "committed_version": 31,
+              "label": "w2",
+              "opened_version": 29
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-015",
+          "writers": [
+            {
+              "committed_version": 32,
+              "label": "w1",
+              "opened_version": 31
+            },
+            {
+              "committed_version": 33,
+              "label": "w2",
+              "opened_version": 31
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-016",
+          "writers": [
+            {
+              "committed_version": 35,
+              "label": "w1",
+              "opened_version": 33
+            },
+            {
+              "committed_version": 34,
+              "label": "w2",
+              "opened_version": 33
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-017",
+          "writers": [
+            {
+              "committed_version": 37,
+              "label": "w1",
+              "opened_version": 35
+            },
+            {
+              "committed_version": 36,
+              "label": "w2",
+              "opened_version": 35
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-018",
+          "writers": [
+            {
+              "committed_version": 38,
+              "label": "w1",
+              "opened_version": 37
+            },
+            {
+              "committed_version": 39,
+              "label": "w2",
+              "opened_version": 37
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-019",
+          "writers": [
+            {
+              "committed_version": 40,
+              "label": "w1",
+              "opened_version": 39
+            },
+            {
+              "committed_version": 41,
+              "label": "w2",
+              "opened_version": 39
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-020",
+          "writers": [
+            {
+              "committed_version": 43,
+              "label": "w1",
+              "opened_version": 41
+            },
+            {
+              "committed_version": 42,
+              "label": "w2",
+              "opened_version": 41
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-021",
+          "writers": [
+            {
+              "committed_version": 45,
+              "label": "w1",
+              "opened_version": 43
+            },
+            {
+              "committed_version": 44,
+              "label": "w2",
+              "opened_version": 43
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-022",
+          "writers": [
+            {
+              "committed_version": 46,
+              "label": "w1",
+              "opened_version": 45
+            },
+            {
+              "committed_version": 47,
+              "label": "w2",
+              "opened_version": 45
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-023",
+          "writers": [
+            {
+              "committed_version": 48,
+              "label": "w1",
+              "opened_version": 47
+            },
+            {
+              "committed_version": 49,
+              "label": "w2",
+              "opened_version": 47
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-024",
+          "writers": [
+            {
+              "committed_version": 50,
+              "label": "w1",
+              "opened_version": 49
+            },
+            {
+              "committed_version": 51,
+              "label": "w2",
+              "opened_version": 49
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-025",
+          "writers": [
+            {
+              "committed_version": 53,
+              "label": "w1",
+              "opened_version": 51
+            },
+            {
+              "committed_version": 52,
+              "label": "w2",
+              "opened_version": 51
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-026",
+          "writers": [
+            {
+              "committed_version": 55,
+              "label": "w1",
+              "opened_version": 53
+            },
+            {
+              "committed_version": 54,
+              "label": "w2",
+              "opened_version": 53
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-027",
+          "writers": [
+            {
+              "committed_version": 56,
+              "label": "w1",
+              "opened_version": 55
+            },
+            {
+              "committed_version": 57,
+              "label": "w2",
+              "opened_version": 55
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-028",
+          "writers": [
+            {
+              "committed_version": 58,
+              "label": "w1",
+              "opened_version": 57
+            },
+            {
+              "committed_version": 59,
+              "label": "w2",
+              "opened_version": 57
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-029",
+          "writers": [
+            {
+              "committed_version": 60,
+              "label": "w1",
+              "opened_version": 59
+            },
+            {
+              "committed_version": 61,
+              "label": "w2",
+              "opened_version": 59
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-030",
+          "writers": [
+            {
+              "committed_version": 62,
+              "label": "w1",
+              "opened_version": 61
+            },
+            {
+              "committed_version": 63,
+              "label": "w2",
+              "opened_version": 61
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-031",
+          "writers": [
+            {
+              "committed_version": 64,
+              "label": "w1",
+              "opened_version": 63
+            },
+            {
+              "committed_version": 65,
+              "label": "w2",
+              "opened_version": 63
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-032",
+          "writers": [
+            {
+              "committed_version": 67,
+              "label": "w1",
+              "opened_version": 65
+            },
+            {
+              "committed_version": 66,
+              "label": "w2",
+              "opened_version": 65
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-033",
+          "writers": [
+            {
+              "committed_version": 68,
+              "label": "w1",
+              "opened_version": 67
+            },
+            {
+              "committed_version": 69,
+              "label": "w2",
+              "opened_version": 67
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-034",
+          "writers": [
+            {
+              "committed_version": 71,
+              "label": "w1",
+              "opened_version": 69
+            },
+            {
+              "committed_version": 70,
+              "label": "w2",
+              "opened_version": 69
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-035",
+          "writers": [
+            {
+              "committed_version": 72,
+              "label": "w1",
+              "opened_version": 71
+            },
+            {
+              "committed_version": 73,
+              "label": "w2",
+              "opened_version": 71
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-036",
+          "writers": [
+            {
+              "committed_version": 75,
+              "label": "w1",
+              "opened_version": 73
+            },
+            {
+              "committed_version": 74,
+              "label": "w2",
+              "opened_version": 73
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-037",
+          "writers": [
+            {
+              "committed_version": 77,
+              "label": "w1",
+              "opened_version": 75
+            },
+            {
+              "committed_version": 76,
+              "label": "w2",
+              "opened_version": 75
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-038",
+          "writers": [
+            {
+              "committed_version": 78,
+              "label": "w1",
+              "opened_version": 77
+            },
+            {
+              "committed_version": 79,
+              "label": "w2",
+              "opened_version": 77
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-039",
+          "writers": [
+            {
+              "committed_version": 81,
+              "label": "w1",
+              "opened_version": 79
+            },
+            {
+              "committed_version": 80,
+              "label": "w2",
+              "opened_version": 79
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-040",
+          "writers": [
+            {
+              "committed_version": 82,
+              "label": "w1",
+              "opened_version": 81
+            },
+            {
+              "committed_version": 83,
+              "label": "w2",
+              "opened_version": 81
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-041",
+          "writers": [
+            {
+              "committed_version": 84,
+              "label": "w1",
+              "opened_version": 83
+            },
+            {
+              "committed_version": 85,
+              "label": "w2",
+              "opened_version": 83
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-042",
+          "writers": [
+            {
+              "committed_version": 87,
+              "label": "w1",
+              "opened_version": 85
+            },
+            {
+              "committed_version": 86,
+              "label": "w2",
+              "opened_version": 85
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-043",
+          "writers": [
+            {
+              "committed_version": 88,
+              "label": "w1",
+              "opened_version": 87
+            },
+            {
+              "committed_version": 89,
+              "label": "w2",
+              "opened_version": 87
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-044",
+          "writers": [
+            {
+              "committed_version": 90,
+              "label": "w1",
+              "opened_version": 89
+            },
+            {
+              "committed_version": 91,
+              "label": "w2",
+              "opened_version": 89
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-045",
+          "writers": [
+            {
+              "committed_version": 93,
+              "label": "w1",
+              "opened_version": 91
+            },
+            {
+              "committed_version": 92,
+              "label": "w2",
+              "opened_version": 91
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-046",
+          "writers": [
+            {
+              "committed_version": 94,
+              "label": "w1",
+              "opened_version": 93
+            },
+            {
+              "committed_version": 95,
+              "label": "w2",
+              "opened_version": 93
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-047",
+          "writers": [
+            {
+              "committed_version": 97,
+              "label": "w1",
+              "opened_version": 95
+            },
+            {
+              "committed_version": 96,
+              "label": "w2",
+              "opened_version": 95
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-048",
+          "writers": [
+            {
+              "committed_version": 99,
+              "label": "w1",
+              "opened_version": 97
+            },
+            {
+              "committed_version": 98,
+              "label": "w2",
+              "opened_version": 97
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-049",
+          "writers": [
+            {
+              "committed_version": 100,
+              "label": "w1",
+              "opened_version": 99
+            },
+            {
+              "committed_version": 101,
+              "label": "w2",
+              "opened_version": 99
+            }
+          ]
+        }
+      ],
+      "errors_by_type": {},
+      "row_counts": {
+        "2": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 50,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 101,
+      "table_rows_match_per_uid_counts": true
+    },
+    "b_refresh": {
+      "detail": [
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-000",
+          "writers": [
+            {
+              "committed_version": 2,
+              "label": "w1",
+              "opened_version": 1
+            },
+            {
+              "committed_version": 3,
+              "label": "w2",
+              "opened_version": 1
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-001",
+          "writers": [
+            {
+              "committed_version": 4,
+              "label": "w1",
+              "opened_version": 3
+            },
+            {
+              "committed_version": 5,
+              "label": "w2",
+              "opened_version": 3
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-002",
+          "writers": [
+            {
+              "committed_version": 7,
+              "label": "w1",
+              "opened_version": 5
+            },
+            {
+              "committed_version": 6,
+              "label": "w2",
+              "opened_version": 5
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-003",
+          "writers": [
+            {
+              "committed_version": 9,
+              "label": "w1",
+              "opened_version": 7
+            },
+            {
+              "committed_version": 8,
+              "label": "w2",
+              "opened_version": 7
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-004",
+          "writers": [
+            {
+              "committed_version": 10,
+              "label": "w1",
+              "opened_version": 9
+            },
+            {
+              "committed_version": 11,
+              "label": "w2",
+              "opened_version": 9
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-005",
+          "writers": [
+            {
+              "committed_version": 12,
+              "label": "w1",
+              "opened_version": 11
+            },
+            {
+              "committed_version": 13,
+              "label": "w2",
+              "opened_version": 11
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-006",
+          "writers": [
+            {
+              "committed_version": 15,
+              "label": "w1",
+              "opened_version": 13
+            },
+            {
+              "committed_version": 14,
+              "label": "w2",
+              "opened_version": 13
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-007",
+          "writers": [
+            {
+              "committed_version": 16,
+              "label": "w1",
+              "opened_version": 15
+            },
+            {
+              "committed_version": 17,
+              "label": "w2",
+              "opened_version": 15
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-008",
+          "writers": [
+            {
+              "committed_version": 19,
+              "label": "w1",
+              "opened_version": 17
+            },
+            {
+              "committed_version": 18,
+              "label": "w2",
+              "opened_version": 17
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-009",
+          "writers": [
+            {
+              "committed_version": 21,
+              "label": "w1",
+              "opened_version": 19
+            },
+            {
+              "committed_version": 20,
+              "label": "w2",
+              "opened_version": 19
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-010",
+          "writers": [
+            {
+              "committed_version": 22,
+              "label": "w1",
+              "opened_version": 21
+            },
+            {
+              "committed_version": 23,
+              "label": "w2",
+              "opened_version": 21
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-011",
+          "writers": [
+            {
+              "committed_version": 25,
+              "label": "w1",
+              "opened_version": 23
+            },
+            {
+              "committed_version": 24,
+              "label": "w2",
+              "opened_version": 23
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-012",
+          "writers": [
+            {
+              "committed_version": 27,
+              "label": "w1",
+              "opened_version": 25
+            },
+            {
+              "committed_version": 26,
+              "label": "w2",
+              "opened_version": 25
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-013",
+          "writers": [
+            {
+              "committed_version": 29,
+              "label": "w1",
+              "opened_version": 27
+            },
+            {
+              "committed_version": 28,
+              "label": "w2",
+              "opened_version": 27
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-014",
+          "writers": [
+            {
+              "committed_version": 30,
+              "label": "w1",
+              "opened_version": 29
+            },
+            {
+              "committed_version": 31,
+              "label": "w2",
+              "opened_version": 29
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-015",
+          "writers": [
+            {
+              "committed_version": 33,
+              "label": "w1",
+              "opened_version": 31
+            },
+            {
+              "committed_version": 32,
+              "label": "w2",
+              "opened_version": 31
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-016",
+          "writers": [
+            {
+              "committed_version": 34,
+              "label": "w1",
+              "opened_version": 33
+            },
+            {
+              "committed_version": 35,
+              "label": "w2",
+              "opened_version": 33
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-017",
+          "writers": [
+            {
+              "committed_version": 37,
+              "label": "w1",
+              "opened_version": 35
+            },
+            {
+              "committed_version": 36,
+              "label": "w2",
+              "opened_version": 35
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-018",
+          "writers": [
+            {
+              "committed_version": 38,
+              "label": "w1",
+              "opened_version": 37
+            },
+            {
+              "committed_version": 39,
+              "label": "w2",
+              "opened_version": 37
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-019",
+          "writers": [
+            {
+              "committed_version": 40,
+              "label": "w1",
+              "opened_version": 39
+            },
+            {
+              "committed_version": 41,
+              "label": "w2",
+              "opened_version": 39
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-020",
+          "writers": [
+            {
+              "committed_version": 42,
+              "label": "w1",
+              "opened_version": 41
+            },
+            {
+              "committed_version": 43,
+              "label": "w2",
+              "opened_version": 41
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-021",
+          "writers": [
+            {
+              "committed_version": 45,
+              "label": "w1",
+              "opened_version": 43
+            },
+            {
+              "committed_version": 44,
+              "label": "w2",
+              "opened_version": 43
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-022",
+          "writers": [
+            {
+              "committed_version": 47,
+              "label": "w1",
+              "opened_version": 45
+            },
+            {
+              "committed_version": 46,
+              "label": "w2",
+              "opened_version": 45
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-023",
+          "writers": [
+            {
+              "committed_version": 49,
+              "label": "w1",
+              "opened_version": 47
+            },
+            {
+              "committed_version": 48,
+              "label": "w2",
+              "opened_version": 47
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-024",
+          "writers": [
+            {
+              "committed_version": 50,
+              "label": "w1",
+              "opened_version": 49
+            },
+            {
+              "committed_version": 51,
+              "label": "w2",
+              "opened_version": 49
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-025",
+          "writers": [
+            {
+              "committed_version": 52,
+              "label": "w1",
+              "opened_version": 51
+            },
+            {
+              "committed_version": 53,
+              "label": "w2",
+              "opened_version": 51
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-026",
+          "writers": [
+            {
+              "committed_version": 54,
+              "label": "w1",
+              "opened_version": 53
+            },
+            {
+              "committed_version": 55,
+              "label": "w2",
+              "opened_version": 53
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-027",
+          "writers": [
+            {
+              "committed_version": 56,
+              "label": "w1",
+              "opened_version": 55
+            },
+            {
+              "committed_version": 57,
+              "label": "w2",
+              "opened_version": 55
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-028",
+          "writers": [
+            {
+              "committed_version": 58,
+              "label": "w1",
+              "opened_version": 57
+            },
+            {
+              "committed_version": 59,
+              "label": "w2",
+              "opened_version": 57
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-029",
+          "writers": [
+            {
+              "committed_version": 60,
+              "label": "w1",
+              "opened_version": 59
+            },
+            {
+              "committed_version": 61,
+              "label": "w2",
+              "opened_version": 59
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-030",
+          "writers": [
+            {
+              "committed_version": 63,
+              "label": "w1",
+              "opened_version": 61
+            },
+            {
+              "committed_version": 62,
+              "label": "w2",
+              "opened_version": 61
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-031",
+          "writers": [
+            {
+              "committed_version": 65,
+              "label": "w1",
+              "opened_version": 63
+            },
+            {
+              "committed_version": 64,
+              "label": "w2",
+              "opened_version": 63
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-032",
+          "writers": [
+            {
+              "committed_version": 66,
+              "label": "w1",
+              "opened_version": 65
+            },
+            {
+              "committed_version": 67,
+              "label": "w2",
+              "opened_version": 65
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-033",
+          "writers": [
+            {
+              "committed_version": 69,
+              "label": "w1",
+              "opened_version": 67
+            },
+            {
+              "committed_version": 68,
+              "label": "w2",
+              "opened_version": 67
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-034",
+          "writers": [
+            {
+              "committed_version": 71,
+              "label": "w1",
+              "opened_version": 69
+            },
+            {
+              "committed_version": 70,
+              "label": "w2",
+              "opened_version": 69
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-035",
+          "writers": [
+            {
+              "committed_version": 73,
+              "label": "w1",
+              "opened_version": 71
+            },
+            {
+              "committed_version": 72,
+              "label": "w2",
+              "opened_version": 71
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-036",
+          "writers": [
+            {
+              "committed_version": 74,
+              "label": "w1",
+              "opened_version": 73
+            },
+            {
+              "committed_version": 75,
+              "label": "w2",
+              "opened_version": 73
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-037",
+          "writers": [
+            {
+              "committed_version": 76,
+              "label": "w1",
+              "opened_version": 75
+            },
+            {
+              "committed_version": 77,
+              "label": "w2",
+              "opened_version": 75
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-038",
+          "writers": [
+            {
+              "committed_version": 78,
+              "label": "w1",
+              "opened_version": 77
+            },
+            {
+              "committed_version": 79,
+              "label": "w2",
+              "opened_version": 77
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-039",
+          "writers": [
+            {
+              "committed_version": 80,
+              "label": "w1",
+              "opened_version": 79
+            },
+            {
+              "committed_version": 81,
+              "label": "w2",
+              "opened_version": 79
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-040",
+          "writers": [
+            {
+              "committed_version": 83,
+              "label": "w1",
+              "opened_version": 81
+            },
+            {
+              "committed_version": 82,
+              "label": "w2",
+              "opened_version": 81
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-041",
+          "writers": [
+            {
+              "committed_version": 85,
+              "label": "w1",
+              "opened_version": 83
+            },
+            {
+              "committed_version": 84,
+              "label": "w2",
+              "opened_version": 83
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-042",
+          "writers": [
+            {
+              "committed_version": 87,
+              "label": "w1",
+              "opened_version": 85
+            },
+            {
+              "committed_version": 86,
+              "label": "w2",
+              "opened_version": 85
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-043",
+          "writers": [
+            {
+              "committed_version": 89,
+              "label": "w1",
+              "opened_version": 87
+            },
+            {
+              "committed_version": 88,
+              "label": "w2",
+              "opened_version": 87
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-044",
+          "writers": [
+            {
+              "committed_version": 90,
+              "label": "w1",
+              "opened_version": 89
+            },
+            {
+              "committed_version": 91,
+              "label": "w2",
+              "opened_version": 89
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-045",
+          "writers": [
+            {
+              "committed_version": 92,
+              "label": "w1",
+              "opened_version": 91
+            },
+            {
+              "committed_version": 93,
+              "label": "w2",
+              "opened_version": 91
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-046",
+          "writers": [
+            {
+              "committed_version": 95,
+              "label": "w1",
+              "opened_version": 93
+            },
+            {
+              "committed_version": 94,
+              "label": "w2",
+              "opened_version": 93
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-047",
+          "writers": [
+            {
+              "committed_version": 96,
+              "label": "w1",
+              "opened_version": 95
+            },
+            {
+              "committed_version": 97,
+              "label": "w2",
+              "opened_version": 95
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-048",
+          "writers": [
+            {
+              "committed_version": 98,
+              "label": "w1",
+              "opened_version": 97
+            },
+            {
+              "committed_version": 99,
+              "label": "w2",
+              "opened_version": 97
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 2,
+          "same_opened_version": true,
+          "uid": "uid-049",
+          "writers": [
+            {
+              "committed_version": 101,
+              "label": "w1",
+              "opened_version": 99
+            },
+            {
+              "committed_version": 100,
+              "label": "w2",
+              "opened_version": 99
+            }
+          ]
+        }
+      ],
+      "errors_by_type": {},
+      "row_counts": {
+        "2": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 50,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 101,
+      "table_rows_match_per_uid_counts": true
+    },
+    "c_existing_uid": {
+      "detail": [
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-000",
+          "writers": [
+            {
+              "committed_version": 4,
+              "label": "w1",
+              "opened_version": 2
+            },
+            {
+              "committed_version": 3,
+              "label": "w2",
+              "opened_version": 2
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-001",
+          "writers": [
+            {
+              "committed_version": 7,
+              "label": "w1",
+              "opened_version": 5
+            },
+            {
+              "committed_version": 6,
+              "label": "w2",
+              "opened_version": 5
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-002",
+          "writers": [
+            {
+              "committed_version": 9,
+              "label": "w1",
+              "opened_version": 8
+            },
+            {
+              "committed_version": 10,
+              "label": "w2",
+              "opened_version": 8
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-003",
+          "writers": [
+            {
+              "committed_version": 12,
+              "label": "w1",
+              "opened_version": 11
+            },
+            {
+              "committed_version": 13,
+              "label": "w2",
+              "opened_version": 11
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-004",
+          "writers": [
+            {
+              "committed_version": 16,
+              "label": "w1",
+              "opened_version": 14
+            },
+            {
+              "committed_version": 15,
+              "label": "w2",
+              "opened_version": 14
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-005",
+          "writers": [
+            {
+              "committed_version": 19,
+              "label": "w1",
+              "opened_version": 17
+            },
+            {
+              "committed_version": 18,
+              "label": "w2",
+              "opened_version": 17
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-006",
+          "writers": [
+            {
+              "committed_version": 21,
+              "label": "w1",
+              "opened_version": 20
+            },
+            {
+              "committed_version": 22,
+              "label": "w2",
+              "opened_version": 20
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-007",
+          "writers": [
+            {
+              "committed_version": 25,
+              "label": "w1",
+              "opened_version": 23
+            },
+            {
+              "committed_version": 24,
+              "label": "w2",
+              "opened_version": 23
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-008",
+          "writers": [
+            {
+              "committed_version": 28,
+              "label": "w1",
+              "opened_version": 26
+            },
+            {
+              "committed_version": 27,
+              "label": "w2",
+              "opened_version": 26
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-009",
+          "writers": [
+            {
+              "committed_version": 31,
+              "label": "w1",
+              "opened_version": 29
+            },
+            {
+              "committed_version": 30,
+              "label": "w2",
+              "opened_version": 29
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-010",
+          "writers": [
+            {
+              "committed_version": 34,
+              "label": "w1",
+              "opened_version": 32
+            },
+            {
+              "committed_version": 33,
+              "label": "w2",
+              "opened_version": 32
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-011",
+          "writers": [
+            {
+              "committed_version": 36,
+              "label": "w1",
+              "opened_version": 35
+            },
+            {
+              "committed_version": 37,
+              "label": "w2",
+              "opened_version": 35
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-012",
+          "writers": [
+            {
+              "committed_version": 40,
+              "label": "w1",
+              "opened_version": 38
+            },
+            {
+              "committed_version": 39,
+              "label": "w2",
+              "opened_version": 38
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-013",
+          "writers": [
+            {
+              "committed_version": 43,
+              "label": "w1",
+              "opened_version": 41
+            },
+            {
+              "committed_version": 42,
+              "label": "w2",
+              "opened_version": 41
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-014",
+          "writers": [
+            {
+              "committed_version": 45,
+              "label": "w1",
+              "opened_version": 44
+            },
+            {
+              "committed_version": 46,
+              "label": "w2",
+              "opened_version": 44
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-015",
+          "writers": [
+            {
+              "committed_version": 48,
+              "label": "w1",
+              "opened_version": 47
+            },
+            {
+              "committed_version": 49,
+              "label": "w2",
+              "opened_version": 47
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-016",
+          "writers": [
+            {
+              "committed_version": 51,
+              "label": "w1",
+              "opened_version": 50
+            },
+            {
+              "committed_version": 52,
+              "label": "w2",
+              "opened_version": 50
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-017",
+          "writers": [
+            {
+              "committed_version": 55,
+              "label": "w1",
+              "opened_version": 53
+            },
+            {
+              "committed_version": 54,
+              "label": "w2",
+              "opened_version": 53
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-018",
+          "writers": [
+            {
+              "committed_version": 58,
+              "label": "w1",
+              "opened_version": 56
+            },
+            {
+              "committed_version": 57,
+              "label": "w2",
+              "opened_version": 56
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-019",
+          "writers": [
+            {
+              "committed_version": 61,
+              "label": "w1",
+              "opened_version": 59
+            },
+            {
+              "committed_version": 60,
+              "label": "w2",
+              "opened_version": 59
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-020",
+          "writers": [
+            {
+              "committed_version": 63,
+              "label": "w1",
+              "opened_version": 62
+            },
+            {
+              "committed_version": 64,
+              "label": "w2",
+              "opened_version": 62
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-021",
+          "writers": [
+            {
+              "committed_version": 67,
+              "label": "w1",
+              "opened_version": 65
+            },
+            {
+              "committed_version": 66,
+              "label": "w2",
+              "opened_version": 65
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-022",
+          "writers": [
+            {
+              "committed_version": 70,
+              "label": "w1",
+              "opened_version": 68
+            },
+            {
+              "committed_version": 69,
+              "label": "w2",
+              "opened_version": 68
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-023",
+          "writers": [
+            {
+              "committed_version": 72,
+              "label": "w1",
+              "opened_version": 71
+            },
+            {
+              "committed_version": 73,
+              "label": "w2",
+              "opened_version": 71
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-024",
+          "writers": [
+            {
+              "committed_version": 75,
+              "label": "w1",
+              "opened_version": 74
+            },
+            {
+              "committed_version": 76,
+              "label": "w2",
+              "opened_version": 74
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-025",
+          "writers": [
+            {
+              "committed_version": 78,
+              "label": "w1",
+              "opened_version": 77
+            },
+            {
+              "committed_version": 79,
+              "label": "w2",
+              "opened_version": 77
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-026",
+          "writers": [
+            {
+              "committed_version": 81,
+              "label": "w1",
+              "opened_version": 80
+            },
+            {
+              "committed_version": 82,
+              "label": "w2",
+              "opened_version": 80
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-027",
+          "writers": [
+            {
+              "committed_version": 84,
+              "label": "w1",
+              "opened_version": 83
+            },
+            {
+              "committed_version": 85,
+              "label": "w2",
+              "opened_version": 83
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-028",
+          "writers": [
+            {
+              "committed_version": 88,
+              "label": "w1",
+              "opened_version": 86
+            },
+            {
+              "committed_version": 87,
+              "label": "w2",
+              "opened_version": 86
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-029",
+          "writers": [
+            {
+              "committed_version": 90,
+              "label": "w1",
+              "opened_version": 89
+            },
+            {
+              "committed_version": 91,
+              "label": "w2",
+              "opened_version": 89
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-030",
+          "writers": [
+            {
+              "committed_version": 94,
+              "label": "w1",
+              "opened_version": 92
+            },
+            {
+              "committed_version": 93,
+              "label": "w2",
+              "opened_version": 92
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-031",
+          "writers": [
+            {
+              "committed_version": 96,
+              "label": "w1",
+              "opened_version": 95
+            },
+            {
+              "committed_version": 97,
+              "label": "w2",
+              "opened_version": 95
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-032",
+          "writers": [
+            {
+              "committed_version": 99,
+              "label": "w1",
+              "opened_version": 98
+            },
+            {
+              "committed_version": 100,
+              "label": "w2",
+              "opened_version": 98
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-033",
+          "writers": [
+            {
+              "committed_version": 103,
+              "label": "w1",
+              "opened_version": 101
+            },
+            {
+              "committed_version": 102,
+              "label": "w2",
+              "opened_version": 101
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-034",
+          "writers": [
+            {
+              "committed_version": 105,
+              "label": "w1",
+              "opened_version": 104
+            },
+            {
+              "committed_version": 106,
+              "label": "w2",
+              "opened_version": 104
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-035",
+          "writers": [
+            {
+              "committed_version": 108,
+              "label": "w1",
+              "opened_version": 107
+            },
+            {
+              "committed_version": 109,
+              "label": "w2",
+              "opened_version": 107
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-036",
+          "writers": [
+            {
+              "committed_version": 111,
+              "label": "w1",
+              "opened_version": 110
+            },
+            {
+              "committed_version": 112,
+              "label": "w2",
+              "opened_version": 110
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-037",
+          "writers": [
+            {
+              "committed_version": 115,
+              "label": "w1",
+              "opened_version": 113
+            },
+            {
+              "committed_version": 114,
+              "label": "w2",
+              "opened_version": 113
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-038",
+          "writers": [
+            {
+              "committed_version": 117,
+              "label": "w1",
+              "opened_version": 116
+            },
+            {
+              "committed_version": 118,
+              "label": "w2",
+              "opened_version": 116
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-039",
+          "writers": [
+            {
+              "committed_version": 121,
+              "label": "w1",
+              "opened_version": 119
+            },
+            {
+              "committed_version": 120,
+              "label": "w2",
+              "opened_version": 119
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-040",
+          "writers": [
+            {
+              "committed_version": 123,
+              "label": "w1",
+              "opened_version": 122
+            },
+            {
+              "committed_version": 124,
+              "label": "w2",
+              "opened_version": 122
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-041",
+          "writers": [
+            {
+              "committed_version": 127,
+              "label": "w1",
+              "opened_version": 125
+            },
+            {
+              "committed_version": 126,
+              "label": "w2",
+              "opened_version": 125
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-042",
+          "writers": [
+            {
+              "committed_version": 129,
+              "label": "w1",
+              "opened_version": 128
+            },
+            {
+              "committed_version": 130,
+              "label": "w2",
+              "opened_version": 128
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-043",
+          "writers": [
+            {
+              "committed_version": 133,
+              "label": "w1",
+              "opened_version": 131
+            },
+            {
+              "committed_version": 132,
+              "label": "w2",
+              "opened_version": 131
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-044",
+          "writers": [
+            {
+              "committed_version": 135,
+              "label": "w1",
+              "opened_version": 134
+            },
+            {
+              "committed_version": 136,
+              "label": "w2",
+              "opened_version": 134
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-045",
+          "writers": [
+            {
+              "committed_version": 139,
+              "label": "w1",
+              "opened_version": 137
+            },
+            {
+              "committed_version": 138,
+              "label": "w2",
+              "opened_version": 137
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-046",
+          "writers": [
+            {
+              "committed_version": 141,
+              "label": "w1",
+              "opened_version": 140
+            },
+            {
+              "committed_version": 142,
+              "label": "w2",
+              "opened_version": 140
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-047",
+          "writers": [
+            {
+              "committed_version": 144,
+              "label": "w1",
+              "opened_version": 143
+            },
+            {
+              "committed_version": 145,
+              "label": "w2",
+              "opened_version": 143
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-048",
+          "writers": [
+            {
+              "committed_version": 148,
+              "label": "w1",
+              "opened_version": 146
+            },
+            {
+              "committed_version": 147,
+              "label": "w2",
+              "opened_version": 146
+            }
+          ]
+        },
+        {
+          "rows_with_uid": 1,
+          "same_opened_version": true,
+          "uid": "uid-049",
+          "writers": [
+            {
+              "committed_version": 151,
+              "label": "w1",
+              "opened_version": 149
+            },
+            {
+              "committed_version": 150,
+              "label": "w2",
+              "opened_version": 149
+            }
+          ]
+        }
+      ],
+      "errors_by_type": {},
+      "row_counts": {
+        "1": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 0,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 51,
+      "table_rows_match_per_uid_counts": true
+    }
+  },
+  "probe": "s3",
+  "summary": {
+    "a_no_refresh": {
+      "errors_by_type": {},
+      "row_counts": {
+        "2": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 50,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 101,
+      "table_rows_match_per_uid_counts": true
+    },
+    "b_refresh": {
+      "errors_by_type": {},
+      "row_counts": {
+        "2": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 50,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 101,
+      "table_rows_match_per_uid_counts": true
+    },
+    "c_existing_uid": {
+      "errors_by_type": {},
+      "row_counts": {
+        "1": 50
+      },
+      "runs": 50,
+      "runs_with_duplicate": 0,
+      "runs_with_same_opened_version": 50,
+      "table_rows": 51,
+      "table_rows_match_per_uid_counts": true
+    },
+    "elapsed_seconds": 142.1,
+    "outcome": "completed"
+  }
+}
