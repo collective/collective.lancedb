@@ -164,7 +164,7 @@ arguments (not their values).
 
 | Status | When | `reason` |
 |---|---|---|
-| `400` | An argument is missing, unknown or out of range. For unknown arguments, `message` names them (at most 10, each cut at 50 characters with `...`, then how many more there were), never their values; for `SearchableText` it adds `use q for the text` | `invalid_request` |
+| `400` | An argument is missing, unknown or out of range. For unknown arguments, `message` names them (at most 10, each cut at 50 characters with `...`, then how many more there were), never their values; for `SearchableText` it adds `use q for the text`. Otherwise `message` adds why, naming the argument and its limits but never the value given (for example `The search request has an argument that is not accepted: b_size must be an integer from 1 to 100.`); a filter's name is cut at 50 characters the same way | `invalid_request` |
 | `400` | The query cannot be used (not with `mode=vector`, which reads no syntax) | `parse_error`, `unsupported_syntax` |
 | `501` | The mode is not offered | `vector_not_installed`, `vector_disabled` |
 | `503` | The search could not run | the reasons of the kind *availability* in [reasons.md](reasons.md) |

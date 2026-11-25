@@ -302,3 +302,19 @@ def test_no_pre_authorization_counts_in_response_or_log(
     assert found.total == 1
     assert anonymous.uids["private"] not in caplog.text
     assert [item.hit.uid for item in found.items] == [anonymous.uids["pub2"]]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"limit": 0}, "limit must be an integer from 1 to 100"),
+        ({"offset": -1}, "offset must be an integer from 0 to 1000"),
+    ],
+)
+def test_a_caller_without_names_is_told_the_service_names(
+    anonymous: Site, arguments: dict[str, Any], message: str
+) -> None:
+    anonymous.match("pub2")
+    with pytest.raises(InvalidRequest) as caught:
+        search(anonymous, "kumquat", **arguments)
+    assert str(caught.value) == message

@@ -95,6 +95,9 @@ class SearchRequest:
     limit: int = 25
     mode: str = "keyword"
     include_snippet: bool = True
+    #: The names the caller gave ``offset`` and ``limit`` under, so that a
+    #: refusal names what the caller sent.
+    page_names: tuple[str, str] = ("offset", "limit")
 
 
 @dataclass(frozen=True)
@@ -131,8 +134,9 @@ def check_request(request: SearchRequest) -> None:
         raise InvalidRequest(f"the search text is longer than {MAX_TEXT_LENGTH}")
     if request.mode not in MODES:
         raise InvalidRequest("unknown mode")
-    _check_int("offset", request.offset, 0, MAX_OFFSET)
-    _check_int("limit", request.limit, 1, MAX_PAGE_SIZE)
+    offset_name, limit_name = request.page_names
+    _check_int(offset_name, request.offset, 0, MAX_OFFSET)
+    _check_int(limit_name, request.limit, 1, MAX_PAGE_SIZE)
 
 
 class SearchService:
@@ -202,7 +206,9 @@ class SearchService:
         from collective.lancedb.vector import service as vector_service
 
         try:
-            vector_service.fetch_depth(request.offset, request.limit)
+            vector_service.fetch_depth(
+                request.offset, request.limit, names=request.page_names
+            )
         except vector_service.DepthExceeded as exc:
             raise InvalidRequest(str(exc)) from exc
         gate = search_gate(self.site)

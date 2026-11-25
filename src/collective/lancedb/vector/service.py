@@ -120,16 +120,19 @@ class Ranking(Generic[H]):
     scores: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
 
-def fetch_depth(offset: int, limit: int) -> int:
+def fetch_depth(
+    offset: int, limit: int, *, names: tuple[str, str] = ("offset", "limit")
+) -> int:
     """The number of hits to collect from each side for this page.
 
     Always ``DEPTH``: a depth that followed the page would fuse different
-    lists for different pages.
+    lists for different pages. ``names`` are the caller's names of offset
+    and limit, for the refusal.
     """
     if offset + limit > MAX_DEPTH:
         raise DepthExceeded(
             f"vector and hybrid search return the first {MAX_DEPTH} results "
-            f"only: offset + limit must not exceed {MAX_DEPTH}"
+            f"only: {names[0]} + {names[1]} must not exceed {MAX_DEPTH}"
         )
     return DEPTH
 
