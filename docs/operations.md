@@ -634,6 +634,13 @@ near 1.5 GiB over the same run. These are the resident sizes of that
 process in that run, not a promise for a site with other documents,
 models or searches.
 
+Under a memory limit (a container or a cgroup), the writer's usage as the
+limit counts it climbs near the limit: it includes the page cache and the
+Lance files mapped into the process, which the kernel takes back when it
+needs the memory. A reading close to the limit is not a fault by itself;
+watch the anonymous memory (`anon` in the cgroup's `memory.stat`, or the
+resident size without its file pages) for growth.
+
 ### Fragments
 
 Each write of new documents adds a small piece (a fragment) to a table;
