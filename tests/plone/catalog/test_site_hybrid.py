@@ -123,20 +123,42 @@ class StaleFor(Mapping[str, int]):
         return len(self.versions)
 
 
+class LostAfterTheWords(StaleFor):
+    """The version of one uid becomes unreadable once the keyword answer
+    was read: only the ranking meets it."""
+
+    armed = False
+
+    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
+        if not self.armed:
+            return self.versions.get(key, default)
+        return super().get(key, default)
+
+
 def test_unreadable_versions_on_the_vector_side_refuse(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = index_module.current_versions
+    backend = world.lance.entrance.backend
+    real_match = backend.match_uids
+    lost: list[LostAfterTheWords] = []
 
     def unreadable(site: Any) -> CurrentVersions:
         found = real(site)
-        # Only "near", found by meaning alone, cannot be checked.
-        return CurrentVersions(
-            StaleFor(found.versions, world.uids["near"]), found.contract
-        )
+        # Only "near", found by meaning alone, cannot be checked, and only
+        # once the keyword answer was read: the ranking meets it.
+        lost.append(LostAfterTheWords(found.versions, world.uids["near"]))
+        return CurrentVersions(lost[-1], found.contract)
+
+    def match_uids(*args: Any, **kw: Any) -> Any:
+        found = real_match(*args, **kw)
+        lost[-1].armed = True
+        return found
 
     monkeypatch.setattr(index_module, "current_versions", unreadable)
+    monkeypatch.setattr(backend, "match_uids", match_uids)
     assert world.search() == []
+    assert lost and lost[-1].armed
     assert world.lance.declared == [reasons.LANCE_ERROR]
 
 

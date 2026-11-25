@@ -27,8 +27,8 @@ from plone import api
 
 from .conftest import Lance
 from .hybrid_world import World
+from .test_site_hybrid import LostAfterTheWords
 from .test_site_hybrid import Order
-from .test_site_hybrid import StaleFor
 
 pytestmark = [
     pytest.mark.plone,
@@ -225,18 +225,6 @@ def test_a_conflict_in_the_ranking_is_raised(
     with pytest.raises(ConflictError):
         mixed.hybrid()
     assert site_search_counts() == (0, {})
-
-
-class LostAfterTheWords(StaleFor):
-    """The version of one uid becomes unreadable once the keyword answer
-    was read: only the ranking meets it."""
-
-    armed = False
-
-    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
-        if not self.armed:
-            return self.versions.get(key, default)
-        return super().get(key, default)
 
 
 def test_unreadable_versions_in_the_ranking_still_refuse(
