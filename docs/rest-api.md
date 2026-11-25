@@ -59,8 +59,11 @@ dates are refused with `400` (`invalid_request`).
 
 In every mode the range is a condition of the catalog. In `vector` and
 `hybrid` it also narrows the chunks LanceDB looks among, so that the
-documents of a narrow range are found by meaning even when many documents
-outside it are nearer (see [vector.md](vector.md#ranges-of-dates)).
+documents of a narrow range are usually found by meaning even when many
+documents outside it are nearer. A match of one date is not narrowed that
+way; give the date twice with `min:max` instead. When documents are still
+missed, `truncated` is true (see [vector.md](vector.md#ranges-of-dates),
+which also says how the search page reads dates).
 
 Coming from plone.restapi's `@search`: the text goes in `q`, not in
 `SearchableText`, and only the arguments of the table are accepted. The

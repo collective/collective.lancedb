@@ -16,8 +16,9 @@ The index answers the same `SearchableText` queries as Plone's
   white space do not matter.
 - Sorting stays in the catalog: `sort_on` works as before.
 - A range of publication dates (`effective`) also narrows what vector and
-  hybrid search look among, so a narrow range does not lose the documents
-  found by meaning only ([vector.md](vector.md#ranges-of-dates)).
+  hybrid search look among, so a narrow range usually keeps the documents
+  found by meaning only; a match of one date is not narrowed
+  ([vector.md](vector.md#ranges-of-dates)).
 
 ## The query syntax
 
