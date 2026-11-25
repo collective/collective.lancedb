@@ -66,7 +66,7 @@ the action that makes the table again).
 | `manifest_missing` | The site has no record of the code that built its table (installed before the record existed, or never built). It is recorded at the end of the next build. |
 | `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`, and the actions that need the record are refused. It is not repaired by itself (nor by applying the profile again): an administrator has to look into it. |
 | `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; **Rebuild the index into a new table** or, for the text extraction alone, **Index every document again** brings it up to date. |
-| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. |
+| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. A table of the version before the date columns shows `columns` while the writer adds them: searches go on meanwhile (see [The date columns](#the-date-columns)). |
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
 | `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why) and no longer pauses writing. **Discard the rebuild**, then start again. See [When a rebuild fails](#when-a-rebuild-fails). |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
@@ -138,16 +138,38 @@ version before; nothing is built again.
 
 Before **Index every document again**, check, for the site, on the writer
 (a warning that is not there is not enough: the writer may not have tried
-yet):
+yet).
+
+On a site without vector search (turned off, or without the extra
+`[vector]`), the documents table alone is checked: no line about the
+chunks table comes.
 
 1. The status page shows `writes_held` empty and `manifest.stale` without
    `columns`.
+
+With vector search on, check the chunks table too:
+
 2. The writer's log, since it was last started, has `site <site>: the
    chunks table has the key and date columns; keys are made for model
-   revision <revision>`. It comes once the writer has embedded with vector
-   search on; a line saying `no keys are made` means the revision of the
-   model is not known, and the vectors will not be used again.
+   revision <revision>`. It comes once per process and site, once the
+   writer has seen the new shape on the table itself (after adding the
+   columns, or on a table that had them), before it embeds anything; so
+   only with vector search on and the model loaded. When it ends with `no
+   keys are made: the revision of the model is not known` instead (and
+   `vector.model_revision` on the status page is `null`), the rows get
+   their dates but no keys: the vectors of unchanged chunks are not used
+   again.
 3. Neither `could not be added` warning is in that log.
+
+Read these for that site, in the log of that writer since it was last
+started, and in the state of that writer process. When the line of step 2
+does not come, or the vectors do not advance, look at the writer's
+warnings: the status page does not show why. A chunks table of a shape
+this version does not know is not written to: nothing is embedded and the
+work waits, with the warning `the chunks table has a shape this version
+does not write; nothing is embedded until it is rebuilt` in each round
+that reaches it, while the status page can show `vector.state` `ready`
+and no error. **Build the vectors again** makes the table anew.
 
 When a column could not be added, fix the cause, start the writer again
 and check again. If **Index every document again** ran while the chunks
@@ -156,41 +178,40 @@ and adding the columns later does not write them again: run it once more.
 
 ### The key column of the chunks table
 
-The writer gives a chunks table made by an earlier version a column for
-the key of each chunk's text and model, in place, the first time it
-embeds after the upgrade: nothing is built again, and searches and writes
-go on. The rows made before have no key; each document is embedded once
-more as before, and from then on an edit uses the vectors of its
-unchanged chunks ([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)).
-When the column cannot be added, the log says `the key column could not
-be added to the chunks table` once, and the writer embeds as before,
-without keys; it tries again when it is started again (or after **Build
-the vectors again**, whose new table has the column). A table of a shape
-it does not know is left as it is (log line `the chunks table has a shape
-this version does not give the key column`). Going back to the earlier
-version keeps working with the column; it leaves the keys of the rows it
-writes empty. The earlier version refuses the table where it would make
-one (vector search turned on while its record says it was never on);
-**Build the vectors again** there makes a table without the column, which
-this version gives the column again after the next upgrade.
+The chunks table gets a column for the key of each chunk's text and
+model with the date columns, in place, the first time the writer embeds
+after the upgrade: nothing is built again, and searches and writes go on.
+The rows made before have no key; each document is embedded once more as
+before, and from then on an edit uses the vectors of its unchanged chunks
+([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). When
+the columns cannot be added, the log says `the key column could not be
+added to the chunks table` once, and the writer embeds as before, without
+keys and dates; it tries again when it is started again (or after
+**Build the vectors again**, whose new table has the columns). A table of
+a shape this version does not know is not written to (above).
 
-To give every row its key before documents are edited, press **Index
-every document again** after the upgrade, once the writer can write keys:
-it has embedded since it was started, its log has neither of the two
-lines above, and `vector.model_revision` on the status page is not
-`null` (a model whose revision is not known gets no keys, see
-[vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
-absence of a warning alone does not tell that: a writer that has not
-embedded yet has not tried. Every document is then embedded once and its
-keys are written; later edits use the vectors of their unchanged chunks.
-A cache made from a copy of the site just before the upgrade and imported
-spares the model (see
+The run of **Index every document again** after the checks above gives
+every row its key as well as its dates: every document is embedded once
+and its keys are written; later edits use the vectors of their unchanged
+chunks. A cache made from a copy of the site just before the upgrade and
+imported spares the model (see
 [vector.md](vector.md#before-a-step-that-embeds-every-document-again)):
 once it is `active` it answers for the texts it holds; while it is
-`checking`, and for texts it does not hold, the model embeds. If the
-build ran while the column could not be added, its rows have no keys:
-fix the cause, start the writer again, check the above, and press
-**Index every document again** once more.
+`checking`, and for texts it does not hold, the model embeds.
+
+### Going back to an earlier version
+
+Going back is not the upgrade undone. Once the writer has given the
+documents table the date columns and recorded them, an earlier version
+finds other columns than its own: its searches return no results
+(`manifest_mismatch`) and its writer pauses (`writes_held` `columns`). It
+is not made to work by putting its code back alone, and the record of the
+columns must not be set back by hand. To run an earlier version, either
+restore a backup of the tables and of the site made with it (see
+[Backups](#backups)), or build the tables again with that version, as its
+own documentation says for other columns, and build the vectors again:
+search is stopped or partial until that is done. Upgrading the readers
+before the writer (above) is a step of the upgrade; it is not a way back.
 
 ### Dates of the rows read as the catalog reads them
 
@@ -200,11 +221,12 @@ on a server whose time zone is not UTC, a date given without a time zone
 (a `DateTime` made from a Python `datetime`, a date written with slashes,
 or a Python `datetime`) could be written off by the server's offset.
 
-The version of the text extraction was raised for this, so after the
-upgrade every site whose table was up to date before shows
-`rebuild_needed`, with `extractor` as the only key of `manifest.stale`
-(for example `{"extractor": ["extract-1", "extract-2"]}`, the recorded and
-the current version; when this is the only change of the upgrade). This
+The version of the text extraction was raised for this (and again for
+the date columns), so after the upgrade every site whose table was up to
+date before shows `rebuild_needed`, with `extractor` in `manifest.stale`
+(for example `{"extractor": ["extract-1", "extract-3"]}`, the recorded and
+the current version; it is the only key once the writer has added the
+date columns, and while it has not, `columns` is there too). This
 is expected, on a UTC server too: whether rows were written on a server
 in another time zone before is often not known. To bring the rows up to
 date:
@@ -231,7 +253,7 @@ date:
    [vector cache](vector.md#the-vector-cache), all of them through the
    model). Check that a reader finds a known document of a range in vector
    and hybrid search.
-5. Only then rely on ranges of `effective` in vector and hybrid search.
+5. Only then rely on ranges of dates in vector and hybrid search.
    Until the rows are written again, a row whose date is off can be left
    out by the range in LanceDB; keyword search and the catalog's own
    answers are right meanwhile. A site whose rows were all written on a
