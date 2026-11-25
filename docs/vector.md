@@ -308,6 +308,33 @@ were applied to their candidates, and merged by reciprocal rank fusion.
 - Plone 6.0 and 6.1 have no `[vector]`: the page keeps the keyword
   ranking.
 
+### Ranking your own search view
+
+A search view of your own can ask for the same ranking as the search page
+with `collective.lancedb.browser.search.hybrid_query(context, query)`,
+called from its `filter_query` on the catalog query it has prepared:
+
+```python
+from collective.lancedb.browser.search import hybrid_query
+from Products.CMFPlone.browser.search import Search
+
+
+class MySearch(Search):
+    def filter_query(self, query):
+        query = super().filter_query(query)
+        return query if query is None else hybrid_query(self.context, query)
+```
+
+It returns a new query whose `SearchableText` is
+`{"query": <text>, "lancedb_mode": "hybrid"}` when all of these hold:
+`collective.lancedb.site_search_mode` is `hybrid`, `SearchableText` is a
+text with a word in it, the query has no `sort_on` and no `UID`, and the
+`SearchableText` index of the catalog is this add-on's. The query given is
+not changed. When one of them does not hold, it returns the query given,
+the same object. The index uses the mark only when it can give the hybrid
+ranking; otherwise the query is answered by keywords, as on the search
+page.
+
 ### Explaining the ranking (Python only)
 
 For people who can run code on the site (tests, scripts, debugging),
