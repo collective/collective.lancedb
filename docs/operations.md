@@ -104,7 +104,7 @@ Open the status page and look at the warnings `rebuild_needed`,
 | `manifest.kind` | Searches | Writing | What to do |
 |---|---|---|---|
 | `none` | go on | goes on | Nothing. |
-| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` lists `extractor` alone), **Index every document again** is enough. |
+| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` has `extractor` as its only key, with the recorded and the current version), **Index every document again** is enough. |
 | `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. |
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
@@ -140,10 +140,12 @@ or a Python `datetime`) could be written off by the server's offset.
 
 The version of the text extraction was raised for this, so after the
 upgrade every site whose table was up to date before shows
-`rebuild_needed`, with `extractor` alone in `manifest.stale` (when this is
-the only change of the upgrade). This is expected, on a UTC server too: whether rows were
-written on a server in another time zone before is often not known. To
-bring the rows up to date:
+`rebuild_needed`, with `extractor` as the only key of `manifest.stale`
+(for example `{"extractor": ["extract-1", "extract-2"]}`, the recorded and
+the current version; when this is the only change of the upgrade). This
+is expected, on a UTC server too: whether rows were written on a server
+in another time zone before is often not known. To bring the rows up to
+date:
 
 1. Upgrade the code in every process.
 2. Press **Index every document again** and let it finish. Searches go on
