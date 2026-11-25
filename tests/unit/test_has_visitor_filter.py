@@ -221,3 +221,12 @@ def test_a_default_leaves_the_other_names_counted() -> None:
 
 def test_without_defaults_the_path_counts() -> None:
     assert narrows({"path": "/plone/folder"})
+
+
+def test_empty_items_do_not_make_a_value_differ_from_the_default() -> None:
+    defaults = {"path": "/plone/folder"}
+    assert not narrows({"path": ["/plone/folder", ""]}, defaults=defaults)
+    assert not narrows({"path": ["/plone/folder", "  "]}, defaults=defaults)
+    assert not narrows(
+        {"path": ["/plone/folder"]}, defaults={"path": ["/plone/folder", ""]}
+    )

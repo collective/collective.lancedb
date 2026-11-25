@@ -376,15 +376,17 @@ form's own values:
 | an index with no value, an empty string, a string of spaces, a list of those, a record whose `query` is one of those | no |
 | `portal_type` with every type of `all_types` (the page's `types_list()`), as a string, a list or a record with a `query` only | no: the form's default |
 | `portal_type` with some of the types, or a record with an `operator` | yes |
-| `created` whose `query` is not after 1970-01-03 ("ever" in the form is 1970-01-02), has no `query`, is not a mapping, or cannot be compared with a date | no: Plone drops it |
+| `created` whose `query` is not after 1970-01-03 ("ever" in the form is 1970-01-02) or is missing | no: Plone drops it |
+| `created` that is not a mapping, or whose `query` cannot be compared with a date | no: it narrows nothing. Plone does not search with it: it drops the one, and raises an error of its own on the other (and Plone's search page cannot render a `created` that is not a mapping at all) |
 | `created` after that date | yes |
 | `Subject`, `path` and any other index with a value | yes |
 
 `defaults` names what a form of your own sends without a choice of the
 visitor, such as a hidden `path` of its section:
 `defaults={"path": "/site/section"}`. A value equal to its default is not
-counted; a single string and a list of one are the same, and strings
-are compared as they are (not trimmed). Another value, a path the
+counted; a single string and a list of one are the same, empty items
+(empty or spaces only) are left out of both, and the other strings are
+compared as they are (not trimmed). Another value, a path the
 visitor chose, is counted. Defaults never make counted what the table
 above does not count.
 

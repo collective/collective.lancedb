@@ -306,6 +306,25 @@ def test_live_search_is_not_changed(lance: Lance, answers: Any) -> None:
         '<span id="search-results-number">1</span> a</span>',
         # Nothing of the kind.
         "<p>nothing</p>",
+        # A ">" inside an attribute of the line or of the number.
+        '<span id="results-count" title="a > b">'
+        '<span id="search-results-number">1</span>'
+        " items matching your search terms.</span>",
+        '<span id="results-count">'
+        '<span id="search-results-number" title="a > b">1</span>'
+        " items matching your search terms.</span>",
+        # Self-closing tags.
+        '<span id="results-count"/><span id="search-results-number">1</span>'
+        " items matching your search terms.</span>",
+        '<span id="results-count"><span id="search-results-number"/>1</span>'
+        " items matching your search terms.</span>",
+        # An attribute given twice.
+        '<span id="results-count" class="a" class="b">'
+        '<span id="search-results-number">1</span>'
+        " items matching your search terms.</span>",
+        '<span id="results-count">'
+        '<span id="search-results-number" class="a" class="b">1</span>'
+        " items matching your search terms.</span>",
     ],
 )
 def test_unknown_shapes_are_left_as_they_are(
@@ -634,6 +653,10 @@ def test_another_notice_in_the_results_box_stays(
     notice = '<div class="alert alert-info">Search is temporarily unavailable.</div>'
     shapes = [
         notice,
+        '<div class="alert alert-info" title="a > b">No results were found.</div>',
+        '<div class="alert alert-info"/>No results were found.</div>',
+        '<div class="alert alert-info" class="alert alert-info">'
+        "No results were found.</div>",
         "<div>No results were found.</div>",
         '<div class="alert alert-info" role="status">No results were found.</div>',
         NO_RESULTS + NO_RESULTS,
@@ -752,3 +775,52 @@ def test_subsite_with_a_path_keeps_that_path(
     view(lance, context=subsite, path="/plone/elsewhere")()
     assert catalog_calls
     assert catalog_calls[0]["path"] == "/plone/elsewhere"
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        '<div id="search-results" title="a > b">',
+        '<div id="search-results" class="a" class="b">',
+    ],
+)
+def test_an_odd_results_box_keeps_its_notice(
+    lance: Lance, monkeypatch: pytest.MonkeyPatch, box: str
+) -> None:
+    require_text(lance)
+    template = (
+        '<span class="d-flex" id="results-count">'
+        '<span id="search-results-number">0</span>'
+        " items matching your search terms.</span>"
+        f"{box}{NO_RESULTS}</div>"
+    )
+    page = view(lance)
+    monkeypatch.setattr(
+        type(page), "index", lambda self, t=template: (self.results(), t)[1]
+    )
+    html = page()
+    assert ENTER_EN in html
+    assert NO_RESULTS in html
+
+
+def test_plones_markup_with_a_quoted_gt_elsewhere_is_changed(
+    lance: Lance, answers: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A ">" in an attribute of another element does not stop the change.
+    hybrid_setting(lance)
+    lance.match(lance.doc("kumquat"))
+    template = (
+        '<a title="x > y">link</a>'
+        '<span class="d-flex" id="results-count">'
+        '<span id="search-results-number">1</span>'
+        " items matching your search terms.</span>"
+    )
+    page = view(lance, SearchableText="kumquat")
+    monkeypatch.setattr(
+        type(page), "index", lambda self, t=template: (self.results(), t)[1]
+    )
+    html = page()
+    assert html.startswith(
+        '<a title="x > y">link</a><span class="d-flex" id="results-count">'
+    )
+    assert HYBRID_EN in html

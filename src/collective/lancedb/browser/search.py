@@ -117,8 +117,9 @@ def has_visitor_filter(
     not counted either (a ``created`` that is not a mapping, or whose query
     cannot be compared with a date). ``defaults`` names the values the
     caller's own form sends without a choice of the visitor (a hidden
-    path): a value equal to its default is not counted; strings are
-    compared as they are, a single string as a list of one. The form is
+    path): a value equal to its default is not counted; a single string
+    reads as a list of one, empty items are left out, and the other
+    strings are compared as they are (not trimmed). The form is
     not validated or repaired: what is counted goes to Plone as it is.
     """
     indexes = set(index_names) - {TEXT_INDEX}
@@ -155,11 +156,12 @@ def _is_mapping(value: Any) -> bool:
 
 
 def _strings(value: Any) -> frozenset[str] | None:
-    """A string or a list of strings as a set; None for other values."""
+    """A string or a list of strings as the set of its items that are not
+    empty (strings are not trimmed); None for other values."""
     if isinstance(value, str):
-        return frozenset([value])
+        value = [value]
     if isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
-        return frozenset(value)
+        return frozenset(v for v in value if v.strip())
     return None
 
 
@@ -306,10 +308,12 @@ class _Tag:
     attrs: tuple[tuple[str, str | None], ...]
     start: int
     end: int
+    plain: bool
 
 
 class _Tags(HTMLParser):
-    """The start tags of a page with their offsets."""
+    """The start tags of a page with their offsets. The parser is the one
+    reader of tags; the patterns below only read the text between them."""
 
     def __init__(self, page: str) -> None:
         super().__init__(convert_charrefs=False)
@@ -319,37 +323,43 @@ class _Tags(HTMLParser):
         self.feed(page)
         self.close()
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def _add(self, tag: str, attrs: list[tuple[str, str | None]], closed: bool) -> None:
         line, column = self.getpos()
         start = self._lines[line - 1] + column
         text = self.get_starttag_text() or ""
-        self.tags.append(_Tag(tag, tuple(attrs), start, start + len(text)))
+        names = [name for name, _value in attrs]
+        # Plone's markup only: not self-closing, no attribute given twice,
+        # no ">" inside an attribute's value.
+        plain = not closed and len(set(names)) == len(names) and ">" not in text[:-1]
+        self.tags.append(_Tag(tag, tuple(attrs), start, start + len(text), plain))
 
-    handle_startendtag = handle_starttag
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._add(tag, attrs, closed=False)
 
-
-def _with_id(tags: list[_Tag], value: str) -> list[_Tag]:
-    return [
-        tag for tag in tags if any(name == "id" and v == value for name, v in tag.attrs)
-    ]
-
-
-def _one_id(tag: _Tag) -> bool:
-    return sum(1 for name, _v in tag.attrs if name == "id") == 1
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._add(tag, attrs, closed=True)
 
 
-# These patterns read Plone's markup; they build none (closing tags are
-# written "<\/" so that they do not read as markup made here).
-_COUNT = re.compile(
-    r"(<span\b[^>]*>)([^<]*)(<span\b[^>]*>)([^<]*)(<\/span>)([^<]*)(<\/span>)"
-)
+def _only(tags: list[_Tag], value: str, name: str) -> _Tag | None:
+    """The one tag of the page with this id, when it is a plain ``name``."""
+    found = [tag for tag in tags if any(n == "id" and v == value for n, v in tag.attrs)]
+    if len(found) != 1 or found[0].name != name or not found[0].plain:
+        return None
+    return found[0]
+
+
+# These patterns read text and closing tags after a tag the parser found;
+# they build none (closing tags are written "<\/" so that they do not read
+# as markup made here).
+_TEXT = re.compile(r"[^<]*")
+_NUMBER_REST = re.compile(r"([^<]*)(<\/span>)[^<]*(?=<\/span>)")
+_NOTICE_REST = re.compile(r"([^<]*)<\/div>\s*(?=<\/div>)")
 
 
 @dataclass(frozen=True)
 class _CountLine:
-    """Plone's count line: its span, the number span inside it."""
+    """Plone's count line: where its inside is, the number span in it."""
 
-    start: int
     inner_start: int
     inner_end: int
     number_span: str
@@ -358,24 +368,20 @@ class _CountLine:
     @classmethod
     def find(cls, page: str) -> _CountLine | None:
         tags = _Tags(page).tags
-        lines = _with_id(tags, "results-count")
-        numbers = _with_id(tags, "search-results-number")
-        if len(lines) != 1 or len(numbers) != 1:
+        line = _only(tags, "results-count", "span")
+        number = _only(tags, "search-results-number", "span")
+        if line is None or number is None:
             return None
-        line, number = lines[0], numbers[0]
-        if line.name != "span" or number.name != "span":
+        if _TEXT.fullmatch(page, line.end, number.start) is None:
             return None
-        if not (_one_id(line) and _one_id(number)):
-            return None
-        match = _COUNT.match(page, line.start)
-        if match is None or match.start(3) != number.start:
+        rest = _NUMBER_REST.match(page, number.end)
+        if rest is None:
             return None
         return cls(
-            start=line.start,
-            inner_start=match.end(1),
-            inner_end=match.start(7),
-            number_span=match.group(3) + match.group(4) + match.group(5),
-            number=match.group(4),
+            inner_start=line.end,
+            inner_end=rest.end(),
+            number_span=page[number.start : rest.end(2)],
+            number=rest.group(1),
         )
 
     def replaced(self, page: str, text: str, number_span: str) -> str | None:
@@ -387,26 +393,27 @@ class _CountLine:
         return page[: self.inner_start] + inner + page[self.inner_end :]
 
 
-_NO_RESULTS = re.compile(r"(<div\b[^>]*>)(\s*<div\b[^>]*>([^<]*)<\/div>\s*)(<\/div>)")
-
-
 def _without_no_results(page: str, expected: str) -> str:
     """The page without Plone's "no results" sentence, when the results
     box holds exactly that sentence; otherwise the page as it is."""
     tags = _Tags(page).tags
-    boxes = _with_id(tags, "search-results")
-    if len(boxes) != 1 or boxes[0].name != "div" or not _one_id(boxes[0]):
+    box = _only(tags, "search-results", "div")
+    if box is None:
         return page
-    box = boxes[0]
-    match = _NO_RESULTS.match(page, box.start)
-    if match is None:
+    after = [tag for tag in tags if tag.start >= box.end]
+    if not after:
         return page
-    inner = [tag for tag in tags if box.end <= tag.start < match.end(2)]
-    if len(inner) != 1 or inner[0].name != "div":
+    notice = after[0]
+    if notice.name != "div" or not notice.plain:
         return page
-    if inner[0].attrs != (("class", "alert alert-info"),):
+    if page[box.end : notice.start].strip():
         return page
-    found = " ".join(html_text.unescape(match.group(3)).split())
+    if notice.attrs != (("class", "alert alert-info"),):
+        return page
+    rest = _NOTICE_REST.match(page, notice.end)
+    if rest is None:
+        return page
+    found = " ".join(html_text.unescape(rest.group(1)).split())
     if found != " ".join(str(expected).split()):
         return page
-    return page[: match.end(1)] + page[match.start(4) :]
+    return page[: box.end] + page[rest.end() :]
