@@ -500,9 +500,9 @@ access since the switch does not find it until it is indexed again.
 also deletes the rows of documents deleted since the switch (the catalog
 no longer has them, and the final authorization never shows them). It is
 not required for safety; press it right after going back to be back to
-the current state soon. Until it reaches a document edited since the
-switch, keyword search does not find that document, and on a large site
-that can take as long as the whole build (below).
+the current state soon. A document edited since the switch is not found
+until its row is written again and the readers have it; the build is one
+of the ways it is written again (see below).
 
 A document edited since the switch stays out of the search until its
 row is written again and the readers have the new version: its older
