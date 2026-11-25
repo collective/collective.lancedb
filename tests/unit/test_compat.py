@@ -7,8 +7,11 @@ from collective.lancedb.compat import check_installed
 from collective.lancedb.compat import classify
 
 
-def test_verified_pair() -> None:
-    lancedb, pylance = VERIFIED_PAIRS[0]
+@pytest.mark.parametrize(
+    ("lancedb", "pylance"), [("0.41.0", "14.0.2"), ("0.41.0", "14.0.3")]
+)
+def test_verified_pair(lancedb: str, pylance: str) -> None:
+    assert (lancedb, pylance) in VERIFIED_PAIRS
     assert classify(lancedb, pylance).status == "verified"
 
 
