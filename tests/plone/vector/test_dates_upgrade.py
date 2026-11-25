@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import lancedb
+import pyarrow as pa
 import pytest
 import transaction
 from tests.plone.catalog.test_end_to_end import World
@@ -345,3 +346,37 @@ def test_a_reader_elsewhere_reads_the_older_table_then_the_new_one(
     assert read_elsewhere(older, "previous")["refused"] is True
     older.reindex()
     assert read_elsewhere(older)["created"] == [True]
+
+
+def test_a_chunks_table_of_another_shape_does_not_hold_the_documents_back(
+    older: Older,
+) -> None:
+    from collective.lancedb.backend.schema import TIMESTAMP
+    from collective.lancedb.vector.vectorize import state_of
+
+    world = older.world  # noqa: F811
+    # The chunks table with one date only: a shape no version makes.
+    lancedb.connect(str(world.uri)).open_table(older.chunk_table).add_columns(
+        pa.schema([pa.field("created", TIMESTAMP)])
+    )
+    older.restart()
+    assert older.shapes() == ("older", "other")
+    before = older.rows(older.chunk_table)
+    older.save(lambda doc: doc.setTitle("Harbor opening hours, winter"))
+    # One round: the documents get their dates, in the round's transaction,
+    # which the refused chunks table does not take back.
+    world.worker.tick()
+    transaction.begin()
+    versions = manifest.read(world.portal).versions
+    assert versions is not None
+    assert versions.columns == manifest.columns_hash()
+    assert manifest.writes_held(world.portal) is None
+    assert older.shapes() == ("current", "other")
+    # The documents are written from then on; the chunks wait.
+    world.drain()
+    assert world.search("winter") == ["page"]
+    transaction.begin()
+    found = state_of(world.portal)
+    assert found is not None
+    assert world.portal["page"].UID() in found.pending
+    assert older.rows(older.chunk_table) == before
