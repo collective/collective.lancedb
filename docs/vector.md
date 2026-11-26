@@ -460,7 +460,9 @@ extra is missing, the number of threads is not set) wait. They are
 embedded once it is possible again; the status page counts them
 (`vector.pending`).
 
-A reader on another host takes up the written chunks every 30 seconds.
+A process other than the writer, on the same host or another, takes up
+the written chunks at its first vector or hybrid search 30 seconds or
+more after it last took them up.
 There is no stated upper bound from saving to being found: waiting,
 failures and pauses add to it.
 
@@ -541,7 +543,7 @@ is never loaded by the page):
 | `reset_pending` | Building the vectors again was asked and the table is not emptied yet. |
 | `cursor` | Whether a pass over every document is under way. |
 | `scanning` | Whether the vectors are being embedded or compared with every document. While `state` is `ready`, vector and hybrid searches answer meanwhile. |
-| `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). |
+| `chunks` | Rows of the chunks table of vector search (0 before vector search ran once). In a process other than the writer, the rows of the version that process last took up: it takes up a newer one with a vector or hybrid search only, so the count can lag behind the writer's. |
 | `index` | The approximate index of the vectors as the table reports it (`index_type`, `distance`, `segments`, `indexed_rows`, `unindexed_rows`), or `null` without one. Its segments are here: `index_segments` of [operations.md](operations.md) counts those of the documents table. |
 | `index_due` | **Build the vector index** is due: no index, `state` is `ready` and the table has 30,000 chunks or more (for example after **Build the vectors again**). The warning `vector_index_due` is shown meanwhile, unless the index is being made. |
 | `index_building_since` | When the worker took the request to make the index, while it makes it; `null` otherwise. It goes with the action's result, or when a new writer takes the lease (a process that stopped while making it). |

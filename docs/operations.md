@@ -257,6 +257,12 @@ date:
    `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is
    above zero, fix the cause, press **Retry failed jobs** and wait again
    for both counts to be 0.
+   `outbox.pending` counts deletions too, and is 0 only once they reached
+   LanceDB; `vector.pending` counts documents waiting to be embedded and
+   never a deletion, so it does not tell that a deletion arrived. A
+   script that reads these counts from the ZODB begins a new transaction
+   before each read (`transaction.begin()`): otherwise it keeps reading
+   the values of the transaction it began with.
 4. Only then look at the vectors. With vector search on, wait until
    `vector.state` is `ready` with `vector.pending` and `vector.failed` at
    0. Every document is embedded again (without a
