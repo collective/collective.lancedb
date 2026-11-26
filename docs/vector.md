@@ -589,6 +589,11 @@ failure there does not stop the keyword index; it is counted in
   `vector.scanning` stays true and `vector.after_apply_failures` keeps
   growing; vector and hybrid searches go on answering. `vector.last_error`
   names the error; if it does not go away, **Build the vectors again**.
+  The log has a warning that names the type of the error only, never its
+  message: `vectors could not be removed after a keyword write
+  (<type>); every document is compared with its vectors again`, or
+  `permissions of vectors could not be updated after a keyword write
+  (<type>); every document is compared with its vectors again`.
 - **The step itself failed.** Its notes are undone, and the documents of
   that write wait to be embedded instead (`vector.pending`), the deleted
   and the re-permitted ones included: the worker removes the vectors of

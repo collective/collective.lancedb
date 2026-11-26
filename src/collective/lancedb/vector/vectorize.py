@@ -193,16 +193,30 @@ def after_apply_changes(
         # The table is about to be emptied.
         return {}
     rows = 0
+    failed = _REMOVAL_FAILED
     try:
         if removed:
             rows += backend.delete_chunks(chunks, removed)
+        failed = _UPDATE_FAILED
         if updates:
             rows += backend.update_chunk_filters(chunks, updates)
     except ConflictError:
         raise
     except Exception as exc:
+        # The type only: a message may carry paths or text.
+        logger.warning(failed, type(exc).__name__)
         state.chunk_write_failed(type(exc).__name__)
     return {chunks: rows} if rows else {}
+
+
+_REMOVAL_FAILED = (
+    "vectors could not be removed after a keyword write (%s); "
+    "every document is compared with its vectors again"
+)
+_UPDATE_FAILED = (
+    "permissions of vectors could not be updated after a keyword write (%s); "
+    "every document is compared with its vectors again"
+)
 
 
 # -- the embedding tick ---------------------------------------------------------
