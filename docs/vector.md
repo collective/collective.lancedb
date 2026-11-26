@@ -327,13 +327,14 @@ were applied to their candidates, and merged by reciprocal rank fusion.
 - When the page asked for the hybrid ranking, this process can give it
   and there is at least one result, the count line says that pages close
   in meaning are included ("12 items, including pages close in meaning",
-  translated where a translation exists). The line changes only when the page holds Plone's own markup
-  for it; otherwise (a template of the site's own of another shape), with
-  no result, when this process cannot give the hybrid ranking, or when
-  the page is sorted, it is Plone's line. In a language without a
-  translation of the sentence it is shown in English: this package
-  translates it into Japanese (its `.mo` files are in the wheel), and a
-  `.po` file of another language translates it there.
+  translated where a translation exists). The line changes only when the
+  page holds Plone's own markup for it; otherwise (a template of the
+  site's own of another shape), with no result, when this process cannot
+  give the hybrid ranking, or when the page is sorted, it is Plone's
+  line. In a language without a translation of the sentence it is shown
+  in English: this package translates it into Japanese (its `.mo` files
+  are in the wheel), and a `.po` file of another language translates it
+  there.
 
 ### Ranking your own search view
 
