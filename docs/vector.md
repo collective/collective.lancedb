@@ -312,6 +312,11 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   search by hybrid search (`vector.site_search_answered`, empty results
   included) and how many times it fell back to keywords, by reason
   (`vector.site_search_fallbacks`), for all its sites together.
+- The search page's own form never sends a negation: Plone puts the words
+  through `munge_search_term`, which quotes `and`, `or` and `not`, drops
+  `-` and joins the words with `AND`. A negation makes the ranking fall
+  back to the keyword results only when code of your own calls
+  `hybrid_query` with a `SearchableText` that holds one.
 - An unexpected failure part way through the ranking (for example while
   the candidates are authorized) gives the keyword results too: the log
   says `site search answered by keywords` with the type of the error, and
@@ -389,7 +394,7 @@ form's own values:
 | In the form | Counted |
 |---|---|
 | `SearchableText` | never: it is the words, not a filter (words of spaces only are words) |
-| `sort_on`, `sort_order`, `b_start`, `b_size`, `advanced_search`, `pt_toggle`, `ajax_load`, `_authenticator`, `facet.*` and every other name that is not a catalog index | never |
+| `sort_on`, `sort_order`, `b_start`, `b_size`, `advanced_search`, `pt_toggle`, `ajax_load`, `_authenticator`, `facet.*` and every other name that is not a catalog index | no: it is not an index of the catalog. The function keeps no list of names: on a site whose catalog has an index of the same name, that name is counted like any other index |
 | an index with no value, an empty string, a string of spaces, a list of those, a record whose `query` is one of those | no |
 | `portal_type` with every type of `all_types` (the page's `types_list()`), as a string, a list or a record with a `query` only | no: the form's default |
 | `portal_type` with some of the types, or a record with an `operator` | yes |
