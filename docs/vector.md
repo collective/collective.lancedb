@@ -326,10 +326,8 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   ranking.
 - When the page asked for the hybrid ranking, this process can give it
   and there is at least one result, the count line says that pages close
-  in meaning are included, some of which may not contain the words
-  ("12 items matching your search terms or close to them in meaning
-  (some may not contain the words).", translated where a translation
-  exists). The line changes only when the page holds Plone's own markup
+  in meaning are included ("12 items, including pages close in meaning",
+  translated where a translation exists). The line changes only when the page holds Plone's own markup
   for it; otherwise (a template of the site's own of another shape), with
   no result, when this process cannot give the hybrid ranking, or when
   the page is sorted, it is Plone's line. In a language without a

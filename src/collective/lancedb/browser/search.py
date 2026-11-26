@@ -54,10 +54,7 @@ REQUIRE_TEXT = "collective.lancedb.site_search_require_text"
 
 HYBRID_COUNT = _(
     "search_results_count_hybrid",
-    default=(
-        "${number} items matching your search terms or close to them in "
-        "meaning (some may not contain the words)."
-    ),
+    default="${number} items, including pages close in meaning",
 )
 ENTER_WORDS = _("search_enter_words", default="Enter the words to search for.")
 #: Plone's sentence under an empty result list, to recognise it.
