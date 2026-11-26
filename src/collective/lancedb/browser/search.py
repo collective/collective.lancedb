@@ -200,12 +200,22 @@ def site_search_require_text(site: Any) -> bool:
     return bool(records[REQUIRE_TEXT].value) if REQUIRE_TEXT in records else False
 
 
+#: The function Plone's search page tidies the words with (its own in
+#: Plone 6.0, the one of plone.base from 6.1).
+_munge_search_term = (
+    getattr(plone_search, "_munge_search_term", None) or plone_search.munge_search_term
+)
+
+
 def _text_is_empty(query: Mapping[str, Any], form: Mapping[str, Any]) -> bool:
-    # Read as Plone reads it: the query's value, else the form's.
+    # Read as Plone reads it: the query's value, else the form's, empty
+    # when nothing is left once Plone has tidied it.
     text = query.get(TEXT_INDEX)
     if text is None:
         text = form.get(TEXT_INDEX)
-    return text is None or (isinstance(text, str) and not text.strip())
+    if text is None:
+        return True
+    return isinstance(text, str) and not _munge_search_term(text).strip()
 
 
 # -- the page ------------------------------------------------------------------
