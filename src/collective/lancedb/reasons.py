@@ -42,8 +42,6 @@ CHUNKS_NOT_BUILT = "chunks_not_built"
 MODEL_MISMATCH = "model_mismatch"
 #: The process cannot embed: no thread count, or the model cannot be loaded.
 EMBEDDING_UNAVAILABLE = "embedding_unavailable"
-#: The search text has more tokens than the embedding model takes.
-QUERY_TOO_LONG = "query_too_long"
 
 AVAILABILITY: frozenset[str] = frozenset(
     {
@@ -61,7 +59,6 @@ AVAILABILITY: frozenset[str] = frozenset(
         CHUNKS_NOT_BUILT,
         MODEL_MISMATCH,
         EMBEDDING_UNAVAILABLE,
-        QUERY_TOO_LONG,
     }
 )
 CALLER: frozenset[str] = frozenset({ACL_UNREADABLE})

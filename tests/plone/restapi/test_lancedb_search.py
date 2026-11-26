@@ -425,7 +425,6 @@ def test_vector_mode_deeper_than_100_gives_400(
         ("chunks_not_built", 503),
         ("model_mismatch", 503),
         ("embedding_unavailable", 503),
-        ("query_too_long", 503),
         ("unsupported_syntax", 400),
     ],
 )

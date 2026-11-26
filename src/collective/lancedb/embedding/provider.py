@@ -54,9 +54,9 @@ class EmbeddingDimensionMismatch(RuntimeError):
 
 
 class EmbeddingInputTooLong(RuntimeError):
-    """A text has more tokens than the model takes.
+    """A passage has more tokens than the model takes.
 
-    The model would drop the end of the text without saying so.
+    The model would drop the end of the passage without saying so.
     """
 
 
@@ -427,18 +427,23 @@ class FastEmbedProvider:
     # -- embedding (EmbeddingProvider) --------------------------------------------
 
     def embed_passages(self, texts: Sequence[str]) -> list[Vector]:
-        return self._embed([self._spec.passage_prefix + text for text in texts])
-
-    def embed_query(self, text: str) -> Vector:
-        return self._embed([self._spec.query_prefix + text])[0]
-
-    def _embed(self, inputs: list[str]) -> list[Vector]:
+        inputs = [self._spec.passage_prefix + text for text in texts]
         engine = self._loaded()
         for text in inputs:
-            # The model would cut a longer text and embed what is left.
+            # Passages are chunked to fit; a longer one would lose its end
+            # unnoticed.
             check_token_count(
                 len(engine.counter.encode(text).ids), limit=engine.max_tokens
             )
+        return self._embed(engine, inputs)
+
+    def embed_query(self, text: str) -> Vector:
+        # Not counted: the model's tokenizer cuts a longer query, and its
+        # beginning is what the search is for.
+        engine = self._loaded()
+        return self._embed(engine, [self._spec.query_prefix + text])[0]
+
+    def _embed(self, engine: _Engine, inputs: list[str]) -> list[Vector]:
         vectors: list[Vector] = []
         for start in range(0, len(inputs), BATCH_SIZE):
             batch = inputs[start : start + BATCH_SIZE]

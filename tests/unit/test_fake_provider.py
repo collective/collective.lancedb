@@ -76,8 +76,14 @@ def test_text_over_the_limit_is_refused() -> None:
         fake.embed_passages(["a", "a b c d e"])
     # A refused call embeds nothing.
     assert fake.calls == [("passages", ("a b c d",))]
-    with pytest.raises(EmbeddingInputTooLong):
-        fake.embed_query("a b c d e")
+
+
+def test_a_query_over_the_limit_is_embedded_by_its_beginning() -> None:
+    # As a model's tokenizer does: the words past the limit are dropped.
+    fake = FakeEmbeddingProvider(max_tokens=6, prefix_tokens=2)
+    long = "a b c d e f g"
+    assert fake.embed_query(long) == fake.embed_query("a b c d")
+    assert fake.calls[0] == ("query", (long,))
 
 
 def test_scripted_failure() -> None:

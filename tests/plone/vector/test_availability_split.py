@@ -4,7 +4,6 @@ through ``search_unavailable_reason`` and ``ranked_hits``."""
 
 from __future__ import annotations
 
-import inspect
 from typing import Any
 
 import pytest
@@ -12,9 +11,6 @@ from zope.annotation.interfaces import IAnnotations
 
 from collective.lancedb import reasons
 from collective.lancedb.embedding.provider import THREADS_ENV
-from collective.lancedb.search.service import SearchUnavailable
-from collective.lancedb.vector import availability
-from collective.lancedb.vector import service
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.service import search_unavailable_reason
 from collective.lancedb.vector.state import KEY
@@ -137,7 +133,7 @@ def test_explicit_rebuild_proceeds_under_model_mismatch(site: Site) -> None:
     assert search_reason(site) is None
 
 
-def test_too_long_query_changes_no_state(
+def test_long_query_changes_no_state(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     searching = Searching(site)
@@ -161,41 +157,14 @@ def test_too_long_query_changes_no_state(
     before = snapshot()
     record._p_changed = False
     long_text = " ".join(f"word{number}" for number in range(600))
-    with pytest.raises(SearchUnavailable) as refused:
-        searching.search(long_text, "hybrid")
-    assert refused.value.reason == reasons.QUERY_TOO_LONG
-    # A property of this one query: nothing about the site changed.
+    # More tokens than the model takes: answered by the beginning, and
+    # nothing about the site changed.
+    assert searching.search(long_text, "hybrid").hits
     assert snapshot() == before
     assert not record._p_changed
     # The next, shorter search is answered, and the worker goes on.
     assert len(searching.search("search", "vector").hits) == 3
     assert site.tick().done == 1
-
-
-def test_query_too_long_is_not_in_site_level_functions(site: Site) -> None:
-    # Whether a query is too long is decided where the query is embedded,
-    # and nowhere a site is judged without a query.
-    for function in (
-        service.search_unavailable_reason,
-        service.search_provider,
-        availability.embed_blocker,
-        availability.contract_reason,
-        vectorize.current_blocker,
-        vectorize.run_tick,
-        vectorize.tick,
-        vectorize.request_rebuild,
-    ):
-        source = inspect.getsource(function)
-        assert "QUERY_TOO_LONG" not in source, function.__name__
-        assert "query_too_long" not in source, function.__name__
-    assert "QUERY_TOO_LONG" in inspect.getsource(service.rank_candidates)
-    # And no state of a site makes the site-level answer say it.
-    site.setting("vector_enabled", True)
-    answers = {search_unavailable_reason(site.portal, load=True)}
-    site.write(site.doc("a"))
-    site.tick()
-    answers.add(search_unavailable_reason(site.portal, load=True))
-    assert reasons.QUERY_TOO_LONG not in answers
 
 
 def _other_model(site: Site) -> Any:

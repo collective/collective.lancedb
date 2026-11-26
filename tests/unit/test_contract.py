@@ -134,9 +134,7 @@ def test_contract_reasons_match_reasons_module() -> None:
     assert check(None, CURRENT) in reasons.AVAILABILITY
     other = dataclasses.replace(CURRENT, dimension=768)
     assert check(other, CURRENT) in reasons.AVAILABILITY
-    assert {reasons.EMBEDDING_UNAVAILABLE, reasons.QUERY_TOO_LONG} <= (
-        reasons.AVAILABILITY
-    )
+    assert reasons.EMBEDDING_UNAVAILABLE in reasons.AVAILABILITY
     # The two reasons of a site that does not offer the mode are another kind.
     assert reasons.kind(reasons.CHUNKS_NOT_BUILT) == "availability"
     assert reasons.kind(reasons.VECTOR_NOT_INSTALLED) == "not_offered"

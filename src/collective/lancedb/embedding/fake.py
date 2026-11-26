@@ -24,8 +24,10 @@ class FakeEmbeddingProvider:
     """``EmbeddingProvider`` and ``TokenBoundaries`` without a model.
 
     A token is a word or a single symbol. ``prefix_tokens`` stands for the
-    tokens a real model spends on its prefix and special tokens. A text
-    that contains one of ``fail_on`` makes the call raise ``RuntimeError``.
+    tokens a real model spends on its prefix and special tokens. A passage
+    over the limit is refused; a longer query is embedded by its beginning,
+    as a model's tokenizer cuts it. A text that contains one of ``fail_on``
+    makes the call raise ``RuntimeError``.
     """
 
     def __init__(
@@ -100,19 +102,27 @@ class FakeEmbeddingProvider:
     # -- EmbeddingProvider --------------------------------------------------------
 
     def embed_passages(self, texts: Sequence[str]) -> list[Vector]:
+        for text in texts:
+            check_token_count(self.count(text), limit=self.passage_budget())
         return self._embed("passages", tuple(texts))
 
     def embed_query(self, text: str) -> Vector:
         return self._embed("query", (text,))[0]
 
     def _embed(self, role: str, texts: tuple[str, ...]) -> list[Vector]:
-        for text in texts:
-            check_token_count(self.count(text), limit=self.passage_budget())
         self.calls.append((role, texts))
         for text in texts:
             if any(marker in text for marker in self._fail_on):
                 raise RuntimeError("the fake model was told to fail on this text")
-        return [self._vector(text) for text in texts]
+        return [self._vector(self._beginning(text)) for text in texts]
+
+    def _beginning(self, text: str) -> str:
+        """What a model's tokenizer keeps of ``text``: its first tokens."""
+        offsets = self.offsets(text)
+        budget = self.passage_budget()
+        if len(offsets) <= budget:
+            return text
+        return text[: offsets[budget - 1][1]]
 
     def _vector(self, text: str) -> Vector:
         values = [0.0] * self._dimension

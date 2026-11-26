@@ -195,8 +195,10 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   without the operators and quotes. A negation is refused with `400`
   (`unsupported_syntax`), and so is what keyword search refuses, a `?`
   among it.
-- A query longer than the model's token limit answers `503`
-  (`query_too_long`).
+- A query with more tokens than the model takes is not refused: the
+  model embeds its beginning (the default model takes 512 tokens, its
+  prefix and special tokens included). In `mode=hybrid`, the keyword side
+  still searches the whole query.
 - `mode=hybrid` merges the keyword and the vector rankings by reciprocal
   rank fusion (`k = 60`, no weights); equal scores are ordered by uid. A
   document found by one side only keeps its rank from that side.
@@ -303,8 +305,8 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   page.
 - When vector search cannot answer (not installed, turned off, vectors not
   built, another model, no embedding threads, a model that cannot be
-  loaded, a negation, a query too long, the chunks table unreadable), the
-  page gives the keyword results, without any notice. The settings page
+  loaded, a negation, the chunks table unreadable), the page gives the
+  keyword results, without any notice. The settings page
   of **LanceDB search** says whether the hybrid ranking is available in
   that process; the status page shows the reason (`vector.search_reason`).
   The status page also shows, for the process that answers it and since
@@ -440,7 +442,6 @@ The reasons, in the order they are checked:
 | `chunks_not_built` | `503` | The documents are not embedded yet, or are being embedded again. | Wait. |
 | `model_mismatch` | `503` | The vectors were made with another model than the one configured. | Build the vectors again, or configure the model they were made with. |
 | `embedding_unavailable` | `503` | This process cannot embed: the number of threads is not set, the model files cannot be loaded, or the model is still loading. | Set `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`, put the model files in `FASTEMBED_CACHE_PATH`. |
-| `query_too_long` | `503` | The query has more tokens than the model takes. | Shorten the query. |
 
 The checks of keyword search come first (`not_built`, `lance_unavailable`
 and the others of [reasons.md](reasons.md)).
