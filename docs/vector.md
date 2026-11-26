@@ -307,8 +307,8 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   page.
 - When vector search cannot answer (not installed, turned off, vectors not
   built, another model, no embedding threads, a model that cannot be
-  loaded, a negation, the chunks table unreadable), the page gives the
-  keyword results, without any notice. The settings page
+  loaded, the chunks table unreadable), the page gives the keyword
+  results, without any notice. The settings page
   of **LanceDB search** says whether the hybrid ranking is available in
   that process; the status page shows the reason (`vector.search_reason`).
   The status page also shows, for the process that answers it and since

@@ -197,8 +197,8 @@ def site_search_require_text(site: Any) -> bool:
     return bool(records[REQUIRE_TEXT].value) if REQUIRE_TEXT in records else False
 
 
-#: The function Plone's search page tidies the words with (its own in
-#: Plone 6.0, the one of plone.base from 6.1).
+#: The function Plone's search page tidies the words with: the module's
+#: ``_munge_search_term`` where it has one, else its ``munge_search_term``.
 _munge_search_term = (
     getattr(plone_search, "_munge_search_term", None) or plone_search.munge_search_term
 )
