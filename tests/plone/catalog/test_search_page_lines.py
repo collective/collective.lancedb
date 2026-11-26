@@ -29,10 +29,16 @@ ENTER_JA = (
 pytestmark = pytest.mark.plone
 
 PREFIX = "collective.lancedb"
-HYBRID_EN = (
-    "items matching your search terms or close to them in meaning "
-    "(some may not contain the words)."
+HYBRID_EN = "items, including pages close in meaning"
+#: The longer sentence of earlier versions, which wrapped on a phone.
+OLD_HYBRID_EN = "close to them in meaning"
+#: The Japanese sentence after the number, as this package ships it.
+HYBRID_JA = (
+    " \u4ef6\uff08\u5185\u5bb9\u306e\u8fd1\u3044\u30da\u30fc\u30b8\u3092"
+    "\u542b\u307f\u307e\u3059\uff09"
 )
+#: Words of the longer Japanese sentence of earlier versions.
+OLD_HYBRID_JA = "\u691c\u7d22\u8a9e\u3092\u542b\u307e\u306a\u3044"
 ENTER_EN = "Enter the words to search for."
 PLONE_LINE = "items matching your search terms."
 NO_RESULTS = '<div class="alert alert-info">No results were found.</div>'
@@ -150,7 +156,9 @@ def test_hybrid_sentence_replaces_the_count_line(lance: Lance, answers: Any) -> 
     html = view(lance, SearchableText="kumquat")()
     line = count_line(html)
     assert HYBRID_EN in line
-    assert '<span id="search-results-number"' in line and ">1</span>" in line
+    assert OLD_HYBRID_EN not in html
+    # One result is counted in the same sentence, as before.
+    assert line.endswith(">1</span> " + HYBRID_EN)
     assert html.count('id="results-count"') == 1
 
 
@@ -221,6 +229,32 @@ def test_hybrid_sentence_is_translated(lance: Lance, answers: Any, domain: Any) 
     assert line.endswith("\u4ef6\uff08\u8fd1\u3044\u5185\u5bb9\uff09")
     language(lance, "de")
     assert HYBRID_EN in count_line(view(lance, SearchableText="kumquat")())
+
+
+def shipped_japanese() -> dict[str, str]:
+    """The Japanese messages this package ships, read from its ``.po``
+    (the ``.mo`` is made from it when the package is built)."""
+    from pathlib import Path
+
+    import collective.lancedb
+
+    po = Path(collective.lancedb.__file__).parent / "locales/ja/LC_MESSAGES"
+    text = (po / "collective.lancedb.po").read_text(encoding="utf-8")
+    return dict(re.findall(r'msgid "([^"]+)"\nmsgstr "([^"]*)"', text))
+
+
+def test_hybrid_sentence_in_the_shipped_japanese(
+    lance: Lance, answers: Any, domain: Any
+) -> None:
+    domain.addCatalog(_Messages("ja", shipped_japanese()))
+    hybrid_setting(lance)
+    lance.match(lance.doc("kumquat"))
+    language(lance, "ja")
+    html = view(lance, SearchableText="kumquat")()
+    line = count_line(html)
+    assert line.endswith(">1</span>" + HYBRID_JA)
+    assert OLD_HYBRID_JA not in html
+    assert HYBRID_EN not in html
 
 
 def test_translation_is_escaped_and_numbered(

@@ -26,9 +26,9 @@ msgstr "全文検索は一時的に使えません。しばらくしてからも
 msgid "search_bad_expression"
 msgstr "この検索の式は全文検索に使えません。"
 
-#. Default: "${number} items matching your search terms or close to them in meaning (some may not contain the words)."
+#. Default: "${number} items, including pages close in meaning"
 msgid "search_results_count_hybrid"
-msgstr "${number} 件が検索語、または近い内容に該当します（検索語を含まないページもあります）"
+msgstr "${number} 件（内容の近いページを含みます）"
 
 #. Default: "Enter the words to search for."
 msgid "search_enter_words"
