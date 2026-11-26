@@ -438,8 +438,8 @@ class FastEmbedProvider:
         return self._embed(engine, inputs)
 
     def embed_query(self, text: str) -> Vector:
-        # Not counted: the model's tokenizer cuts a longer query, and its
-        # beginning is what the search is for.
+        # Not counted: the model's tokenizer cuts a longer query to the
+        # model's limit, and the search is answered with what it keeps.
         engine = self._loaded()
         return self._embed(engine, [self._spec.query_prefix + text])[0]
 

@@ -196,8 +196,10 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   (`unsupported_syntax`), and so is what keyword search refuses, a `?`
   among it.
 - A query with more tokens than the model takes is not refused: the
-  model embeds its beginning (the default model takes 512 tokens, its
-  prefix and special tokens included). In `mode=hybrid`, the keyword side
+  model's tokenizer cuts it to the model's limit. With the default model
+  the beginning is kept (512 tokens, its prefix and special tokens
+  included). With another model, the length and which end is kept depend
+  on the settings of its tokenizer. In `mode=hybrid`, the keyword side
   still searches the whole query.
 - `mode=hybrid` merges the keyword and the vector rankings by reciprocal
   rank fusion (`k = 60`, no weights); equal scores are ordered by uid. A

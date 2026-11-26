@@ -26,8 +26,8 @@ class FakeEmbeddingProvider:
     A token is a word or a single symbol. ``prefix_tokens`` stands for the
     tokens a real model spends on its prefix and special tokens. A passage
     over the limit is refused; a longer query is embedded by its beginning,
-    as a model's tokenizer cuts it. A text that contains one of ``fail_on``
-    makes the call raise ``RuntimeError``.
+    as the default model's tokenizer cuts it. A text that contains one of
+    ``fail_on`` makes the call raise ``RuntimeError``.
     """
 
     def __init__(
