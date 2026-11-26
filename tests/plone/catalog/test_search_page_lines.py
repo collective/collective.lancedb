@@ -492,6 +492,50 @@ def test_only_spaces_and_no_filter_asks_for_words(
     assert ENTER_EN in count_line(html)
 
 
+#: Words Plone's search page turns into no text at all: its marks of
+#: syntax become spaces and empty quotes are dropped.
+MUNGED_TO_NOTHING = ["-", "?", "+", "*", "? * +", '""', '" "', "-\u3000*"]
+
+
+@pytest.mark.parametrize("text", MUNGED_TO_NOTHING)
+def test_words_plone_makes_nothing_of_ask_for_words(
+    lance: Lance, catalog_calls: list[Any], text: str
+) -> None:
+    lance.doc("kumquat")
+    require_text(lance)
+    catalog_calls.clear()
+    html = view(lance, SearchableText=text)()
+    assert catalog_calls == []
+    line = count_line(html)
+    assert ENTER_EN in line and HIDDEN_NUMBER in line
+    assert results_box(html).strip() == ""
+
+
+@pytest.mark.parametrize("text", ["kumquat-", "-kumquat", "kumquat*", '"kumquat"'])
+def test_words_with_marks_are_searched(
+    lance: Lance, catalog_calls: list[Any], text: str
+) -> None:
+    require_text(lance)
+    lance.match(lance.doc("kumquat"))
+    catalog_calls.clear()
+    html = view(lance, SearchableText=text)()
+    assert catalog_calls
+    assert ENTER_EN not in html
+    assert PLONE_LINE in count_line(html)
+
+
+@pytest.mark.parametrize("text", MUNGED_TO_NOTHING)
+def test_words_plone_makes_nothing_of_are_searched_when_off(
+    lance: Lance, catalog_calls: list[Any], text: str
+) -> None:
+    lance.doc("kumquat")
+    require_text(lance, False)
+    catalog_calls.clear()
+    html = view(lance, SearchableText=text)()
+    assert catalog_calls, "Plone searches as before"
+    assert ENTER_EN not in html
+
+
 @pytest.mark.parametrize("form", [{}, {"sort_on": "Date"}])
 def test_nothing_or_sort_only_asks_for_words(
     lance: Lance, catalog_calls: list[Any], form: dict[str, Any]
@@ -560,7 +604,7 @@ def test_a_date_after_ever_is_searched(lance: Lance, catalog_calls: list[Any]) -
     assert catalog_calls
 
 
-@pytest.mark.parametrize("text", [" ", "\u3000"])
+@pytest.mark.parametrize("text", [" ", "\u3000", "-", '""'])
 @pytest.mark.parametrize("extra", [{"Subject": ["harbour"]}, {"path": "/plone"}])
 def test_only_spaces_with_a_filter_goes_to_plone_unchanged(
     lance: Lance, catalog_calls: list[Any], text: str, extra: dict[str, Any]
@@ -592,6 +636,9 @@ def test_words_not_a_string_are_left_to_plone(lance: Lance) -> None:
     assert page._asks_for_words({}) is False
     assert page._asks_for_words({"SearchableText": []}) is False
     assert page._asks_for_words({"SearchableText": ""}) is True
+    # The query's words are read as Plone reads them too.
+    assert page._asks_for_words({"SearchableText": "? -"}) is True
+    assert page._asks_for_words({"SearchableText": "a-"}) is False
 
 
 def test_words_in_the_form_when_the_query_has_none(lance: Lance) -> None:

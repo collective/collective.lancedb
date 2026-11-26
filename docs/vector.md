@@ -391,7 +391,7 @@ form's own values:
 
 | In the form | Counted |
 |---|---|
-| `SearchableText` | never: it is the words, not a filter (words of spaces only are words) |
+| `SearchableText` | never: it is the words, not a filter (words of spaces only, or empty once Plone has tidied them, such as `-`, are words) |
 | `sort_on`, `sort_order`, `b_start`, `b_size`, `advanced_search`, `pt_toggle`, `ajax_load`, `_authenticator`, `facet.*` and every other name that is not a catalog index | never |
 | an index with no value, an empty string, a string of spaces, a list of those, a record whose `query` is one of those | no |
 | `portal_type` with every type of `all_types` (the page's `types_list()`), as a string, a list or a record with a `query` only | no: the form's default |

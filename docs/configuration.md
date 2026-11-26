@@ -94,10 +94,12 @@ the full-text ranking (`@lancedb-search` has its own `mode`).
 Whether the site's search page (`@@search`) asks for words instead of
 searching when it is given none. Off: the page searches as Plone's does;
 without words it lists everything the form allows. On: when the search
-text is empty or only spaces **and** the visitor chose no filter, the
-page does not search; its count line says "Enter the words to search
-for." (translated where a translation exists), the count badge and
-Plone's "No results were found." under it are hidden.
+text is empty once Plone has tidied it (Plone's search page turns `?`,
+`-`, `+` and `*` into spaces and drops empty quotes, so `-` or `""` is
+empty) **and** the visitor chose no filter, the page does not search;
+its count line says "Enter the words to search for." (translated where
+a translation exists), the count badge and Plone's "No results were
+found." under it are hidden.
 
 A filter chosen by the visitor is still searched without words, as
 before: a tag (the tag links of documents open the search page with the
