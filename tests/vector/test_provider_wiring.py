@@ -566,8 +566,15 @@ def test_text_over_the_limit_is_refused_not_cut(library: Library) -> None:
         made.embed_passages(["b", fits + " a"])
     # Nothing of the refused call reached the model.
     assert library.embedded == [[f"passage: {fits}"]]
-    with pytest.raises(EmbeddingInputTooLong):
-        made.embed_query(" ".join(["a"] * 509))
+
+
+def test_a_query_over_the_limit_goes_to_the_model_whole(library: Library) -> None:
+    # The model's tokenizer cuts a query and embeds its beginning.
+    library.limit = 512
+    made = provider()
+    long = " ".join(["a"] * 600)
+    made.embed_query(long)
+    assert library.embedded == [[f"query: {long}"]]
 
 
 def test_calls_to_the_model_have_at_most_32_texts(library: Library) -> None:

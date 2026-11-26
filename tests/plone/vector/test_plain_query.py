@@ -100,10 +100,11 @@ def test_vector_search_without_a_word_is_refused(flow: Flow, text: str) -> None:
 
 def test_vector_search_limits_are_as_before(flow: Flow) -> None:  # noqa: F811
     until_ready(flow)
-    # Too many tokens for the model: refused as before, not cut.
-    words = " ".join(f"word{number}?" for number in range(80))
+    # More tokens than the model takes: the model embeds the beginning.
+    words = "harbor " + " ".join(f"word{number}?" for number in range(80))
     code, found = flow.rest(words, "vector")
-    assert (code, found["error"]["reason"]) == (503, "query_too_long")
+    assert code == 200, found
+    assert flow.ids(found)
     # Longer than a search text may be.
     code, found = flow.rest("a" * 5000, "vector")
     assert code == 400

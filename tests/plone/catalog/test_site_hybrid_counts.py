@@ -50,6 +50,14 @@ def test_a_fallback_is_counted_by_its_reason(
     assert site_search_counts() == (0, {reason: 1})
 
 
+def test_a_query_longer_than_the_model_takes_is_ranked(world: World) -> None:
+    # The model embeds the beginning: the page keeps the hybrid ranking.
+    text = "search " + " ".join(f"w{number}" for number in range(600))
+    found = world.search(text)
+    assert site_search_counts() == (1, {})
+    assert "near" in found
+
+
 def test_a_keyword_site_counts_nothing(world: World) -> None:
     world.vector.setting("site_search_mode", "keyword")
     world.search()

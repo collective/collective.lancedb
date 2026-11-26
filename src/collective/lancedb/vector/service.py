@@ -34,7 +34,6 @@ from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.models import UnknownModel
-from collective.lancedb.embedding.provider import EmbeddingInputTooLong
 from collective.lancedb.embedding.provider import EmbeddingUnavailable
 from collective.lancedb.embedding.provider import resolve_spec
 from collective.lancedb.embedding.provider import shared_provider
@@ -367,8 +366,6 @@ def rank_candidates(
         query = provider.embed_query(sentence)
     except ConflictError:
         raise
-    except EmbeddingInputTooLong as exc:
-        raise RankingRefused(reasons.QUERY_TOO_LONG) from exc
     except EmbeddingUnavailable as exc:
         raise RankingRefused(exc.reason) from exc
     except Exception as exc:

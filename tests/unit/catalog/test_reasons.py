@@ -37,7 +37,6 @@ KINDS = [
     ("chunks_not_built", "availability"),
     ("model_mismatch", "availability"),
     ("embedding_unavailable", "availability"),
-    ("query_too_long", "availability"),
 ]
 
 

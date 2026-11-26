@@ -203,11 +203,12 @@ def test_missing_chunks_table_is_a_reason_not_an_empty_answer(
     assert refused.value.reason == reasons.LANCE_UNAVAILABLE
 
 
-def test_too_long_query_gives_query_too_long(searching: Searching) -> None:
-    text = " ".join(f"word{number}" for number in range(600))
-    with pytest.raises(SearchUnavailable) as refused:
-        searching.search(text, "vector")
-    assert refused.value.reason == reasons.QUERY_TOO_LONG
+def test_a_query_longer_than_the_model_takes_is_answered(
+    searching: Searching,
+) -> None:
+    text = "search " + " ".join(f"word{number}" for number in range(600))
+    assert searching.search(text, "vector").hits
+    assert searching.search(text, "hybrid").hits
 
 
 def test_chunks_handle_is_refreshed_before_the_search(

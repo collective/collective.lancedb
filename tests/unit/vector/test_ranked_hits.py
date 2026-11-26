@@ -280,13 +280,24 @@ def test_each_mode_is_asked_with_its_own_input() -> None:
     assert world.model.calls == []
 
 
-def test_query_over_the_token_limit_is_query_too_long() -> None:
+LONG = "search results " + " ".join(f"w{number}" for number in range(20))
+HEAD = "search results " + " ".join(f"w{number}" for number in range(8))
+
+
+def test_a_query_over_the_token_limit_is_ranked_by_its_beginning() -> None:
     world = World(BODIES)
-    words = All(tuple(Term(f"w{number}") for number in range(11)))
-    with pytest.raises(RankingRefused) as refused:
-        world.rank("vector", words)
-    assert refused.value.reason == reasons.QUERY_TOO_LONG
-    assert world.catalog.queries == []
+    long = world.rank("vector", LONG)
+    head = world.rank("vector", HEAD)
+    assert uids(long) == uids(head)
+    assert uids(long)[0] == "search"
+    assert world.model.calls[0] == ("query", (LONG,))
+
+
+def test_a_hybrid_query_over_the_token_limit_is_answered() -> None:
+    world = World(BODIES)
+    words = All(tuple(Term(word) for word in LONG.split()))
+    ranked = world.rank("hybrid", words)
+    assert uids(ranked)[0] == "search"
 
 
 def test_failing_model_is_embedding_unavailable() -> None:

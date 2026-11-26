@@ -112,3 +112,14 @@ def test_reference_vectors(provider: FastEmbedProvider) -> None:
     # To record new values: print [[round(v, 6) for v in vector] for vector in vectors].
     for vector, expected in zip(vectors, REFERENCE, strict=True):
         assert vector == pytest.approx(expected, abs=1e-4)
+
+
+def test_a_long_query_is_embedded_by_its_beginning(provider: FastEmbedProvider) -> None:
+    text = " ".join(SENTENCES[:3] * 60)
+    query = "query: " + text
+    # The model takes 512 tokens: 510 of the text and its two special ones.
+    offsets = provider.offsets(query)
+    assert len(offsets) > 512
+    head = query[: offsets[509][1]][len("query: ") :]
+    whole = list(provider.embed_query(text))
+    assert cosine(whole, list(provider.embed_query(head))) > 0.9999

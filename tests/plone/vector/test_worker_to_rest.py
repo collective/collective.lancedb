@@ -30,7 +30,6 @@ from collective.lancedb.maintenance.status import collect_status
 from collective.lancedb.maintenance.status import plain
 from collective.lancedb.search.service import SearchRequest
 from collective.lancedb.search.service import SearchService
-from collective.lancedb.search.service import SearchUnavailable
 from collective.lancedb.vector import service
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.state import ensure_record
@@ -216,20 +215,21 @@ def test_building_without_threads_keeps_its_place(flow: Flow) -> None:
     assert flow.embedded() == INDEXED
 
 
-def test_too_long_query_changes_no_state(flow: Flow) -> None:
-    """T3: the status and the worker's status are the same before and after
-    a query that is too long, and the next edit is embedded as usual."""
+def test_long_query_changes_no_state(flow: Flow) -> None:
+    """T3: a query with more tokens than the model takes is answered, the
+    status and the worker's status are the same before and after it, and
+    the next edit is embedded as usual."""
     until_ready(flow)
     flow.tick()  # settle the last round
     before = plain(collect_status(flow.portal).values["vector"])
     worker_before = plain(flow.world.worker.status())
-    words = " ".join(f"word{number}" for number in range(80))
+    words = "harbor " + " ".join(f"word{number}" for number in range(80))
     code, found = flow.rest(words, "hybrid")
-    assert (code, found["error"]["reason"]) == (503, "query_too_long")
-    # The same refusal in a transaction that is committed: nothing kept.
-    with pytest.raises(SearchUnavailable) as raised:
-        SearchService(flow.portal).search(SearchRequest(text=words, mode="vector"))
-    assert raised.value.reason == "query_too_long"
+    assert code == 200, found
+    assert flow.ids(found)
+    # The same search in a transaction that is committed: nothing kept.
+    answer = SearchService(flow.portal).search(SearchRequest(text=words, mode="vector"))
+    assert answer.items
     transaction.commit()
     assert plain(collect_status(flow.portal).values["vector"]) == before
     assert plain(flow.world.worker.status()) == worker_before
