@@ -13,7 +13,7 @@ It lists, for the process that served the page:
 |---|---|
 | `worker` | This process's role and, in a writer, its worker: whether it runs and holds the lease, why it does not write (`blocked_reason`), the check of the LanceDB directory (`store`, with the file system type under `filesystem`), the lancedb and pylance versions (`compat`), counters of conflicts, slow writes and skipped jobs, the last duplicate scan. `conflicts` counts the ticks whose commit met an edit (in the queue), and also the commits that publish a version after maintenance and those of the duplicate scan; `sweep_conflicts`, `reconcile_conflicts` (the [periodic reconciliation](#periodic-reconciliation), which reads the same range again next time) and `after_commit_conflicts` count those of their own steps. `writer_id` holds the host name. |
 | `lease` | Who holds the lease, and until when. |
-| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. `required_body_contract` is the site's extraction contract (see [After upgrading the add-on](#after-upgrading-the-add-on)). `reconcile` is the periodic reconciliation: where the pass under way stands, and the figures of the last pass (`documents` looked at, `queued` for writing again, `cut_ranges` written again whole, and `rows_beyond_catalog` and `versions_beyond_catalog`: the net difference between the live rows, or the versions, and the catalog's documents. Orphaned rows add to it and missing rows take from it, so they can cancel out: 0 does not prove that nothing is out of place). |
+| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. `required_body_contract` is the site's extraction contract (see [Upgrading the add-on](#upgrading-the-add-on)). `reconcile` is the periodic reconciliation: where the pass under way stands, and the figures of the last pass (`documents` looked at, `queued` for writing again, `cut_ranges` written again whole, and `rows_beyond_catalog` and `versions_beyond_catalog`: the net difference between the live rows, or the versions, and the catalog's documents. Orphaned rows add to it and missing rows take from it, so they can cancel out: 0 does not prove that nothing is out of place). |
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
@@ -66,7 +66,7 @@ the action that makes the table again).
 | `manifest_missing` | The site has no record of the code that built its table (installed before the record existed, or never built). It is recorded at the end of the next build. |
 | `manifest_broken` | The record of the table cannot be read; searches answer `lance_unavailable`, and the actions that need the record are refused. It is not repaired by itself (nor by applying the profile again): an administrator has to look into it. |
 | `rebuild_needed` | The table was built with other index settings, normalization or text extraction than the running code. Searches go on; **Rebuild the index into a new table** or, for the text extraction alone, **Index every document again** brings it up to date. |
-| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. A table of the version before the date columns shows `columns` while the writer adds them: searches go on meanwhile (see [The date columns](#the-date-columns)). |
+| `schema_mismatch` | The table's columns differ from the running code's. Searches return no results, with the reason `manifest_mismatch`, and writing is paused. `manifest.kind` says which columns: `columns` (the normalized copies of the text) is fixed by **Rebuild the index into a new table**; `schema` (the document columns) by **Build the index again from empty**. |
 | `writes_held` | Writing to the table is paused (`writes_held` says why); saved documents wait in the queue. |
 | `rebuild_failed` | A rebuild stopped (`rebuild.failed_reason` says why) and no longer pauses writing. **Discard the rebuild**, then start again. See [When a rebuild fails](#when-a-rebuild-fails). |
 | `orphan_tables` | Numbered tables of this site exist although the site has no record of them. |
@@ -96,205 +96,31 @@ the action that makes the table again).
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
 | `vector_index_due` | The table has enough chunks and no approximate index (`vector.index_due`): press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). Not shown while it is being made. |
 
-## After upgrading the add-on
+## Upgrading the add-on
 
-Open the status page and look at the warnings `rebuild_needed`,
-`schema_mismatch` and `writes_held`, and at `manifest.kind`:
+1. Read `CHANGES.md` for the new version: it says when the tables must be
+   built again, and any step of its own.
+2. Back up the ZODB and the LanceDB directory as a pair (see
+   [Backups](#backups)).
+3. Install the new version, by its number (with the extra `[vector]`
+   where it is used), in every process: those that only search before
+   the writer, or all of them at once.
+4. Restart the processes, open a page of the writer, and run the upgrade
+   step in Site Setup, Add-ons, when the add-on is listed with one.
+5. Open the status page of the writer. Look at the warnings
+   `rebuild_needed`, `schema_mismatch` and `writes_held`, and at
+   `manifest.kind`:
 
 | `manifest.kind` | Searches | Writing | What to do |
 |---|---|---|---|
 | `none` | go on | goes on | Nothing. |
 | `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` has `extractor` as its only key, with the recorded and the current version), **Index every document again** is enough. |
-| `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. A table of the version before the date columns is the exception: searches go on and the writer adds the columns itself ([The date columns](#the-date-columns)). |
+| `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. |
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
-`CHANGES.md` says which versions need the table to be built again.
-
-### The date columns
-
-This version keeps `created` and `modified` in both tables, for ranges in
-vector and hybrid search. The writer adds them in place to tables of the
-version before; nothing is built again.
-
-- **The documents table**: until the writer has added the columns, the
-  status page shows `writes_held` `columns` and `manifest.stale` lists
-  `columns`. Searches go on meanwhile (the table of the version before is
-  read as it is), and edits wait in the outbox. The writer adds the
-  columns in its first round, records them, and writes again from the
-  next round; the log says `the documents table ... was given the date
-  columns`. Any other difference of columns is refused as before. Upgrade
-  the reading processes before the writer, or all of them at once: a
-  reader of the version before finds no results (`manifest_mismatch`)
-  once the writer has recorded the columns.
-- **The chunks table** gets them with the key column (below), in the
-  first round with vector search on; the line that says so comes once the
-  model is loaded (step 2 below). A site without vector search keeps its
-  chunks table as it is.
-- **The rows** get their dates when they are written. The extraction
-  version goes up (`rebuild_needed`): run **Index every document again**,
-  once the documents table has the columns (and, with vector search on,
-  the chunks table too), to write every row with its dates (and, with
-  vector search on, every chunk with its dates, and with its key when the
-  revision of the model is known; see
-  [vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). The
-  exceptions are in the checks below. The
-  warning goes when that run ends; it does not say that the columns are
-  there.
-
-Before **Index every document again**, check, for the site, on the writer
-(a warning that is not there is not enough: the writer may not have tried
-yet).
-
-On a site without vector search (turned off, or without the extra
-`[vector]`), the documents table alone is checked: no line about the
-chunks table comes.
-
-1. The status page shows `writes_held` empty and `manifest.stale` without
-   `columns`.
-
-With vector search on, check the chunks table too:
-
-2. The writer's log, since it was last started, has `site <site>: the
-   chunks table has the key and date columns; keys are made for model
-   revision <revision>`. It comes once per process and site, once the
-   writer has seen the new shape on the table itself (after adding the
-   columns, or on a table that had them), before it embeds anything; so
-   only with vector search on and the model loaded. When it ends with `no
-   keys are made: the revision of the model is not known` instead (and
-   `vector.model_revision` on the status page is `null`), the rows get
-   their dates but no keys: the vectors of unchanged chunks are not used
-   again.
-3. Neither `could not be added` warning is in that log.
-
-Read these for that site, in the log of that writer since it was last
-started, and in the state of that writer process. When the line of step 2
-does not come, or the vectors do not advance, look at the writer's
-warnings: the status page does not show why. A chunks table of a shape
-this version does not know is not written to: nothing is embedded and the
-work waits, with the warning `the chunks table has a shape this version
-does not write; nothing is embedded until it is rebuilt` in each round
-that reaches it, while the status page can show `vector.state` `ready`
-and no error. **Build the vectors again** makes the table anew.
-
-When a column could not be added, fix the cause, start the writer again
-and check again. If **Index every document again** ran while the chunks
-table lacked the columns, its chunks were written without dates and keys,
-and adding the columns later does not write them again: run it once more.
-
-### The key column of the chunks table
-
-The chunks table gets a column for the key of each chunk's text and
-model with the date columns, in place, in the writer's first round with
-vector search on after the upgrade: nothing is built again, and searches and writes go on.
-The rows made before have no key; each document is embedded once more as
-before, and from then on an edit uses the vectors of its unchanged chunks
-([vector.md](vector.md#an-edit-that-leaves-the-text-as-it-was)). When
-the columns cannot be added, the log says `the key column could not be
-added to the chunks table` once, and the writer embeds as before, without
-keys and dates; it tries again when it is started again (or after
-**Build the vectors again**, whose new table has the columns). A table of
-a shape this version does not know is not written to (above).
-
-When the writer can write keys (step 2 above names the revision of the
-model), the run of **Index every document again** after the checks above
-gives every chunk its key as well as its dates: every document is
-embedded once and its keys are written; later edits use the vectors of
-their unchanged chunks. A cache made from a copy of the site just before the upgrade and
-imported spares the model (see
-[vector.md](vector.md#before-a-step-that-embeds-every-document-again)):
-once it is `active` it answers for the texts it holds; while it is
-`checking`, and for texts it does not hold, the model embeds.
-
-### Going back to an earlier version
-
-Going back is not the upgrade undone. Once the writer has given the
-documents table the date columns and recorded them, an earlier version
-finds other columns than its own: its searches return no results
-(`manifest_mismatch`) and its writer pauses (`writes_held` `columns`). It
-is not made to work by putting its code back alone, and the record of the
-columns must not be set back by hand. To run an earlier version, either
-restore a backup of the tables and of the site made with it (see
-[Backups](#backups)), or build the tables again with that version, as its
-own documentation says for other columns, and build the vectors again:
-search is stopped or partial until that is done. Upgrading the readers
-before the writer (above) is a step of the upgrade; it is not a way back.
-
-### Dates of the rows read as the catalog reads them
-
-From this version the worker reads the publication dates of a document
-(`effective`, `expires`) as the catalog's date indexes read them. Before,
-on a server whose time zone is not UTC, a date given without a time zone
-(a `DateTime` made from a Python `datetime`, a date written with slashes,
-or a Python `datetime`) could be written off by the server's offset.
-
-The version of the text extraction was raised for this (and again for
-the date columns), so after the upgrade every site whose table was up to
-date before shows `rebuild_needed`, with `extractor` in `manifest.stale`
-(for example `{"extractor": ["extract-1", "extract-3"]}`, the recorded and
-the current version; it is the only key once the writer has added the
-date columns, and while it has not, `columns` is there too). This
-is expected, on a UTC server too: whether rows were written on a server
-in another time zone before is often not known. To bring the rows up to
-date:
-
-1. Upgrade the code in every process. With vector search on, make a
-   cache from a copy of the site just before the upgrade and import it, to
-   spare the model (see
-   [vector.md](vector.md#before-a-step-that-embeds-every-document-again)).
-2. With a cache imported, check first that `vector.cache.state` is
-   `checking` or `active`: while it is `refused` or `absent`, every text
-   is embedded through the model. `checking` is enough: on a site where
-   few documents are written, it becomes `active` during this step. Then
-   press **Index every document again** and let it finish. Searches go on
-   meanwhile with the rows and vectors there are; their dates stay as
-   they were until a document is written again.
-3. Make sure that every document was written again, the ones the build
-   had to try again included. `build_state` stays `ready` during
-   **Index every document again**, so it does not tell the end: wait until
-   `outbox.build` is `null` (no build under way). The build ends before
-   the documents it had to try again are written: they wait as ordinary
-   jobs. So, after that and with few documents being edited, wait until
-   `outbox.pending` is 0 and `outbox.dead` is 0. When `outbox.dead` is
-   above zero, fix the cause, press **Retry failed jobs** and wait again
-   for both counts to be 0.
-   `outbox.pending` counts deletions too: it is 0 once their rows of the
-   documents table are written. Their vectors are removed in the same
-   step; when that removal fails, the job is still completed,
-   `vector.after_apply_failures` grows, the log has a warning, and the
-   vectors go later, with the comparison of every document (see
-   [When keeping the vectors in line fails](vector.md#when-keeping-the-vectors-in-line-fails)).
-   So, to know that the vectors of the deleted documents are gone too,
-   also check that `vector.after_apply_failures` did not grow.
-   `vector.pending` is not the count to wait for after a deletion: a
-   deleted document leaves it, and is in it only when the step that
-   follows a keyword write failed, until the worker removed its vectors.
-   A script that reads these counts from the ZODB begins a new
-   transaction before each read (`transaction.begin()`): otherwise it
-   keeps reading the values of the transaction it began with.
-4. Only then look at the vectors. With vector search on, wait until
-   `vector.state` is `ready` with `vector.pending` and `vector.failed` at
-   0. Every document is embedded again (without a
-   [vector cache](vector.md#the-vector-cache), all of them through the
-   model). Check that a reader finds a known document of a range in vector
-   and hybrid search.
-5. Only then rely on ranges of dates in vector and hybrid search.
-   Until the rows are written again, a row whose date is off can be left
-   out by the range in LanceDB; keyword search and the catalog's own
-   answers are right meanwhile. A site whose rows were all written on a
-   UTC server is not affected; the order above is still the safe one when
-   that is not known.
-
-Steps 2 to 4 overlap: the vectors are embedded while the build runs, so
-`vector.pending` grows during step 2. Read the three as one stretch: look
-at the cache's state and at how its counts grow over the whole stretch,
-not over step 4 alone. `vector.cache.missed` counts the texts a lookup did
-not find in the cache; it is not the whole work of the model, nor its
-time (while the cache is `checking`, texts it holds are embedded by the
-model too, and documents are also embedded whole for other reasons).
-
-The warning goes away when the build ends, before the retries of step 3
-are written: **the warning gone does not mean that the rows are up to
-date.** Steps 3 and 4 tell that.
+Going back to an earlier version is not the upgrade undone: once the
+writer of the newer version has written to the tables, restore the
+backup of step 2 to run the earlier one.
 
 Some upgrades change what the extracted text may hold (a field no longer
 indexed, a stricter masking): the text extracted by the older code must

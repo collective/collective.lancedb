@@ -28,7 +28,7 @@ Use `[vector]` on Plone 6.2 only.
 ## Installing
 
 ```
-pip install "collective.lancedb[vector]" -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 The extra adds `fastembed` (`>=0.9.1,<0.10`), which brings `onnxruntime`,
@@ -234,14 +234,6 @@ same name is a date index of whole minutes (Plone's), and only for a range
 (`min`, `max`, `min:max`), not for a match. Otherwise the catalog applies
 the condition alone.
 
-The chunks keep `created` and `modified` of their document from this
-version on. Rows written before have none, and are kept by every range
-until they are written again ([After upgrading the
-add-on](operations.md#the-date-columns)): the answers stay those of the
-catalog, but fewer documents may be found by meaning in a narrow range
-until then. A chunks table that does not have the columns yet is searched
-without the range of `created` and `modified`.
-
 The range narrows the candidates; it does not make room for more of them.
 A search takes at most 909 chunks as candidates (up to three rounds of
 303 candidates, three times the target of 101 documents; one document may
@@ -276,11 +268,6 @@ example,
 `@@search?SearchableText=...&effective.query:record:date=2010-06-16&effective.range:record=min`
 finds what was published from midnight UTC of that day on; `created` and
 `modified` are read the same way.
-
-On a server whose time zone is not UTC, rows written before this version
-can carry dates off by the server's offset until they are written again:
-follow [After upgrading the add-on](operations.md#dates-of-the-rows-read-as-the-catalog-reads-them)
-before relying on ranges in vector and hybrid search.
 
 ## The search page
 
@@ -501,18 +488,11 @@ again, and changes the folder's `modified`. This add-on takes that as a
 new text of the folder, so the folder is embedded again; its text being
 the same, the vectors of its chunks are used again and the model is not
 called, but only when its rows have a key of the same model and revision
-as now: the first time after the upgrade, after the model or its revision
-changed, after **Build the vectors again**, or with a model whose revision
+as now: after the model or its revision changed, after **Build the vectors again**, or with a model whose revision
 is not known, it is embedded.
 
 It does not help:
 
-- **for the first embedding after upgrading to a version with the key**:
-  rows made before have no key, and each document is embedded once more
-  as before; its new rows have the key. To give all rows their key at
-  once, make a cache from a copy just before (see
-  [the vector cache](#the-vector-cache)), import it and run **Index every
-  document again**.
 - **when the cut of the chunks changed**: a chunk that only moved (text
   added or removed before it, the chunk itself the same) is found by its
   text and used again. But the chunks are cut from the start of the body,
@@ -667,7 +647,6 @@ refresh of the chunks table.
 - **Build the vectors again** makes the chunks table again without the
   index: press **Build the vector index** again once the vectors are
   built.
-- Upgrade every process to this version before building the vector index.
 
 ## Building the vectors again
 

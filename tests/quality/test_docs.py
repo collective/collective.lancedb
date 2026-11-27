@@ -149,3 +149,34 @@ def test_actions_table_matches_the_offered_actions() -> None:
     assert rows
     documented = {title: confirm == "yes" for title, confirm in rows}
     assert documented == {a.title: a.confirm for a in ACTIONS.values()}
+
+
+def release_version() -> str:
+    """The version being released: a development version names the
+    release it comes before."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    return re.sub(r"\.dev\d+$", "", project["project"]["version"])
+
+
+def user_pages() -> list[Path]:
+    """The pages a site's people read; the measurements are records."""
+    return [page for page in pages() if "compat" not in page.parts]
+
+
+@pytest.mark.parametrize("page", user_pages(), ids=lambda p: p.name)
+def test_pages_name_only_the_release_version(page: Path) -> None:
+    """A version of the package that was never published must not be
+    named, and the install commands name the version being released."""
+    text = page.read_text(encoding="utf-8")
+    named = re.findall(r"\b\d+\.\d+\.\d+(?:a|b|rc)\d+(?:\.dev\d+)?\b", text)
+    assert set(named) <= {release_version()}, named
+    for line in re.findall(r"^pip install .*collective\.lancedb.*$", text, re.M):
+        assert re.search(
+            rf"collective\.lancedb(\[\w+\])?\"?=={release_version()}\b", line
+        ), line
+
+
+@pytest.mark.parametrize("page", user_pages(), ids=lambda p: p.name)
+def test_pages_speak_of_beta_releases(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
+    assert not re.search(r"\balpha (release|version)", text, re.I)
