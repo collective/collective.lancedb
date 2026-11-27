@@ -886,7 +886,7 @@ wheels = [
 
 [[package]]
 name = "collective-lancedb"
-version = "1.0.0b3.dev5"
+version = "1.0.0b3"
 source = { editable = "." }
 dependencies = [
     { name = "lancedb" },
