@@ -829,7 +829,11 @@ directory.
 
 ### Bringing it to the site
 
-Carry the file by a path you trust. Then, with the writer stopped:
+Trust a cache file as you trust the code you install: import only a
+file from a source you trust (an export of your own site's copy, for
+example), carried by a path you trust. There is no web page or REST call
+for it: it runs only in a Zope shell or script with the role `writer`.
+Then, with the writer stopped:
 
 ```shell
 COLLECTIVE_LANCEDB_ROLE=writer bin/zconsole debug etc/zope.conf
@@ -960,8 +964,19 @@ away short or common texts. The cache holds no permissions; the texts of
 deleted documents stay in it until it is dropped. The cache table is part
 of backups of the directory. A cache whose rows were changed can change
 the ranking of results, never what a user may see: permissions come from
-the site's own rows. The sample check finds a cache of another model, not
-every wrong row.
+the site's own rows. An exported file holds the key and the vector of
+every text of the cache table: keep and delete it as the site's content.
+
+The checks of an import and the sample check detect an incompatible file
+(another model, rows that are not vectors, vectors that are not this
+model's); they do not prove where a file came from or that its rows are
+right. The fingerprint, too, is written by whoever made the file, and a
+vector outside the sample is not checked: a file whose sampled rows are
+right and others wrong passes. When in doubt, drop the cache table and
+build the vectors again, keeping it dropped until that is done (see
+[Building the vectors again](#building-the-vectors-again)): a vector
+taken from a cache stays in the chunks table, and is taken again by
+saves that leave its text as it was, until the vectors are built again.
 
 The chunks table holds such keys too (of each chunk's text and the
 model): treat a copy of it, even without the documents table, like the
