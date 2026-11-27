@@ -632,8 +632,10 @@ To take the pair:
 1. Stop the writer processes (readers may go on), or take one snapshot of
    the file systems of both at the same moment. A copy made file by file
    while the writer writes can miss parts of a table.
-2. Back up the ZODB, in your storage's own way.
-3. Copy the LanceDB directory.
+2. Back up the ZODB, in your storage's own way (from that snapshot, if
+   you took one).
+3. Copy the LanceDB directory (from the same snapshot, if you took one,
+   not from the live directory).
 4. Start the writer again.
 
 Restore both, from the same pair, before starting the writer. Do not run

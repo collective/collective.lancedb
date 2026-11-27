@@ -72,8 +72,8 @@ with a few differences
 - A query it cannot answer returns no results with a reason; it never
   falls back to listing every document.
 - Text is written to LanceDB after the transaction that saved it, by a
-  worker thread; a saved document is found a moment later. One process
-  at a time writes.
+  worker thread; a saved document is found once the worker has processed
+  it. One process at a time writes.
 
 ## Supported versions
 

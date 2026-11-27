@@ -88,8 +88,9 @@ After the first build, on the status page of the writer process:
 4. `outbox.pending` goes down to 0 after saving a document.
 5. A search for a word of that document, on the search page, finds it.
 
-When a search answers nothing, the page shows a short notice below the
-content and the response carries the header
+When a search answers nothing because full-text search is unavailable
+(not because no document matches), the page shows a short notice below
+the content and the response carries the header
 `X-Collective-Lancedb-Unavailable`: [reasons.md](reasons.md) says what
 each reason means. Vector search has its own steps
 ([vector.md](vector.md#quick-start)).

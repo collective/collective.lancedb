@@ -37,8 +37,9 @@ On Plone 6.2:
 5. Wait until the status page of the writer shows `vector.state` `ready`,
    with `vector.pending` and `vector.failed` at 0.
 6. To rank the search page by hybrid too, set `site_search_mode` to
-   `hybrid` in the same settings, then restart the readers so that they
-   load the model at start-up ([Memory and threads](#memory-and-threads)).
+   `hybrid` in the same settings, then restart the readers and send one
+   request to each of them: a reader starts loading the model with its
+   first request ([Memory and threads](#memory-and-threads)).
 
 ## Where it is supported
 
@@ -1070,13 +1071,14 @@ downloads it; other readers load it on first use. While it loads, the
 search page answers by keywords (`embedding_unavailable` in
 `vector.site_search_fallbacks`); a search that comes before the load
 starts may load it in its request. After switching the search page to
-hybrid, restart the readers to have the model loaded at start-up. A site
-that uses vector or hybrid search through `@lancedb-search` only, with
-the search page on `keyword`, has no such load: each reader loads the
-model with its first vector or hybrid search, and that search waits for
-it. To have it loaded before people search, send one small vector or
-hybrid search to each reader after it starts, to that process directly
-rather than through the load balancer, and check on the status page of
+hybrid, restart the readers and send one request to each, directly, so
+that the load starts before people search. A site that uses vector or
+hybrid search through `@lancedb-search` only, with the search page on
+`keyword`, has no such load: each reader loads the model with its first
+vector or hybrid search, and that search waits for it. To have it
+loaded before people search, send one small vector or hybrid search to
+each reader after it starts, to that process directly rather than
+through the load balancer, and check on the status page of
 the same process that `vector.engine_state` is `loaded`. Its
 size and the time an embedding takes were not measured for this version:
 allow memory for the model in each such process and measure it in your

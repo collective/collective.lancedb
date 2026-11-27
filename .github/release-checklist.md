@@ -68,9 +68,9 @@ specification.
       section; `news/` has no fragments left.
 - [ ] 10. No open question that blocks the release.
 - [ ] 11. The package name is still free on PyPI (checked again just before).
-- [ ] 12. Profile version in `profiles/default/metadata.xml` noted. Before the
-      first release there is no upgrade step; after it, a changed profile
-      has a higher version and an upgrade step with a test.
+- [ ] 12. Profile version in `profiles/default/metadata.xml` noted. A
+      profile changed since the last release has a higher version and an
+      upgrade step with a test.
 - [ ] 13. By hand, once, with the real model (not run in CI): a vector
       cache built with `build --provider cuda` on a real GPU (its output
       names the GPU provider), and a cache built with the real model taken
