@@ -70,11 +70,11 @@ release = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cmscom/collective.lancedb"
-Source = "https://github.com/cmscom/collective.lancedb"
-Tracker = "https://github.com/cmscom/collective.lancedb/issues"
-Documentation = "https://github.com/cmscom/collective.lancedb/blob/main/docs/index.md"
-Changelog = "https://github.com/cmscom/collective.lancedb/blob/main/CHANGES.md"
+Homepage = "https://github.com/collective/collective.lancedb"
+Source = "https://github.com/collective/collective.lancedb"
+Tracker = "https://github.com/collective/collective.lancedb/issues"
+Documentation = "https://github.com/collective/collective.lancedb/blob/main/docs/index.md"
+Changelog = "https://github.com/collective/collective.lancedb/blob/main/CHANGES.md"
 
 [project.entry-points."z3c.autoinclude.plugin"]
 target = "plone"
@@ -618,7 +618,7 @@ filename = "CHANGES.md"
 start_string = "<!-- towncrier release notes start -->\n"
 title_format = "## {version} ({project_date})"
 template = "news/.changelog_template.jinja"
-issue_format = "[#{issue}](https://github.com/cmscom/collective.lancedb/issues/{issue})"
+issue_format = "[#{issue}](https://github.com/collective/collective.lancedb/issues/{issue})"
 underlines = ["", "", ""]
 
 [[tool.towncrier.type]]

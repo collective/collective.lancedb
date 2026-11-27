@@ -1,1 +1,0 @@
-`collective.lancedb.browser.search.hybrid_query(context, query)` is documented as a public API: a search view of your own can call it from `filter_query` to rank its results like the search page (see "Ranking your own search view" in `docs/vector.md`).

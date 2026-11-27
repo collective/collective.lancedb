@@ -64,6 +64,35 @@ def test_readme_links_work_on_pypi() -> None:
             assert (ROOT / target[len(blob) :].split("#")[0]).exists(), target
 
 
+#: Where the project lives.
+REPOSITORY = "https://github.com/collective/collective.lancedb"
+
+
+def test_project_urls_point_to_the_repository() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    urls = project["project"]["urls"]
+    assert urls["Source"] == REPOSITORY
+    for name, url in urls.items():
+        assert url == REPOSITORY or url.startswith(REPOSITORY + "/"), name
+    issues = project["tool"]["towncrier"]["issue_format"]
+    assert REPOSITORY + "/issues/" in issues
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for target in LINK.findall(readme):
+        if "github.com" in target:
+            assert target.startswith(REPOSITORY + "/"), target
+
+
+def test_readme_installs_the_release_of_this_version() -> None:
+    """The version the README installs is the one being released: the
+    project's version without a development suffix."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    release = re.sub(r"\.dev\d+$", "", project["project"]["version"])
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    pinned = re.findall(r"collective\.lancedb(?:\[\w+\])?==([\w.]+)", readme)
+    assert pinned
+    assert set(pinned) == {release}
+
+
 def documented_reasons() -> set[str]:
     return table_names(DOCS / "reasons.md")
 
