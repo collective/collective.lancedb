@@ -180,3 +180,23 @@ def test_pages_name_only_the_release_version(page: Path) -> None:
 def test_pages_speak_of_beta_releases(page: Path) -> None:
     text = page.read_text(encoding="utf-8")
     assert not re.search(r"\balpha (release|version)", text, re.I)
+
+
+INDEX_SECTIONS = [
+    "Getting started",
+    "Configuration and use",
+    "Maintenance",
+    "Measurements",
+]
+
+
+def test_docs_index_puts_measurements_apart() -> None:
+    text = (DOCS / "index.md").read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)
+    assert headings == INDEX_SECTIONS
+    for section in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
+        title = section.splitlines()[0]
+        for target in LINK.findall(section):
+            if "://" in target or target.startswith("#"):
+                continue
+            assert (target.startswith("compat/")) == (title == "Measurements"), target
