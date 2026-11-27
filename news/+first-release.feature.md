@@ -9,4 +9,5 @@ snippets and ranges of dates, a status page with maintenance actions, and,
 with the extra `[vector]` on Plone 6.2, vector and hybrid search: through
 `@lancedb-search`, and on the site's search page when
 `collective.lancedb.site_search_mode` is `hybrid`. Vectors of unchanged
-text are kept, and a vector cache made elsewhere can be brought to a site.
+text are kept, and a vector cache made elsewhere can be brought to a site
+from a source you trust.
