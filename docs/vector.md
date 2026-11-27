@@ -6,13 +6,39 @@ query. With the extra `[vector]`, the REST service
 meaning is to the query (`mode=vector`), or merge both rankings
 (`mode=hybrid`).
 
-Only `@lancedb-search` offers these modes. Plone's search page, live
-search, collections and `portal_catalog(SearchableText=...)` stay keyword
-searches. Results are checked by the catalog in every mode, as in keyword
+By default only `@lancedb-search` offers these modes. With
+`collective.lancedb.site_search_mode` set to `hybrid`, the site's search
+page ranks by hybrid search too ([The search page](#the-search-page)).
+Live search, collections and `portal_catalog(SearchableText=...)` stay
+keyword searches. Results are checked by the catalog in every mode, as in keyword
 search: a user sees only what the catalog lets them see.
 
 A site without the extra loses nothing: keyword search works as before,
 and the vector modes answer `501` with the reason `vector_not_installed`.
+
+## Quick start
+
+On Plone 6.2:
+
+1. On every host that runs Zope, install the extra:
+   `pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt`
+   (in the same environment as Zope).
+2. Set, for every Zope process, `FASTEMBED_CACHE_PATH` (a directory that
+   stays, on a volume in a container) and
+   `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`. For the threads, start low (1
+   or 2) and keep them, with the Zope threads, within the host's CPU
+   cores; this is a starting point, not a measured value.
+3. Download the model once and copy the directory to every host
+   ([Downloading the model](#downloading-the-model)). On a host that must
+   not reach the internet, also set `HF_HUB_OFFLINE=1`: the writer then
+   loads the files that are there and never downloads.
+4. Restart the processes, then turn on vector search: Site Setup,
+   **LanceDB search**, `vector_enabled`.
+5. Wait until the status page of the writer shows `vector.state` `ready`,
+   with `vector.pending` and `vector.failed` at 0.
+6. To rank the search page by hybrid too, set `site_search_mode` to
+   `hybrid` in the same settings, then restart the readers so that they
+   load the model at start-up ([Memory and threads](#memory-and-threads)).
 
 ## Where it is supported
 
@@ -28,13 +54,14 @@ Use `[vector]` on Plone 6.2 only.
 ## Installing
 
 ```
-pip install "collective.lancedb[vector]" -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 The extra adds `fastembed` (`>=0.9.1,<0.10`), which brings `onnxruntime`,
 `tokenizers`, `huggingface-hub` and `numpy`. PyTorch is not installed.
-Embeddings are computed on the CPU only; a GPU build of `onnxruntime` is
-not used.
+The site computes embeddings on the CPU only; a GPU build of
+`onnxruntime` is not used there (only the offline build of a
+[vector cache](#making-a-cache-from-a-copy) can use a GPU).
 
 Install the extra on every host that runs Zope: the writer embeds the
 documents, and every process that answers a vector or hybrid search embeds
@@ -102,7 +129,8 @@ See also [configuration.md](configuration.md).
 1. Install the extra, set `FASTEMBED_CACHE_PATH` and
    `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` on every host, download the
    model, and restart the processes.
-2. Turn on `collective.lancedb.vector_enabled`.
+2. Turn on `collective.lancedb.vector_enabled` (Site Setup, **LanceDB
+   search**).
 3. The indexing worker creates the site's chunks table
    (`chunks__<site key>`), records the model, and embeds every document,
    a few at a time: at most 8 documents or about 64 chunks per round, and
@@ -234,14 +262,6 @@ same name is a date index of whole minutes (Plone's), and only for a range
 (`min`, `max`, `min:max`), not for a match. Otherwise the catalog applies
 the condition alone.
 
-The chunks keep `created` and `modified` of their document from this
-version on. Rows written before have none, and are kept by every range
-until they are written again ([After upgrading the
-add-on](operations.md#the-date-columns)): the answers stay those of the
-catalog, but fewer documents may be found by meaning in a narrow range
-until then. A chunks table that does not have the columns yet is searched
-without the range of `created` and `modified`.
-
 The range narrows the candidates; it does not make room for more of them.
 A search takes at most 909 chunks as candidates (up to three rounds of
 303 candidates, three times the target of 101 documents; one document may
@@ -276,11 +296,6 @@ example,
 `@@search?SearchableText=...&effective.query:record:date=2010-06-16&effective.range:record=min`
 finds what was published from midnight UTC of that day on; `created` and
 `modified` are read the same way.
-
-On a server whose time zone is not UTC, rows written before this version
-can carry dates off by the server's offset until they are written again:
-follow [After upgrading the add-on](operations.md#dates-of-the-rows-read-as-the-catalog-reads-them)
-before relying on ranges in vector and hybrid search.
 
 ## The search page
 
@@ -501,18 +516,11 @@ again, and changes the folder's `modified`. This add-on takes that as a
 new text of the folder, so the folder is embedded again; its text being
 the same, the vectors of its chunks are used again and the model is not
 called, but only when its rows have a key of the same model and revision
-as now: the first time after the upgrade, after the model or its revision
-changed, after **Build the vectors again**, or with a model whose revision
+as now: after the model or its revision changed, after **Build the vectors again**, or with a model whose revision
 is not known, it is embedded.
 
 It does not help:
 
-- **for the first embedding after upgrading to a version with the key**:
-  rows made before have no key, and each document is embedded once more
-  as before; its new rows have the key. To give all rows their key at
-  once, make a cache from a copy just before (see
-  [the vector cache](#the-vector-cache)), import it and run **Index every
-  document again**.
 - **when the cut of the chunks changed**: a chunk that only moved (text
   added or removed before it, the chunk itself the same) is found by its
   text and used again. But the chunks are cut from the start of the body,
@@ -667,7 +675,6 @@ refresh of the chunks table.
 - **Build the vectors again** makes the chunks table again without the
   index: press **Build the vector index** again once the vectors are
   built.
-- Upgrade every process to this version before building the vector index.
 
 ## Building the vectors again
 
@@ -829,7 +836,11 @@ directory.
 
 ### Bringing it to the site
 
-Carry the file by a path you trust. Then, with the writer stopped:
+Trust a cache file as you trust the code you install: import only a
+file from a source you trust (an export of your own site's copy, for
+example), carried by a path you trust. There is no web page or REST call
+for it: it runs only in a Zope shell or script with the role `writer`.
+Then, with the writer stopped:
 
 ```shell
 COLLECTIVE_LANCEDB_ROLE=writer bin/zconsole debug etc/zope.conf
@@ -960,8 +971,19 @@ away short or common texts. The cache holds no permissions; the texts of
 deleted documents stay in it until it is dropped. The cache table is part
 of backups of the directory. A cache whose rows were changed can change
 the ranking of results, never what a user may see: permissions come from
-the site's own rows. The sample check finds a cache of another model, not
-every wrong row.
+the site's own rows. An exported file holds the key and the vector of
+every text of the cache table: keep and delete it as the site's content.
+
+The checks of an import and the sample check detect an incompatible file
+(another model, rows that are not vectors, vectors that are not this
+model's); they do not prove where a file came from or that its rows are
+right. The fingerprint, too, is written by whoever made the file, and a
+vector outside the sample is not checked: a file whose sampled rows are
+right and others wrong passes. When in doubt, drop the cache table and
+build the vectors again, keeping it dropped until that is done (see
+[Building the vectors again](#building-the-vectors-again)): a vector
+taken from a cache stays in the chunks table, and is taken again by
+saves that leave its text as it was, until the vectors are built again.
 
 The chunks table holds such keys too (of each chunk's text and the
 model): treat a copy of it, even without the documents table, like the

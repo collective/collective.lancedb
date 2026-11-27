@@ -8,8 +8,13 @@ with a **reason**. Searches never fall back to listing every document.
 | Entry point | What the user gets |
 |---|---|
 | Any search through the catalog (search page, live search, collections, add-ons calling `portal_catalog`) | No results. The response carries the header `X-Collective-Lancedb-Unavailable` with the reasons, comma-separated, and `Cache-Control: no-store`. HTML pages show a short notice below the content. |
-| REST `@search` and `@querystring-search` | `503` with an error body for a reason of the kind *availability*; other reasons keep the `200` with no items. The header is set as above. These statuses may change during the alpha versions. |
+| REST `@search` and `@querystring-search` | `503` with an error body for a reason of the kind *availability*; other reasons keep the `200` with no items. The header is set as above. These statuses may change during the beta versions. |
 | REST `@lancedb-search` (see [rest-api.md](rest-api.md)) | `503` for *availability*, `400` for *syntax*, `501` for *not offered*. The error body names the reason. |
+
+When a search finds nothing, look at the notice first, then at the header
+(the browser's developer tools, or
+`curl -s -o /dev/null -D - "<address of the page>"`), then
+at the status page.
 
 Each process also counts the reasons it reported; the status page shows
 the counts (`reason_counts`, see [operations.md](operations.md)). The query

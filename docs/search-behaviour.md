@@ -35,6 +35,10 @@ The index answers the same `SearchableText` queries as Plone's
 | `word OR NOT other`, `(word OR -other)` | no | `unsupported_syntax`: a negation inside an OR cannot be answered without reading every document |
 | an unclosed `"` or `(` | no | `parse_error` |
 
+The add-on sets no limit on the length of a query through the catalog
+(the search page among them); `@lancedb-search` takes at most 1,000
+characters ([rest-api.md](rest-api.md)).
+
 A query without any word (empty, or only spaces or quotes) returns no
 results and reports nothing. A query that is not accepted returns no
 results, with its reason (see [reasons.md](reasons.md)). Plone's own index would raise a parse error, and
