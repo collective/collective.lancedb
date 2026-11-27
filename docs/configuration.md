@@ -18,6 +18,29 @@ runs.
 | `collective.lancedb.site_search_require_text` | registry | on or off | off | every process that answers the search page |
 | `FASTEMBED_CACHE_PATH` | environment | absolute local path | not set: a temporary directory | the writer and every process that answers vector or hybrid searches (read by the embedding library) |
 
+## Setting the environment variables
+
+Each Zope process reads them from its environment. Some ways to give them:
+
+- In `zope.conf`, for the process it configures:
+
+  ```
+  <environment>
+    COLLECTIVE_LANCEDB_ROLE writer
+    COLLECTIVE_LANCEDB_URI /var/lib/plone/lancedb
+  </environment>
+  ```
+
+- With buildout (`plone.recipe.zope2instance`), the part's
+  `environment-vars`, one `NAME value` per line; it writes that section.
+- With systemd, `Environment=COLLECTIVE_LANCEDB_ROLE=writer` in the
+  service, or an `EnvironmentFile=`.
+- In a container, `docker run -e COLLECTIVE_LANCEDB_ROLE=writer ...`, or
+  `environment:` in a compose file.
+
+`<client home>` below is the `clienthome` of `zope.conf`, usually the
+`var` directory of the instance.
+
 ## `COLLECTIVE_LANCEDB_ROLE`
 
 - `writer`: the process takes part in writing. With the directory on a

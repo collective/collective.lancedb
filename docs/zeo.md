@@ -1,5 +1,37 @@
 # ZEO, the writer and the readers
 
+## Examples
+
+What to set on each process
+([configuration.md](configuration.md#setting-the-environment-variables)
+shows where):
+
+| Setup | Process | `COLLECTIVE_LANCEDB_ROLE` | `COLLECTIVE_LANCEDB_URI` |
+|---|---|---|---|
+| All Zope clients on one host, the directory on its local disk | every Zope client | `writer` | the same directory, for example `/var/lib/plone/lancedb` |
+| | scripts that do not search | `none` | |
+| Clients on several hosts, the directory on a network file system | one Zope process | `writer` | the mounted directory, the same on every host |
+| | every other Zope process | `reader` | the same |
+| | scripts | `none` (`reader` for one that searches) | the same |
+
+**On a network file system, set the role on every process.** The default
+role is `writer`: a script or a process started by hand without a role
+becomes a second writer (see [Where the writer runs](#where-the-writer-runs)).
+
+Name the directory with `COLLECTIVE_LANCEDB_URI` from the start. The
+first writer records the directory it used in the ZODB; pointing a
+process at another one later stops its worker (`worker.store` on the
+status page says why) until the directory is bound again (below).
+
+The worker starts with the first request a writer process serves. After
+each restart, send one request to every writer process, directly rather
+than through the load balancer, also to a writer that takes no traffic.
+
+The same holds with RelStorage instead of ZEO: the add-on keeps its queue,
+its lease and its records in the ZODB, whatever its storage, and every
+Zope process connected to it is a client as above. RelStorage was not
+tested.
+
 ## Roles
 
 Every Zope process has a role, set with `COLLECTIVE_LANCEDB_ROLE` (see
@@ -43,8 +75,7 @@ of hosts:
 
 - Exactly one process has the role `writer`. Every other process that uses
   the directory has the role `reader` (or `none`), including processes of
-  other services and processes started by hand (maintenance, copies). The
-  default role is `writer`: set the role on every process.
+  other services and processes started by hand (maintenance, copies).
   Count processes, not hosts or containers: two Zope processes in one
   container are two processes. The lease does not prevent two writers
   here: a writer that stalls after checking its lease and comes back after
@@ -175,4 +206,5 @@ LanceDB is not used again in a process forked after it opened LanceDB (in
 a measurement, forked children hung; see
 [compat/shared-backend.md](compat/shared-backend.md)). Such a process
 answers searches with the reason `forked_after_open` and runs no worker.
-Do not load the application before a server forks its workers.
+Do not load the application before a server forks its workers (for
+example, do not use gunicorn's `--preload`).

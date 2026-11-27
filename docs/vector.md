@@ -6,13 +6,39 @@ query. With the extra `[vector]`, the REST service
 meaning is to the query (`mode=vector`), or merge both rankings
 (`mode=hybrid`).
 
-Only `@lancedb-search` offers these modes. Plone's search page, live
-search, collections and `portal_catalog(SearchableText=...)` stay keyword
-searches. Results are checked by the catalog in every mode, as in keyword
+By default only `@lancedb-search` offers these modes. With
+`collective.lancedb.site_search_mode` set to `hybrid`, the site's search
+page ranks by hybrid search too ([The search page](#the-search-page)).
+Live search, collections and `portal_catalog(SearchableText=...)` stay
+keyword searches. Results are checked by the catalog in every mode, as in keyword
 search: a user sees only what the catalog lets them see.
 
 A site without the extra loses nothing: keyword search works as before,
 and the vector modes answer `501` with the reason `vector_not_installed`.
+
+## Quick start
+
+On Plone 6.2:
+
+1. On every host that runs Zope, install the extra:
+   `pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt`
+   (in the same environment as Zope).
+2. Set, for every Zope process, `FASTEMBED_CACHE_PATH` (a directory that
+   stays, on a volume in a container) and
+   `COLLECTIVE_LANCEDB_EMBEDDING_THREADS`. For the threads, start low (1
+   or 2) and keep them, with the Zope threads, within the host's CPU
+   cores; this is a starting point, not a measured value.
+3. Download the model once and copy the directory to every host
+   ([Downloading the model](#downloading-the-model)). On a host that must
+   not reach the internet, also set `HF_HUB_OFFLINE=1`: the writer then
+   loads the files that are there and never downloads.
+4. Restart the processes, then turn on vector search: Site Setup,
+   **LanceDB search**, `vector_enabled`.
+5. Wait until the status page of the writer shows `vector.state` `ready`,
+   with `vector.pending` and `vector.failed` at 0.
+6. To rank the search page by hybrid too, set `site_search_mode` to
+   `hybrid` in the same settings, then restart the readers so that they
+   load the model at start-up ([Memory and threads](#memory-and-threads)).
 
 ## Where it is supported
 
@@ -33,8 +59,9 @@ pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/rele
 
 The extra adds `fastembed` (`>=0.9.1,<0.10`), which brings `onnxruntime`,
 `tokenizers`, `huggingface-hub` and `numpy`. PyTorch is not installed.
-Embeddings are computed on the CPU only; a GPU build of `onnxruntime` is
-not used.
+The site computes embeddings on the CPU only; a GPU build of
+`onnxruntime` is not used there (only the offline build of a
+[vector cache](#making-a-cache-from-a-copy) can use a GPU).
 
 Install the extra on every host that runs Zope: the writer embeds the
 documents, and every process that answers a vector or hybrid search embeds
@@ -102,7 +129,8 @@ See also [configuration.md](configuration.md).
 1. Install the extra, set `FASTEMBED_CACHE_PATH` and
    `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` on every host, download the
    model, and restart the processes.
-2. Turn on `collective.lancedb.vector_enabled`.
+2. Turn on `collective.lancedb.vector_enabled` (Site Setup, **LanceDB
+   search**).
 3. The indexing worker creates the site's chunks table
    (`chunks__<site key>`), records the model, and embeds every document,
    a few at a time: at most 8 documents or about 64 chunks per round, and

@@ -7,7 +7,8 @@
 also linked from the settings, Site Setup, **LanceDB search**. Opening the
 page only reads.
 
-It lists, for the process that served the page:
+It lists, for the process that served the page (behind a load balancer,
+open it on the port of each process to see that process):
 
 | Item | What it shows |
 |---|---|
@@ -625,6 +626,19 @@ In this version, the one restore that works is the ZODB and the LanceDB
 directory **together**, taken as a pair. Back up both; the ZODB holds the
 queue, the build marker and the record of the tables, the directory holds
 the tables.
+
+To take the pair:
+
+1. Stop the writer processes (readers may go on), or take one snapshot of
+   the file systems of both at the same moment. A copy made file by file
+   while the writer writes can miss parts of a table.
+2. Back up the ZODB, in your storage's own way.
+3. Copy the LanceDB directory.
+4. Start the writer again.
+
+Restore both, from the same pair, before starting the writer. Do not run
+a restored copy against the directory of the running site (see
+[zeo.md](zeo.md#where-the-writer-runs)).
 
 The tables could always be built again from the site's content, but a
 writer refuses a directory that does not match the one recorded in the
