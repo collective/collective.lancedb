@@ -1,1 +1,0 @@
-With `collective.lancedb.site_search_require_text` on, the search page asks for words instead of searching when it is given neither words nor a filter chosen by the visitor. When the page asks for the hybrid ranking, its count line says that pages close in meaning are included. The Japanese translation comes in the wheel as a built `.mo` file.
