@@ -30,7 +30,9 @@ jobs:
   ci:
     name: Plone ${{ matrix.series }} / Python ${{ matrix.python }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Plone 6.0 and 6.1 run the tests about four times slower (their
+    # zope.pytestlayer), about 75 minutes in the CI image.
+    timeout-minutes: ${{ matrix.series == '6.2' && 30 || 120 }}
     container:
       image: buildpack-deps:trixie@sha256:188a9dfa5e813c917be00c3f474bc75488b62914305e13fa21dff1cfef2eb354
     strategy:

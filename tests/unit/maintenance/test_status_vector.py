@@ -1,0 +1,270 @@
+"""The vector item of the status page (spec 09 9.2)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from collective.lancedb.embedding import provider
+from collective.lancedb.embedding.contract import contract_of
+from collective.lancedb.embedding.models import DEFAULT_MODEL
+from collective.lancedb.embedding.models import spec_of
+from collective.lancedb.maintenance import status
+from collective.lancedb.vector import vectorize
+from collective.lancedb.vector.state import ensure_record
+
+VECTOR_WARNINGS = {
+    "vector_not_installed",
+    "embedding_threads_not_set",
+    "model_mismatch",
+    "embedding_unavailable",
+    "model_cache_not_set",
+    "vectorize_failed",
+    "vector_missed",
+    "vector_backlog_stalled",
+    "vector_reembedding",
+}
+
+
+class Engine:
+    """A provider that must never be loaded by the status page."""
+
+    def __init__(self, state: str = "not_loaded", revision: str | None = None):
+        self._state = state
+        self._revision = revision
+
+    def state(self) -> str:
+        return self._state
+
+    def revision(self) -> str | None:
+        return self._revision
+
+    def failure(self) -> str | None:
+        return "OSError: no model file" if self._state == "failed" else None
+
+    def preload(self) -> None:
+        raise AssertionError("the status page loaded the model")
+
+    def start_preload(self) -> bool:
+        raise AssertionError("the status page loaded the model")
+
+
+@pytest.fixture
+def host(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """What this process has: settings of the site, the library, the
+    environment, the engine."""
+    found: dict[str, Any] = {
+        "enabled": False,
+        "model": DEFAULT_MODEL,
+        "installed": True,
+        "env": {},
+        "engine": Engine(),
+    }
+    monkeypatch.setattr(
+        vectorize, "vector_settings", lambda site: (found["enabled"], found["model"])
+    )
+    monkeypatch.setattr(provider, "fastembed_available", lambda: found["installed"])
+    # current_blocker reads the same answer through its own import.
+    monkeypatch.setattr(vectorize, "fastembed_available", lambda: found["installed"])
+    monkeypatch.setattr(vectorize.os, "environ", found["env"])
+    monkeypatch.setattr(status.os, "environ", found["env"])
+
+    def shared(model_id: str, *, allow_download: bool) -> Any:
+        assert allow_download is False
+        if provider.embedding_threads(found["env"]) is None:
+            raise provider.EmbeddingUnavailable("embedding_unavailable", "no threads")
+        return found["engine"]
+
+    monkeypatch.setattr(provider, "shared_provider", shared)
+    return found
+
+
+def collect(site: Any) -> status._Collector:
+    collector = status._Collector(site, 0.0)
+    status._vector_items(collector)
+    return collector
+
+
+def vector_warnings(collector: status._Collector) -> set[str]:
+    return set(collector.warnings) & VECTOR_WARNINGS
+
+
+def test_vector_warnings_are_status_warnings() -> None:
+    assert VECTOR_WARNINGS <= status.WARNINGS
+
+
+def test_keyword_only_site_shows_the_item_without_warnings(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["enabled"] is False
+    assert shown["installed"] is True
+    assert shown["state"] == "absent"
+    assert shown["embed_blocker"] == "vector_disabled"
+    assert shown["model_id"] == DEFAULT_MODEL
+    assert vector_warnings(collector) == set()
+
+
+def test_site_without_record_says_so(site: Any, host: dict[str, Any]) -> None:
+    shown = collect(site).values["vector"]
+    assert shown["record"] is False
+    assert shown["state"] is None
+
+
+def test_enabled_without_threads_and_cache_warns(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    host["enabled"] = True
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["threads"] is None
+    assert shown["embed_blocker"] == "embedding_unavailable"
+    assert shown["model_cache_set"] is False
+    assert shown["engine_state"] is None
+    assert vector_warnings(collector) == {
+        "embedding_threads_not_set",
+        "model_cache_not_set",
+    }
+
+
+def test_enabled_without_the_extra_warns_not_installed(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    host.update(enabled=True, installed=False)
+    host["env"].update(
+        COLLECTIVE_LANCEDB_EMBEDDING_THREADS="2", FASTEMBED_CACHE_PATH="/models"
+    )
+    collector = collect(site)
+    assert collector.values["vector"]["embed_blocker"] == "vector_not_installed"
+    assert vector_warnings(collector) == {"vector_not_installed"}
+
+
+def test_ready_host_shows_engine_and_no_warning(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    host["enabled"] = True
+    host["env"].update(
+        COLLECTIVE_LANCEDB_EMBEDDING_THREADS="2", FASTEMBED_CACHE_PATH="/models"
+    )
+    host["engine"] = Engine("loaded", "abc123")
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["threads"] == 2
+    assert shown["embed_blocker"] is None
+    assert shown["engine_state"] == "loaded"
+    assert shown["model_revision"] == "abc123"
+    assert shown["model_cache_set"] is True
+    assert vector_warnings(collector) == set()
+
+
+def test_engine_that_failed_to_load_warns(site: Any, host: dict[str, Any]) -> None:
+    ensure_record(site)
+    host["enabled"] = True
+    host["env"].update(
+        COLLECTIVE_LANCEDB_EMBEDDING_THREADS="2", FASTEMBED_CACHE_PATH="/models"
+    )
+    host["engine"] = Engine("failed")
+    collector = collect(site)
+    assert collector.values["vector"]["engine_failure"] == "OSError: no model file"
+    assert vector_warnings(collector) == {"embedding_unavailable"}
+
+
+def test_counts_and_flags_of_the_record(site: Any, host: dict[str, Any]) -> None:
+    record = ensure_record(site)
+    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
+    record.add_pending("uid-secret-1")
+    record.add_pending("uid-secret-2")
+    record.failed["uid-secret-3"] = "embedding_failed"
+    record.cursor_uid = "uid-secret-4"
+    record.missed = True
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["state"] == "building"
+    assert shown["pending"] == 2
+    assert shown["failed"] == 1
+    assert shown["cursor"] is True
+    assert shown["missed"] is True
+    assert shown["contract_check"] is None
+    assert {"vectorize_failed", "vector_missed"} <= vector_warnings(collector)
+    # Documents wait while vector search is off: the backlog is stalled.
+    assert shown["backlog_stalled"] is True
+    assert "vector_backlog_stalled" in collector.warnings
+    # Counts only: no uid reaches the page.
+    assert "uid-secret" not in json.dumps(status.plain(collector.values))
+
+
+def test_other_model_in_the_table_is_a_mismatch(
+    site: Any, host: dict[str, Any]
+) -> None:
+    record = ensure_record(site)
+    other = replace(contract_of(spec_of(DEFAULT_MODEL)), dimension=768)
+    record.start_building(other, epoch=None)
+    host["enabled"] = True
+    collector = collect(site)
+    assert collector.values["vector"]["contract_check"] == "model_mismatch"
+    assert collector.values["vector"]["contract"]["dimension"] == 768
+    assert "model_mismatch" in collector.warnings
+
+
+def test_chunk_rows_without_a_database_are_unreadable(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    collector = collect(site)
+    # No ZODB connection here: the count is unreadable, the rest is shown.
+    assert "vector.chunks" in collector.unreadable
+    assert collector.values["vector"]["chunks"] is None
+
+
+def test_search_reason_is_what_a_search_would_answer(
+    site: Any, host: dict[str, Any]
+) -> None:
+    ensure_record(site)
+    assert collect(site).values["vector"]["search_reason"] == "vector_disabled"
+    host["enabled"] = True
+    host["env"].update(
+        COLLECTIVE_LANCEDB_EMBEDDING_THREADS="2", FASTEMBED_CACHE_PATH="/models"
+    )
+    # Never turned on yet: nothing is embedded.
+    assert collect(site).values["vector"]["search_reason"] == "chunks_not_built"
+
+
+def test_search_reason_never_loads_the_model(
+    site: Any, host: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.vector import service
+
+    seen: list[Any] = []
+    real = service.search_unavailable_reason
+
+    def spy(site: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        return real(site, **kwargs)
+
+    monkeypatch.setattr(service, "search_unavailable_reason", spy)
+    ensure_record(site)
+    collect(site)
+    assert seen and all(not kwargs.get("load") for kwargs in seen)
+
+
+def test_distrusted_record_says_every_document_is_embedded_again(
+    site: Any, host: dict[str, Any]
+) -> None:
+    record = ensure_record(site)
+    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
+    collector = collect(site)
+    assert collector.values["vector"]["distrusted"] is False
+    assert "vector_reembedding" not in collector.warnings
+    record.distrust()
+    collector = collect(site)
+    assert collector.values["vector"]["distrusted"] is True
+    # Shown whatever the setting: it is what the record says.
+    assert "vector_reembedding" in collector.warnings

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<registry>
+  <!-- The add-on's settings only; records of other packages stay. -->
+  <records
+      interface="collective.lancedb.interfaces.ILanceDBSettings"
+      prefix="collective.lancedb"
+      remove="true"
+      />
+</registry>

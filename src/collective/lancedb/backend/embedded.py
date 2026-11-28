@@ -1,0 +1,865 @@
+"""The real backend: an embedded LanceDB directory.
+
+One connection per directory and one cached handle per table, shared by
+every thread of the process. Writes are serialized by one lock; reads use
+the cached handles without it.
+
+A cached handle stays at the version it opened until it is refreshed.
+Every write refreshes it first: otherwise rows written by another process
+are invisible, the generation comparison does not see them and the write
+adds a second row for the uid.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import random
+import threading
+import time
+from collections.abc import Callable
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from typing import TypeVar
+
+import pyarrow as pa
+
+from collective.lancedb.backend.chunks import CHUNK_HIT_COLUMNS
+from collective.lancedb.backend.chunks import CHUNK_KEY
+from collective.lancedb.backend.chunks import CHUNK_STATE_COLUMNS
+from collective.lancedb.backend.chunks import DISTANCE
+from collective.lancedb.backend.chunks import DOCUMENT_STATE_COLUMNS
+from collective.lancedb.backend.chunks import generations_by_uid
+from collective.lancedb.backend.chunks import plan_chunk_sets
+from collective.lancedb.backend.chunks import plan_filter_updates
+from collective.lancedb.backend.chunks import require_dimension
+from collective.lancedb.backend.chunks import require_distinct_uids
+from collective.lancedb.backend.chunks import require_search_arguments
+from collective.lancedb.backend.chunks import vector_page
+from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.errors import BackendReadError
+from collective.lancedb.backend.errors import BackendUnavailable
+from collective.lancedb.backend.errors import SchemaMismatch
+from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.predicate import compile_chunk_predicate
+from collective.lancedb.backend.predicate import compile_predicate
+from collective.lancedb.backend.predicate import older_copies_clause
+from collective.lancedb.backend.predicate import quote_literal
+from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import ChunkSet
+from collective.lancedb.backend.records import ChunkSetsResult
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import DocumentText
+from collective.lancedb.backend.records import DuplicateReport
+from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import MaintenancePolicy
+from collective.lancedb.backend.records import MaintenanceReport
+from collective.lancedb.backend.records import RowState
+from collective.lancedb.backend.records import UidPage
+from collective.lancedb.backend.records import VectorPage
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.backend.records import validate_batch
+from collective.lancedb.backend.rows import SOURCE_COLUMNS
+from collective.lancedb.backend.rows import STATE_ONLY_COLUMNS
+from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import document_record
+from collective.lancedb.backend.rows import document_text
+from collective.lancedb.backend.rows import live_newest
+from collective.lancedb.backend.rows import newest
+from collective.lancedb.backend.rows import plan_batch
+from collective.lancedb.backend.rows import require_uids
+from collective.lancedb.backend.rows import row_state
+from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import CHUNKS_INDEX_PLAN
+from collective.lancedb.backend.schema import INDEX_PLAN
+from collective.lancedb.backend.schema import IndexSpec
+from collective.lancedb.backend.schema import chunks_schema
+from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.text.ast import All
+from collective.lancedb.text.ast import AnyOf
+from collective.lancedb.text.ast import Not
+from collective.lancedb.text.ast import Phrase
+from collective.lancedb.text.ast import Term
+from collective.lancedb.text.ast import TextQuery
+from collective.lancedb.text.fulltext import FullTextResult
+from collective.lancedb.text.fulltext import enumerate_full_text
+
+_T = TypeVar("_T")
+
+#: The capacities of the connection's caches (spec 01 4.7), passed
+#: explicitly. lancedb's default session allows far larger caches (6 GiB of
+#: index details and 1 GiB of metadata in 0.41), which a writer that keeps
+#: writing one row at a time grows towards, and maintenance does not give
+#: back. In a run on synthetic tables (lancedb 0.41, 800 single writes) a
+#: writer grew from about 1.2 to 2.3 GiB with the defaults, and stayed near
+#: 1.5 GiB with these values over the same run.
+INDEX_CACHE_BYTES = 64 * 2**20
+METADATA_CACHE_BYTES = 64 * 2**20
+
+#: Commit conflicts that lance reports as retryable (several processes
+#: creating the same table or index) are retried this many times.
+_RETRIES = 12
+_RETRY_WAIT = 0.02
+_RETRY_MAX_WAIT = 0.5
+
+#: Parts of the messages lance uses when a file of the open version is gone
+#: (removed by a cleanup in another process, or a stale NFS handle); lance
+#: has no exception type for it. On a local disk lance says "Not found: "
+#: followed by the file's path (``RuntimeError: lance error: Not found:
+#: /...`` or ``... Generic N/A error: Not found: /...``); a bare "not found"
+#: would also match a missing table or column.
+_VANISHED_MARKERS = (
+    "not found: /",
+    "no such file or directory",
+    "os error 2)",
+    "stale file handle",
+    "os error 116)",
+)
+
+
+_STATE_COLUMNS = ["uid", "generation", "is_deleted", "indexed_at"]
+_TEXT_COLUMNS = [
+    "uid",
+    "site_id",
+    "generation",
+    "is_deleted",
+    "indexed_at",
+    "title",
+    "description",
+    "body",
+]
+
+
+class _Stopped(RuntimeError):
+    """Raised by a test hook between two commits of a write."""
+
+
+def is_file_vanished(exc: BaseException) -> bool:
+    """Whether ``exc`` says a file of the open table version is gone."""
+    message = str(exc).lower()
+    return isinstance(exc, OSError | RuntimeError) and any(
+        marker in message for marker in _VANISHED_MARKERS
+    )
+
+
+def _with_commit_retry(
+    attempt: Callable[[], _T], *, after_conflict: Callable[[], object] | None = None
+) -> _T:
+    # Only RuntimeError carries lance's commit conflicts; a ValueError is a
+    # mistake in the request and waiting does not fix it.
+    last: RuntimeError | None = None
+    for number in range(_RETRIES):
+        try:
+            return attempt()
+        except RuntimeError as exc:
+            last = exc
+            wait = min(_RETRY_WAIT * 2**number, _RETRY_MAX_WAIT)
+            time.sleep(wait * (0.5 + random.random()))
+            if after_conflict is not None:
+                after_conflict()
+    assert last is not None
+    raise last
+
+
+def _index_config(spec: IndexSpec) -> Any:
+    from lancedb.index import FTS
+    from lancedb.index import BTree
+    from lancedb.index import LabelList
+
+    if spec.kind == "BTREE":
+        return BTree()
+    if spec.kind == "LABEL_LIST":
+        return LabelList()
+    if spec.kind == "FTS":
+        options: dict[str, Any] = dict(spec.options)
+        return FTS(**options)
+    raise ValueError(f"unknown index kind {spec.kind}")
+
+
+def _shape(schema: pa.Schema) -> list[tuple[str, pa.DataType]]:
+    return [(field.name, field.type) for field in schema]
+
+
+def _uid_clause(uids: Sequence[str]) -> str:
+    return f"uid IN ({', '.join(quote_literal(uid) for uid in uids)})"
+
+
+class EmbeddedBackend:
+    """``LanceBackend`` on a local LanceDB directory."""
+
+    def __init__(self, uri: Path) -> None:
+        self._uri = Path(uri)
+        self._connection: Any = None
+        #: The connection's session, with the cache limits.
+        self._session: Any = None
+        #: Read handles: each stays at the version it opened; ``refresh``
+        #: swaps in a handle at the latest version.
+        self._handles: dict[TableName, Any] = {}
+        #: Write handles: moved to the latest version before each write.
+        self._writers: dict[TableName, Any] = {}
+        #: Opening the connection and the handle caches.
+        self._open_lock = threading.Lock()
+        #: Every write of this process, one at a time.
+        self._write_lock = threading.RLock()
+        #: Test hook: names of points where the next write stops once.
+        self._fail_once: set[str] = set()
+
+    def _fail_point(self, name: str) -> None:
+        if name in self._fail_once:
+            self._fail_once.discard(name)
+            raise _Stopped(f"stopped at {name}")
+
+    @property
+    def read_only(self) -> bool:
+        return False
+
+    @property
+    def uri(self) -> Path:
+        return self._uri
+
+    # -- connection and handles -----------------------------------------------
+
+    def _connect(self) -> Any:
+        with self._open_lock:
+            if self._connection is None:
+                # Only ensure_table creates the directory: a process that
+                # never writes (a reader, a writer without the lease) must
+                # not create an empty directory of its own at a wrong path.
+                if not self._uri.is_dir():
+                    raise BackendUnavailable("the LanceDB directory does not exist")
+                try:
+                    import lancedb
+
+                    session = lancedb.Session(
+                        index_cache_size_bytes=INDEX_CACHE_BYTES,
+                        metadata_cache_size_bytes=METADATA_CACHE_BYTES,
+                    )
+                    self._connection = lancedb.connect(str(self._uri), session=session)
+                    self._session = session
+                except Exception as exc:
+                    raise BackendUnavailable(
+                        f"cannot open the LanceDB directory ({type(exc).__name__})"
+                    ) from exc
+            return self._connection
+
+    @property
+    def session(self) -> Any:
+        """The connection's ``lancedb.Session`` (its caches are bounded);
+        None before the connection opens."""
+        return self._session
+
+    def _open(self, table: TableName) -> Any:
+        connection = self._connect()
+        try:
+            return connection.open_table(table)
+        except ValueError as exc:
+            # lance says "Table '...' was not found" with a ValueError.
+            raise TableMissing(f"table {table} does not exist") from exc
+        except Exception as exc:
+            raise BackendError(
+                f"cannot open table {table} ({type(exc).__name__})"
+            ) from exc
+
+    def _handle(self, table: TableName) -> Any:
+        with self._open_lock:
+            handle = self._handles.get(table)
+        if handle is not None:
+            return handle
+        opened = self._open(table)
+        with self._open_lock:
+            return self._handles.setdefault(table, opened)
+
+    def _writer(self, table: TableName) -> Any:
+        """The write handle, at the latest version. Call with the write lock."""
+        handle = self._writers.get(table)
+        if handle is None:
+            handle = self._writers[table] = self._open(table)
+        handle.checkout_latest()
+        return handle
+
+    def _swap(self, table: TableName) -> Any:
+        """Open a read handle at the latest version and swap it in. Reads
+        that already took the old handle finish on it."""
+        opened = self._open(table)
+        with self._open_lock:
+            self._handles[table] = opened
+        return opened
+
+    def _forget(self, table: TableName) -> None:
+        with self._open_lock:
+            self._handles.pop(table, None)
+            self._writers.pop(table, None)
+
+    def _read(self, table: TableName, read: Callable[[Any], _T]) -> _T:
+        """Run ``read`` on the read handle taken once, so that one call reads
+        one version; retry once on a swapped-in handle if the files of the
+        open version vanished."""
+        handle = self._handle(table)
+        try:
+            return read(handle)
+        except BackendError:
+            raise
+        except Exception as exc:
+            if not is_file_vanished(exc):
+                raise BackendError(
+                    f"read of {table} failed ({type(exc).__name__})"
+                ) from exc
+        try:
+            return read(self._swap(table))
+        except Exception as exc:
+            raise BackendReadError(
+                f"read of {table} failed after a refresh ({type(exc).__name__})"
+            ) from exc
+
+    @staticmethod
+    def _rows(handle: Any, where: str, columns: list[str] | None = None) -> list[Row]:
+        query = handle.search().where(where)
+        if columns is not None:
+            query = query.select(columns)
+        rows: list[Row] = query.limit(None).to_list()
+        return rows
+
+    # -- tables ---------------------------------------------------------------
+
+    def table_exists(self, table: TableName) -> bool:
+        # Called on every search: an open handle answers without I/O.
+        with self._open_lock:
+            if table in self._handles:
+                return True
+        try:
+            self._open(table)
+        except TableMissing:
+            self._forget(table)
+            return False
+        return True
+
+    def ensure_table(self, table: TableName) -> None:
+        schema = table_schema()
+        with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise BackendUnavailable(
+                    f"cannot create the LanceDB directory ({type(exc).__name__})"
+                ) from exc
+            connection = self._connect()
+            try:
+                _with_commit_retry(
+                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
+                )
+            except ValueError as exc:
+                # create_table refuses an existing table with another schema.
+                raise SchemaMismatch(f"table {table} has other columns") from exc
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot create table {table} ({type(exc).__name__})"
+                ) from exc
+            handle = self._writer(table)
+            if _shape(handle.schema) != _shape(schema):
+                raise SchemaMismatch(f"table {table} has other columns")
+            for spec in INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+
+    @staticmethod
+    def _ensure_index(handle: Any, spec: IndexSpec) -> None:
+        def has_index() -> bool:
+            return any(
+                spec.column in (config.columns or [])
+                for config in handle.list_indices()
+            )
+
+        def attempt() -> None:
+            # Checked on every attempt: another process may have created the
+            # index while this one waited.
+            if not has_index():
+                handle.create_index(spec.column, config=_index_config(spec))
+
+        try:
+            _with_commit_retry(attempt, after_conflict=handle.checkout_latest)
+        except RuntimeError as exc:
+            if not has_index():
+                raise BackendError(
+                    f"cannot create the index on {spec.column} ({type(exc).__name__})"
+                ) from exc
+
+    def list_tables(self) -> list[TableName]:
+        connection = self._connect()
+        names: list[str] = []
+        token: str | None = None
+        while True:
+            listing = connection.list_tables(page_token=token)
+            names.extend(listing.tables)
+            token = listing.page_token
+            if not token:
+                break
+        return sorted(TableName(name) for name in set(names))
+
+    def drop_table(self, table: TableName) -> None:
+        with self._write_lock:
+            self._forget(table)
+            try:
+                self._connect().drop_table(table, ignore_missing=True)
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot drop table {table} ({type(exc).__name__})"
+                ) from exc
+
+    # -- writes ---------------------------------------------------------------
+
+    def apply(self, table: TableName, batch: WriteBatch) -> BatchResult:
+        validate_batch(batch)
+        with self._write_lock:
+            try:
+                handle = self._writer(table)
+                uids = [item.uid for item in batch.items()]
+                current: dict[str, list[Row]] = {}
+                if uids:
+                    for row in self._rows(handle, _uid_clause(uids)):
+                        current.setdefault(row["uid"], []).append(row)
+                plan = plan_batch(batch, current)
+                if plan.repaired:
+                    schema = table_schema()
+                    handle.add(pa.Table.from_pylist(plan.repaired, schema=schema))
+                    self._fail_point("repair_delete")
+                    handle.delete(older_copies_clause(plan.cutoffs))
+                    self._fail_point("after_repair_delete")
+                if plan.rows:
+                    data = pa.Table.from_pylist(plan.rows, schema=table_schema())
+                    (
+                        handle.merge_insert("uid")
+                        .when_matched_update_all()
+                        .when_not_matched_insert_all()
+                        .execute(data)
+                    )
+                version = int(handle.version)
+                if plan.repaired or plan.rows:
+                    self._swap(table)
+            except (BackendError, _Stopped):
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return BatchResult(
+            outcomes=plan.outcomes,
+            version=version,
+            rows_written=plan.rows_written,
+            repaired_duplicates=plan.repair,
+        )
+
+    def delete_rows(self, table: TableName, uids: Sequence[str]) -> int:
+        if not uids:
+            return 0
+        with self._write_lock:
+            try:
+                result = self._writer(table).delete(_uid_clause(uids))
+                self._swap(table)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"delete in {table} failed ({type(exc).__name__})"
+                ) from exc
+        return int(result.num_deleted_rows)
+
+    # -- reads ----------------------------------------------------------------
+
+    def list_uids(
+        self, table: TableName, predicate: Predicate, *, limit: int
+    ) -> UidPage:
+        where = compile_predicate(predicate)
+        rows = self._read(table, lambda handle: self._rows(handle, where, ["uid"]))
+        uids = sorted({row["uid"] for row in rows})
+        return UidPage(uids=tuple(uids[:limit]), exhausted=len(uids) <= limit)
+
+    def match_uids(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        node: TextQuery,
+        *,
+        deadline: float | None = None,
+    ) -> FullTextResult:
+        if not isinstance(node, Term | Phrase | Not | All | AnyOf):
+            raise ValueError("node must be a text query")
+        from collective.lancedb.backend.fts import LanceFullTextSource
+
+        # One handle for the whole enumeration: every call reads one version.
+        # A retry after vanished files starts over and drops what was found.
+        return self._read(
+            table,
+            lambda handle: enumerate_full_text(
+                node, source=LanceFullTextSource(handle, predicate), deadline=deadline
+            ),
+        )
+
+    def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
+        if not uids:
+            self._handle(table)
+            return {}
+        where = _uid_clause(uids)
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _STATE_COLUMNS)
+        )
+        found: dict[str, list[Row]] = {}
+        for row in rows:
+            found.setdefault(row["uid"], []).append(row)
+        return {uid: row_state(group) for uid, group in found.items()}
+
+    def count_rows(self, table: TableName) -> int:
+        return self._read(table, lambda handle: int(handle.count_rows()))
+
+    def unindexed_rows(self, table: TableName) -> int:
+        def read(handle: Any) -> int:
+            return max(
+                (
+                    int(handle.index_stats(config.name).num_unindexed_rows)
+                    for config in handle.list_indices()
+                ),
+                default=0,
+            )
+
+        return self._read(table, read)
+
+    def fragment_count(self, table: TableName) -> int:
+        # The table's own statistics: a read, allowed to readers too.
+        return self._read(
+            table,
+            lambda handle: int(handle.stats()["fragment_stats"]["num_fragments"]),
+        )
+
+    def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
+        def read(handle: Any) -> list[str]:
+            column = handle.search().select(["uid"]).limit(None).to_arrow()["uid"]
+            return [str(uid) for uid in column.to_pylist()]
+
+        uids = self._read(table, read)
+        counts: dict[str, int] = {}
+        for uid in uids:
+            counts[uid] = counts.get(uid, 0) + 1
+        duplicated = sorted(uid for uid, count in counts.items() if count > 1)
+        return DuplicateReport(
+            uids=tuple(duplicated[:limit]),
+            truncated=len(duplicated) > limit,
+            scanned_rows=len(uids),
+        )
+
+    def read_records(
+        self,
+        table: TableName,
+        site_id: str,
+        *,
+        after_uid: str | None = None,
+        uids: Sequence[str] | None = None,
+        limit: int,
+        with_body: bool = True,
+    ) -> list[DocumentRecord]:
+        check_read_records(limit)
+        columns = list(SOURCE_COLUMNS if with_body else STATE_ONLY_COLUMNS)
+        where = f"site_id = {quote_literal(site_id)}"
+        if after_uid is not None:
+            where += f" AND uid > {quote_literal(after_uid)}"
+        if uids is not None:
+            if not uids:
+                self._handle(table)
+                return []
+            where += f" AND {_uid_clause(uids)}"
+
+        def read(handle: Any) -> list[DocumentRecord]:
+            # The small columns first, to choose the uids; the text only for
+            # those. Both reads use one handle, so one version.
+            live = live_newest(self._rows(handle, where, _STATE_COLUMNS))
+            chosen = selected_uids(live, after_uid=after_uid, uids=uids)[:limit]
+            if not chosen:
+                return []
+            rows = self._rows(
+                handle,
+                f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
+                columns,
+            )
+            found = live_newest(rows)
+            return [
+                document_record(found[uid], with_body=with_body)
+                for uid in chosen
+                if uid in found
+            ]
+
+        return self._read(table, read)
+
+    def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
+        where = f"site_id = {quote_literal(site_id)}"
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _STATE_COLUMNS)
+        )
+        live = live_newest(rows)
+        return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
+
+    def fetch_texts(
+        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+    ) -> dict[str, DocumentText]:
+        require_uids(predicate, body_limit)
+        where = compile_predicate(predicate)
+        rows = self._read(
+            table, lambda handle: self._rows(handle, where, _TEXT_COLUMNS)
+        )
+        matching: dict[str, list[Row]] = {}
+        for row in rows:
+            matching.setdefault(row["uid"], []).append(row)
+        return {
+            uid: document_text(newest(group), body_limit)
+            for uid, group in matching.items()
+        }
+
+    # -- chunks ---------------------------------------------------------------
+
+    @staticmethod
+    def _dimension(handle: Any, table: TableName) -> int:
+        schema = handle.schema
+        if "vector" not in schema.names:
+            raise SchemaMismatch(f"table {table} is not a chunks table")
+        return int(schema.field("vector").type.list_size)
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        schema = chunks_schema(require_dimension(dimension))
+        with self._write_lock:
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise BackendUnavailable(
+                    f"cannot create the LanceDB directory ({type(exc).__name__})"
+                ) from exc
+            connection = self._connect()
+            try:
+                self._open(table)
+                created = False
+            except TableMissing:
+                created = True
+            try:
+                _with_commit_retry(
+                    lambda: connection.create_table(table, schema=schema, exist_ok=True)
+                )
+            except ValueError as exc:
+                raise SchemaMismatch(f"table {table} has other columns") from exc
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot create table {table} ({type(exc).__name__})"
+                ) from exc
+            handle = self._writer(table)
+            if _shape(handle.schema) != _shape(schema):
+                raise SchemaMismatch(f"table {table} has other columns")
+            for spec in CHUNKS_INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+        return created
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        schema = chunks_schema(require_dimension(dimension))
+        with self._write_lock:
+            # Only a chunks table is overwritten, never another table that
+            # was named by mistake.
+            with contextlib.suppress(TableMissing):
+                self._dimension(self._writer(table), table)
+            try:
+                self._uri.mkdir(parents=True, exist_ok=True)
+                connection = self._connect()
+                # Overwritten in place: a new version of the same table, which
+                # handles that are open reach with a refresh. Dropping it
+                # first would leave them reading the dropped table.
+                _with_commit_retry(
+                    lambda: connection.create_table(
+                        table, schema=schema, mode="overwrite"
+                    )
+                )
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"cannot reset table {table} ({type(exc).__name__})"
+                ) from exc
+            # The write handle was opened on the table before the overwrite.
+            self._writers.pop(table, None)
+            handle = self._writer(table)
+            for spec in CHUNKS_INDEX_PLAN:
+                self._ensure_index(handle, spec)
+            self._swap(table)
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        uids = require_distinct_uids(item.uid for item in items)
+        with self._write_lock:
+            handle = self._writer(table)
+            dimension = self._dimension(handle, table)
+            current: dict[str, list[Row]] = {}
+            if uids:
+                rows = self._rows(
+                    self._writer(documents), _uid_clause(uids), DOCUMENT_STATE_COLUMNS
+                )
+                for row in rows:
+                    current.setdefault(row["uid"], []).append(row)
+            plan = plan_chunk_sets(items, current, dimension)
+            removed = 0
+            try:
+                if plan.replaced:
+                    # One merge: rows with the same key are replaced, new ones
+                    # added, and the other rows of the same documents removed.
+                    # A delete followed by an add would leave a document
+                    # without chunks if the add never happened.
+                    data = pa.Table.from_pylist(plan.rows, schema=handle.schema)
+                    merged = (
+                        handle.merge_insert(CHUNK_KEY)
+                        .when_matched_update_all()
+                        .when_not_matched_insert_all()
+                        .when_not_matched_by_source_delete(_uid_clause(plan.replaced))
+                        .execute(data)
+                    )
+                    removed = int(merged.num_deleted_rows)
+                    self._swap(table)
+                version = int(handle.version)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return ChunkSetsResult(
+            rows_removed=removed,
+            rows_written=len(plan.rows),
+            version=version,
+            skipped_stale=plan.skipped_stale,
+            skipped_missing=plan.skipped_missing,
+        )
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        with self._write_lock:
+            self._dimension(self._writer(table), table)
+            return self.delete_rows(table, uids)
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        uids = require_distinct_uids(update.uid for update in updates)
+        with self._write_lock:
+            handle = self._writer(table)
+            self._dimension(handle, table)
+            if not uids:
+                return 0
+            try:
+                rows = plan_filter_updates(
+                    updates,
+                    self._rows(handle, _uid_clause(uids), CHUNK_STATE_COLUMNS),
+                )
+                if rows:
+                    # Only the key, the generation and the filter columns go
+                    # in: the vectors are not part of the write.
+                    names = list(rows[0])
+                    partial = pa.schema([handle.schema.field(name) for name in names])
+                    data = pa.Table.from_pylist(rows, schema=partial)
+                    handle.merge_insert(CHUNK_KEY).when_matched_update_all().execute(
+                        data
+                    )
+                    self._swap(table)
+            except BackendError:
+                raise
+            except Exception as exc:
+                raise BackendError(
+                    f"write to {table} failed ({type(exc).__name__})"
+                ) from exc
+        return len(rows)
+
+    def chunk_generations(
+        self, table: TableName, uids: Sequence[str]
+    ) -> dict[str, str]:
+        self._dimension(self._handle(table), table)
+        if not uids:
+            return {}
+        where = _uid_clause(uids)
+        return generations_by_uid(
+            self._read(
+                table, lambda handle: self._rows(handle, where, ["uid", "generation"])
+            )
+        )
+
+    def count_chunks(self, table: TableName) -> int:
+        self._dimension(self._handle(table), table)
+        return self.count_rows(table)
+
+    def search_vector(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        query: Sequence[float],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> VectorPage:
+        dimension = self._dimension(self._handle(table), table)
+        require_search_arguments(query, dimension, limit, offset)
+        where = compile_chunk_predicate(predicate)
+        vector = [float(value) for value in query]
+        # One more than the page, to say whether there is more. The rows are
+        # ordered here: lance orders by distance alone, and rows at the same
+        # distance must come in the same order every time.
+        wanted = offset + limit + 1
+
+        def read(handle: Any) -> list[tuple[float, Row]]:
+            rows: list[Row] = (
+                handle.search(vector)
+                .distance_type(DISTANCE)
+                .where(where, prefilter=True)
+                .select([*CHUNK_HIT_COLUMNS, "_distance"])
+                .limit(wanted)
+                .to_list()
+            )
+            scored = []
+            for row in rows:
+                distance = row.get("_distance")
+                if distance is None:
+                    # Never answered as distance 0, the best there is.
+                    raise BackendError(f"search of {table} returned no distance")
+                scored.append((float(distance), row))
+            return scored
+
+        return vector_page(self._read(table, read), limit=limit, offset=offset)
+
+    # -- versions -------------------------------------------------------------
+
+    def version(self, table: TableName) -> int:
+        return int(self._handle(table).version)
+
+    def refresh(self, table: TableName) -> int:
+        return int(self._swap(table).version)
+
+    # -- maintenance ----------------------------------------------------------
+
+    def maintain(
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
+    ) -> MaintenanceReport:
+        from collective.lancedb.backend.maintenance import maintain_table
+
+        with self._write_lock:
+            handle = self._writer(table)
+            try:
+                return maintain_table(
+                    handle, table, policy, should_continue=should_continue
+                )
+            finally:
+                # The steps run through another handle (a pylance dataset);
+                # without a swap the read handle keeps reading the version
+                # before them.
+                self._swap(table)
+
+    def close(self) -> None:
+        with self._open_lock:
+            self._handles.clear()
+            self._writers.clear()
+            self._connection = None
+            self._session = None

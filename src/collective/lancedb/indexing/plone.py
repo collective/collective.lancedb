@@ -1,0 +1,606 @@
+"""The worker's link to Plone: sites, objects and what to write for them.
+
+This is the one module of the indexing code that touches Plone. A site is
+opened for one tick with its site hook, a request and the system user, so
+that private content is read like any other and the result does not depend
+on who triggered the work.
+"""
+
+from __future__ import annotations
+
+import importlib
+import time
+from collections.abc import Callable
+from collections.abc import Iterator
+from collections.abc import Mapping
+from contextlib import AbstractContextManager
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
+from typing import TYPE_CHECKING
+from typing import Any
+
+from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import DocumentRecord
+from collective.lancedb.backend.records import FilterColumns
+from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import Tombstone
+from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.indexing.lease import KeepAlive
+from collective.lancedb.indexing.outbox import Outbox
+from collective.lancedb.indexing.outbox import Work
+from collective.lancedb.indexing.outbox import get_outbox
+from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.site import active_table
+from collective.lancedb.site import site_id_of
+
+if TYPE_CHECKING:
+    from collective.lancedb.indexing.worker import AfterCommitResult
+
+#: Raise when extract_document reads other fields or builds values in
+#: another way; the manifest records it.
+EXTRACTOR_VERSION = "extract-1"
+
+#: Plone marks "no publication date" and "never expires" with dates far in
+#: the past and the future (besides Dexterity's own markers); they are
+#: stored as no date at all.
+_FLOOR_YEAR = 1001
+_CEILING_YEAR = 2499
+
+
+def _vectorize() -> Any:
+    """The vector side of the worker (spec 09 6.3), looked up in this one
+    place. It is imported with the first write; it loads no embedding
+    library until vector search is switched on."""
+    return importlib.import_module("collective.lancedb.vector.vectorize")
+
+
+def resolve_object(site: Any, uid: str) -> Any:
+    """The object with ``uid``, as it is now, or None.
+
+    The path comes from the catalog's UID index; the object is traversed
+    from the application root and must carry the same uid. Traversing the
+    path in one go avoids an acquired namesake (a view with the site's
+    name, for example) standing in for the object.
+    """
+    from plone.app.uuid.utils import uuidToPhysicalPath
+    from plone.uuid.interfaces import IUUID
+
+    path = uuidToPhysicalPath(uid)
+    if not path:
+        return None
+    root = site.getPhysicalRoot()
+    try:
+        obj = root.unrestrictedTraverse(path.lstrip("/"), None)
+    except (KeyError, AttributeError):
+        return None
+    except Exception as exc:
+        if type(exc).__name__ == "NotFound":
+            return None
+        raise
+    if obj is None or IUUID(obj, None) != uid:
+        return None
+    return obj
+
+
+def _value(wrapper: Any, name: str) -> Any:
+    value = getattr(wrapper, name, None)
+    # Indexers hand out methods for some attributes; passing the method on
+    # instead of calling it would silently empty the column.
+    return value() if callable(value) else value
+
+
+def _no_date_markers() -> tuple[Any, ...]:
+    try:
+        from plone.dexterity.content import CEILING_DATE
+        from plone.dexterity.content import FLOOR_DATE
+    except ImportError:  # pragma: no cover
+        return ()
+    return (FLOOR_DATE, CEILING_DATE)
+
+
+def _date(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    # Dexterity's markers are made in the server's time zone when it starts,
+    # so they are compared as they are, not by their year.
+    if any(value == marker for marker in _no_date_markers()):
+        return None
+    if hasattr(value, "asdatetime"):
+        value = value.asdatetime()
+    if not isinstance(value, datetime):
+        return None
+    if value.year <= _FLOOR_YEAR or value.year >= _CEILING_YEAR:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    aware: datetime = value.astimezone(UTC)
+    return aware
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
+def _indexable(obj: Any, catalog: Any) -> Any:
+    from plone.indexer.interfaces import IIndexableObject
+    from zope.component import queryMultiAdapter
+
+    return queryMultiAdapter((obj, catalog), IIndexableObject) or obj
+
+
+def extract_filter_columns(obj: Any, catalog: Any) -> FilterColumns:
+    """The ACL and the publication dates only; the text indexer is not run."""
+    wrapper = _indexable(obj, catalog)
+    tokens = _value(wrapper, "allowedRolesAndUsers") or ()
+    return FilterColumns(
+        allowed_roles_and_users=tuple(str(token) for token in tokens),
+        effective=_date(_value(wrapper, "effective")),
+        expires=_date(_value(wrapper, "expires")),
+    )
+
+
+def extract_document(
+    obj: Any, catalog: Any, *, site_id: str, generation: str, uid: str
+) -> DocumentRecord:
+    """The document as the catalog would index it."""
+    wrapper = _indexable(obj, catalog)
+    description = _value(wrapper, "Description")
+    return DocumentRecord(
+        site_id=site_id,
+        uid=uid,
+        generation=generation,
+        title=_text(_value(wrapper, "Title")),
+        description=_text(description) if description else None,
+        body=_text(_value(wrapper, "SearchableText")),
+        filters=extract_filter_columns(obj, catalog),
+    )
+
+
+@dataclass
+class PloneSession:
+    """One site during one tick."""
+
+    site: Any
+    site_id: str
+    table: TableName
+    outbox: Outbox
+    state: WriterState
+    #: Epoch seconds; the worker's clock, so tests control time.
+    clock: Callable[[], float] = time.time
+
+    def begin_tick(self, now_us: int) -> None:
+        """The start of this site's tick (in its transaction): start a build
+        the marker asks for, in the same transaction."""
+        from collective.lancedb.catalog.build import sync_build_state
+
+        sync_build_state(self.site, self.outbox, now_us=now_us)
+
+    def build_op(self, work: Work) -> DocumentRecord | Tombstone | FilterUpdate:
+        obj = resolve_object(self.site, work.uid)
+        if obj is None:
+            return Tombstone(self.site_id, work.uid, work.generation)
+        catalog = self.site.portal_catalog
+        if work.kind == "security_update":
+            return FilterUpdate(
+                self.site_id,
+                work.uid,
+                work.generation,
+                extract_filter_columns(obj, catalog),
+            )
+        # A delete whose object exists again is written as the document.
+        return extract_document(
+            obj, catalog, site_id=self.site_id, generation=work.generation, uid=work.uid
+        )
+
+    def build_uids(self, after: str | None, limit: int) -> list[str]:
+        """The next uids of the catalog's UID index after ``after``."""
+        from collective.lancedb.indexing.worker import BuildUnavailable
+
+        try:
+            index = self.site.portal_catalog._catalog.indexes["UID"]._index
+        except (AttributeError, KeyError) as exc:
+            raise BuildUnavailable("uid_index_missing") from exc
+        keys = index.keys(min=after, excludemin=True) if after else index.keys()
+        return [str(uid) for _, uid in zip(range(limit), keys, strict=False)]
+
+    def on_table_created(self) -> None:
+        from collective.lancedb.catalog.build import mark_table_created
+
+        mark_table_created(self.site)
+
+    def after_apply(
+        self, backend: Any, batch: WriteBatch, result: BatchResult
+    ) -> Mapping[TableName, int] | None:
+        # The documents written wait for embedding; deletions and ACL
+        # changes reach the chunks. Chunk failures are handled inside. The
+        # chunk rows it wrote count for maintenance.
+        written: Mapping[TableName, int] | None = _vectorize().after_apply(
+            self.site, backend, batch, result
+        )
+        return written
+
+    def after_apply_failed(
+        self, error: BaseException, batch: WriteBatch, result: BatchResult
+    ) -> None:
+        # What after_apply would have noted for the batch is kept (the
+        # documents it wrote wait for embedding again); not only a flag,
+        # which a later ACL update could pass by.
+        _vectorize().mark_missed(self.site, error, batch, result)
+
+    def on_build_finished(self) -> None:
+        from zope.event import notify
+
+        from collective.lancedb.indexing.events import BuildFinished
+
+        notify(BuildFinished(self.site_id))
+
+    def on_build_failed(self, reason: str) -> None:
+        from collective.lancedb.catalog.build import mark_failed
+
+        mark_failed(self.site, reason=reason, now=int(self.clock()))
+
+    def writes_held(self) -> str | None:
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.writes_held(self.site)
+
+    def table_needs_reset(self) -> bool:
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.fresh_pending(self.site)
+
+    def on_table_reset(self) -> None:
+        from collective.lancedb.maintenance import manifest
+
+        manifest.clear_fresh_pending(self.site)
+
+    def previous_table(self) -> TableName | None:
+        # Only to check that the reset does not drop it; never searched.
+        from collective.lancedb.maintenance import manifest
+
+        return manifest.previous_table(self.site)
+
+    def derived_tables(self) -> tuple[TableName, ...]:
+        """The chunks table, for a site with a vector record (made by the
+        install; the table itself may not exist yet)."""
+        from collective.lancedb.backend.schema import chunks_table_name
+        from collective.lancedb.vector.state import state_of
+
+        if state_of(self.site) is None:
+            return ()
+        return (chunks_table_name(self.site_id),)
+
+    def upkeep_settings(self) -> UpkeepSettings:
+        """The saved settings; the built-in values where none are saved."""
+        from collective.lancedb.maintenance.status import SETTINGS_PREFIX
+
+        defaults = UpkeepSettings()
+        registry = getattr(self.site, "portal_registry", None)
+        if registry is None:
+            return defaults
+        records = registry.records
+
+        def value(name: str, default: float) -> float:
+            key = f"{SETTINGS_PREFIX}.{name}"
+            return default if key not in records else records[key].value
+
+        return UpkeepSettings(
+            optimize_rows=int(value("optimize_rows", defaults.optimize_rows)),
+            optimize_max_age=defaults.optimize_max_age,
+            retention_seconds=float(
+                value("retention_seconds", defaults.retention_seconds)
+            ),
+        )
+
+    def after_commit(
+        self,
+        backend: Any,
+        state: WriterState,
+        *,
+        now: float,
+        lease_ok: Callable[[], bool],
+        keepalive: Callable[[], AbstractContextManager[KeepAlive]],
+        requested: frozenset[str] = frozenset(),
+    ) -> AfterCommitResult:
+        """Runs in the worker's transaction: no commit or abort here, and a
+        ConflictError goes up to the worker. ``did`` when a step was done
+        (the worker goes on without waiting); ``written``: the chunk rows
+        written, for the worker's maintenance schedule."""
+        from collective.lancedb.indexing.worker import AfterCommitResult
+        from collective.lancedb.maintenance import manifest
+        from collective.lancedb.maintenance import rebuild
+        from collective.lancedb.maintenance import requests
+
+        did = False
+        if "drop_unused" in requested:
+            detail = self._drop_unused(backend, lease_ok, keepalive)
+            self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
+            did = True
+        # A running rebuild (writes are held for it) goes one step further
+        # in every tick; a failed one waits for the administrator.
+        if manifest.writes_held(self.site) == "rebuild":
+            progress = rebuild.advance(
+                self.site,
+                backend,
+                state,
+                now=now,
+                lease_ok=lease_ok,
+                keepalive=keepalive,
+            )
+            did = progress.progressed or did
+        if "vector_rebuild" in requested:
+            # The first step writes the ZODB only and is committed by the
+            # worker; a later tick empties the chunks table (spec 09 6.4).
+            ok, detail = _vectorize().request_rebuild(self.site)
+            self.record_result("vector_rebuild", ok=ok, detail=detail)
+            did = True
+        # Called while writes are held too: tick itself does nothing then.
+        # Unlike the rebuild above, which must be called exactly then to
+        # reach its switch, embedding has nothing to do while writes are
+        # held, and one check in one place is enough.
+        report = _vectorize().tick(
+            self.site,
+            backend,
+            now=now,
+            clock=self.clock,
+            lease_ok=lease_ok,
+            keepalive=keepalive,
+        )
+        if report.rebuild_step is not None:
+            # The rebuild's second step (the chunks table emptied, or why it
+            # waits): tick returns it until it is recorded here.
+            ok, detail = report.rebuild_step
+            self.record_result("vector_rebuild", ok=ok, detail=detail)
+        return AfterCommitResult(
+            did=report.progressed or did, written=dict(report.written)
+        )
+
+    def _drop_unused(
+        self,
+        backend: Any,
+        lease_ok: Callable[[], bool],
+        keepalive: Callable[[], AbstractContextManager[KeepAlive]],
+    ) -> str:
+        from ZODB.POSException import ConflictError
+
+        from collective.lancedb.maintenance import manifest
+        from collective.lancedb.maintenance import requests
+
+        if not lease_ok():
+            return requests.INTERRUPTED
+        try:
+            with keepalive() as keep:
+                for table in manifest.unused_tables(self.site, backend):
+                    if not keep.may_continue():
+                        return requests.INTERRUPTED
+                    backend.drop_table(table)
+        except ConflictError:
+            raise
+        except Exception as exc:
+            # The type only: a message may carry paths or values.
+            return type(exc).__name__
+        return requests.DONE
+
+    def take_requests(self) -> list[str]:
+        from collective.lancedb.maintenance import requests
+
+        return requests.take(self.site)
+
+    def record_result(self, action: str, *, ok: bool, detail: str) -> None:
+        from collective.lancedb.maintenance import requests
+
+        requests.record_result(
+            self.site, action, ok=ok, detail=detail, now=self.clock()
+        )
+
+
+class PloneSiteSource:
+    """The Plone sites directly in the application root that have an outbox."""
+
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+
+    def site_ids(self, connection: Any) -> list[str]:
+        from Products.CMFCore.interfaces import ISiteRoot
+
+        app = connection.root()["Application"]
+        return sorted(
+            site_id_of(obj)
+            for obj in app.objectValues()
+            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None
+        )
+
+    @contextmanager
+    def open(self, connection: Any, site_id: str) -> Iterator[PloneSession]:
+        from AccessControl.SecurityManagement import getSecurityManager
+        from AccessControl.SecurityManagement import newSecurityManager
+        from AccessControl.SecurityManagement import setSecurityManager
+        from AccessControl.SpecialUsers import system
+        from Testing.makerequest import makerequest
+        from zope.component.hooks import getSite
+        from zope.component.hooks import setSite
+        from zope.globalrequest import getRequest
+        from zope.globalrequest import setRequest
+
+        app = makerequest(connection.root()["Application"])
+        site = app.unrestrictedTraverse(site_id.lstrip("/"))
+        outbox = get_outbox(site)
+        if outbox is None:
+            raise LookupError("the site has no outbox")
+        previous_site, previous_request = getSite(), getRequest()
+        previous_security = getSecurityManager()
+        setSite(site)
+        setRequest(app.REQUEST)
+        newSecurityManager(None, system)
+        try:
+            yield PloneSession(
+                site=site,
+                site_id=site_id,
+                table=active_table(site),
+                outbox=outbox,
+                state=ensure_writer_state(site),
+                clock=self.clock,
+            )
+        finally:
+            setSecurityManager(previous_security)
+            setRequest(previous_request)
+            setSite(previous_site)
+
+
+def bind_new_store(site: Any, db: Any, settings: Any) -> Any:
+    """Bind the directory as a new store, and start the build over in every
+    site with an outbox, in the caller's transaction: under a new store id
+    no table's contents are trusted, and every site's tables are in the one
+    directory. ``site`` is where it is called from. The one way to bind
+    with ``mode="new"`` (the store module does not import Plone).
+
+    Only in the process whose worker holds the lease: ``StoreBindRefused``
+    otherwise. The lease is read, not written: it lives in the ZODB root,
+    as the binding does, and taking it here would make the caller's
+    transaction conflict on the root. Returns the new ``StoreBinding``.
+    """
+    from Products.CMFCore.interfaces import ISiteRoot
+    from zope.component.hooks import getSite
+    from zope.component.hooks import setSite
+
+    from collective.lancedb.catalog.build import reset
+    from collective.lancedb.indexing import lease
+    from collective.lancedb.indexing.runner import current_worker
+    from collective.lancedb.store import StoreBindRefused
+    from collective.lancedb.store import bind_store
+    from collective.lancedb.store import read_binding
+
+    worker = current_worker()
+    held = lease.read(db)
+    if (
+        worker is None
+        or held is None
+        or held.owner != worker.writer_id
+        or held.until <= time.time()
+    ):
+        raise StoreBindRefused("lease_not_held")
+    owner = worker.writer_id
+    connection = site._p_jar
+    if not bind_store(db, settings, mode="new", owner=owner, connection=connection):
+        raise StoreBindRefused("not_bound")
+    app = connection.root()["Application"]
+    previous = getSite()
+    try:
+        for obj in app.objectValues():
+            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None:
+                setSite(obj)
+                reset(obj)
+    finally:
+        setSite(previous)
+    binding = read_binding(connection.root())
+    assert binding is not None
+    return binding
+
+
+#: The modes of ``recover_store``.
+RECOVERY_MODES = ("new", "adopt")
+#: Why a worker does not write that binding the store again mends.
+STORE_REASONS = frozenset(
+    {
+        "store_id_mismatch",
+        "store_marker_missing",
+        "store_unbound_nonempty",
+        "store_marker_without_binding",
+    }
+)
+
+
+def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
+    """Bind the store again where no worker can take the lease (spec 02 7.1
+    (5)): the directory was lost, or restored on its own, or a binding's
+    commit failed and the process started again. Called by the
+    administrator's actions ``store_rebind_new`` (``mode="new"``) and
+    ``store_adopt`` (``mode="adopt"``), in a writer process's request;
+    commits, and returns the new ``StoreBinding``.
+
+    A worker whose directory does not match the record never takes the
+    lease, and binding needs it. Here the lease is taken in the name of
+    this process's worker, in a transaction of its own, so that the worker
+    goes on writing with it once the store matches; refused while another
+    process holds it. The caller's transaction is then begun again, to read
+    the root after the lease's commit, and the binding (with every site's
+    build started over for ``new``) is written and committed in it.
+
+    ``StoreBindRefused`` with its reason: ``not_writer``, ``no_worker``,
+    ``worker_blocked`` (the worker does not write for a reason other than
+    the store's), ``store_ok`` (``adopt`` on a matching store), ``lease_held``,
+    ``not_bound``, ``conflict`` (the binding's commit failed: the lease is
+    kept, so pressing again in this process works; after a restart, once
+    the lease expired).
+    """
+    import transaction
+    from ZODB.POSException import ConflictError
+
+    from collective.lancedb.config import Role
+    from collective.lancedb.indexing import lease
+    from collective.lancedb.indexing.runner import current_worker
+    from collective.lancedb.store import StoreBindRefused
+    from collective.lancedb.store import StoreCheck
+    from collective.lancedb.store import bind_store
+    from collective.lancedb.store import check_store
+    from collective.lancedb.store import read_binding
+
+    if mode not in RECOVERY_MODES:
+        raise ValueError(f"unknown mode {mode!r}")
+    if settings.role is not Role.WRITER:
+        raise StoreBindRefused("not_writer")
+    worker = current_worker()
+    if worker is None:
+        raise StoreBindRefused("no_worker")
+    blocked = worker.status().blocked_reason
+    if blocked is not None and blocked not in STORE_REASONS:
+        # The worker cannot write for another reason (a network file
+        # system, a directory it cannot write, ...): binding would leave
+        # every site's build waiting for a worker that never writes.
+        raise StoreBindRefused("worker_blocked")
+    if mode == "adopt" and check_store(db, settings).check is StoreCheck.OK:
+        raise StoreBindRefused("store_ok")
+    # The lease first, committed on its own: the one way to hold it while
+    # the store does not match. Nothing else is written yet.
+    taken = lease.acquire(
+        db,
+        worker.writer_id,
+        now=worker.clock(),
+        ttl=worker.worker_settings.lease_ttl,
+    )
+    if taken is None:
+        raise StoreBindRefused("lease_held")
+    # Read again after the lease's commit: writing the root in a
+    # transaction begun before it would conflict.
+    transaction.abort()
+    transaction.begin()
+    try:
+        if mode == "new":
+            binding = bind_new_store(site, db, settings)
+        else:
+            if not bind_store(
+                db,
+                settings,
+                mode="adopt",
+                owner=worker.writer_id,
+                connection=site._p_jar,
+            ):
+                raise StoreBindRefused("not_bound")
+            binding = read_binding(site._p_jar.root())
+        transaction.commit()
+    except ConflictError:
+        transaction.abort()
+        raise StoreBindRefused("conflict") from None
+    except BaseException:
+        transaction.abort()
+        raise
+    return binding

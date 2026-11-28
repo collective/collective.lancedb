@@ -1,0 +1,214 @@
+"""ranked_hits on a real site: its settings, its catalog, its users."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from plone.app.testing import TEST_USER_ID
+from plone.app.testing import logout
+from plone.app.testing import setRoles
+
+from collective.lancedb import declare as declare_module
+from collective.lancedb import reasons
+from collective.lancedb.search.service import SearchRequest
+from collective.lancedb.search.service import SearchUnavailable
+from collective.lancedb.security.tokens import principal_tokens
+from collective.lancedb.site import SearchHandle
+from collective.lancedb.text.syntax import parse_catalog_text
+from collective.lancedb.vector.service import RankedHits
+from collective.lancedb.vector.service import ranked_hits
+from collective.lancedb.vector.state import state_of
+from plone import api
+
+from .conftest import Site
+
+pytestmark = pytest.mark.plone
+
+BODIES = {
+    "fruit": "apples and pears and plums",
+    "search": "search results and permissions",
+    "index": "the index of the search",
+}
+
+
+class Searching:
+    """Three real documents, embedded with the fake model."""
+
+    def __init__(self, site: Site) -> None:
+        self.site = site
+        portal = site.portal
+        setRoles(portal, TEST_USER_ID, ["Manager"])
+        # The test fixture has no workflow; private and published need one.
+        api.portal.get_tool("portal_workflow").setDefaultChain(
+            "simple_publication_workflow"
+        )
+        self.uids = {
+            name: api.content.create(portal, "Document", id=name, title=name).UID()
+            for name in BODIES
+        }
+        self.names = {uid: name for name, uid in self.uids.items()}
+        site.setting("vector_enabled", True)
+        site.write(
+            *(site.doc(self.uids[name], 1, body) for name, body in BODIES.items())
+        )
+        site.tick()
+        state = state_of(portal)
+        assert state is not None and state.state == "ready"
+        site.asked.clear()
+        self.catalog = portal.portal_catalog
+        self.handle = SearchHandle(
+            backend=site.backend,
+            table=site.documents,
+            site_id=site.site_id,
+            freshness=None,  # type: ignore[arg-type]
+        )
+
+    def search(self, text: str, mode: str, **filters: Any) -> RankedHits:
+        request = SearchRequest(text=text, mode=mode, filters=filters)
+        return ranked_hits(
+            self.handle,
+            self.catalog,
+            request,
+            parse_catalog_text(text),
+            principal_tokens(self.catalog),
+        )
+
+    def found(self, ranked: RankedHits) -> list[str]:
+        return [self.names[hit.uid] for hit in ranked.hits]
+
+
+@pytest.fixture
+def searching(site: Site) -> Searching:
+    return Searching(site)
+
+
+def test_vector_mode_returns_the_documents_by_meaning(searching: Searching) -> None:
+    ranked = searching.search("search", "vector")
+    assert set(searching.found(ranked)) == set(BODIES)
+    assert searching.found(ranked)[-1] == "fruit"
+    assert set(ranked.spans) == set(searching.uids.values())
+    assert not ranked.truncated
+    # Real brains of the restricted catalog.
+    assert ranked.hits[0].brain.getId in BODIES
+    # The search's provider: local files only.
+    assert searching.site.asked == [(searching.site.model.model_id, False)]
+
+
+def test_hybrid_mode_uses_both_sides(searching: Searching) -> None:
+    site = searching.site
+    site.backend.script_matches(site.documents, [searching.uids["index"]])
+    ranked = searching.search("search index", "hybrid")
+    assert searching.found(ranked)[0] == "index"
+    assert set(searching.found(ranked)) == set(BODIES)
+    assert searching.uids["index"] not in ranked.spans
+
+
+def test_filters_narrow_the_authorized_hits(searching: Searching) -> None:
+    ranked = searching.search("search", "vector", portal_type="News Item")
+    assert ranked.hits == ()
+    ranked = searching.search("search", "vector", portal_type="Document")
+    assert len(ranked.hits) == 3
+
+
+def test_vector_mode_returns_only_authorized(searching: Searching) -> None:
+    # The chunks say "Anonymous" (a prefilter that is out of date, or too
+    # wide); only one of the documents is published. The catalog has the
+    # last word.
+    api.content.transition(searching.site.portal["fruit"], "publish")
+    assert len(searching.search("search", "vector").hits) == 3
+    logout()
+    ranked = searching.search("search", "vector")
+    assert searching.found(ranked) == ["fruit"]
+    assert set(ranked.spans) == {searching.uids["fruit"]}
+
+
+def test_hybrid_mode_returns_only_authorized(searching: Searching) -> None:
+    site = searching.site
+    api.content.transition(site.portal["fruit"], "publish")
+    # The keyword side matched the two documents the user may not see.
+    site.backend.script_matches(
+        site.documents, [searching.uids["index"], searching.uids["search"]]
+    )
+    logout()
+    ranked = searching.search("search", "hybrid")
+    assert searching.found(ranked) == ["fruit"]
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_unavailable_site_refuses_and_declares(searching: Searching, mode: str) -> None:
+    site = searching.site
+    site.backend.script_matches(site.documents, [searching.uids["index"]])
+    site.setting("vector_enabled", False)
+    before = declare_module.counts().get(reasons.VECTOR_DISABLED, 0)
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search", mode)
+    # Not answered as a keyword search instead.
+    assert refused.value.reason == reasons.VECTOR_DISABLED
+    assert declare_module.counts()[reasons.VECTOR_DISABLED] == before + 1
+    assert site.backend.match_calls == []
+
+
+def test_negation_gives_unsupported_syntax(searching: Searching) -> None:
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search -index", "hybrid")
+    assert refused.value.reason == reasons.UNSUPPORTED_SYNTAX
+    assert searching.site.asked == []
+
+
+def test_building_table_gives_chunks_not_built(searching: Searching) -> None:
+    state = state_of(searching.site.portal)
+    assert state is not None
+    state.missed = True
+    state.restart_if_missed()
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search", "vector")
+    assert refused.value.reason == reasons.CHUNKS_NOT_BUILT
+
+
+def test_missing_chunks_table_is_a_reason_not_an_empty_answer(
+    searching: Searching,
+) -> None:
+    searching.site.backend.drop_table(searching.site.chunks)
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search("search", "vector")
+    assert refused.value.reason == reasons.LANCE_UNAVAILABLE
+
+
+def test_too_long_query_gives_query_too_long(searching: Searching) -> None:
+    text = " ".join(f"word{number}" for number in range(600))
+    with pytest.raises(SearchUnavailable) as refused:
+        searching.search(text, "vector")
+    assert refused.value.reason == reasons.QUERY_TOO_LONG
+
+
+def test_chunks_handle_is_refreshed_before_the_search(
+    searching: Searching, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb import site as site_module
+
+    calls: list[tuple[Any, Any]] = []
+    refresh = site_module.refresh_extra_table
+
+    def recording(handle: Any, table: Any, **kw: Any) -> Any:
+        calls.append((handle, table))
+        return refresh(handle, table, **kw)
+
+    monkeypatch.setattr(site_module, "refresh_extra_table", recording)
+    searching.search("search", "vector")
+    # The writer publishes no version of the chunks table: a reader on
+    # another host sees new chunks only through this.
+    assert calls == [(searching.handle, searching.site.chunks)]
+    calls.clear()
+    with pytest.raises(SearchUnavailable):
+        searching.search("search -index", "vector")
+    assert calls == []
+
+
+def test_a_search_loads_the_model_itself(searching: Searching) -> None:
+    # The first vector search of a process that only searches finds the
+    # model not loaded, and loads it from the local files.
+    searching.site.search_model.engine_state = "not_loaded"
+    ranked = searching.search("search", "vector")
+    assert len(ranked.hits) == 3
+    assert searching.site.search_model.engine_state == "loaded"

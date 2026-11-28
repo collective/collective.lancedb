@@ -1,0 +1,69 @@
+"""A stand-in for ``collective.lancedb.vector.vectorize`` (spec 09 6.3).
+
+The worker's side of vector search calls these functions of that module:
+``after_apply``, ``mark_missed``, ``tick``, ``preload_if_enabled`` and
+``request_rebuild``.
+Tests of the worker's side use this stand-in, which records the calls and
+returns the report (the real ``VectorizeReport``) a test sets, so that they
+check the seams and not the embedding itself.
+
+The rest of the tests run the real module
+(``tests/quality/test_vectorize_seams.py`` checks that).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from collective.lancedb.vector.vectorize import VectorizeReport
+
+#: A tick that did nothing.
+NOTHING = VectorizeReport(done=0, skipped=0, failed={}, unavailable=None)
+
+
+class StandIn:
+    """Records the calls; ``report`` is what ``tick`` returns."""
+
+    def __init__(self) -> None:
+        self.applied: list[tuple[Any, Any, Any]] = []
+        self.ticks: list[dict[str, Any]] = []
+        self.preloads: list[Any] = []
+        self.report = NOTHING
+        self.rebuilds: list[Any] = []
+        self.apply_error: BaseException | None = None
+        #: What after_apply returns: chunk rows written per table.
+        self.apply_written: Any = None
+        self.missed: list[tuple[Any, Any]] = []
+        self.missed_batches: list[tuple[Any, Any]] = []
+        self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
+        self.on_tick: Any = None
+
+    def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> Any:
+        self.applied.append((site, batch, result))
+        if self.apply_error is not None:
+            raise self.apply_error
+        return self.apply_written
+
+    def mark_missed(
+        self,
+        site: Any,
+        error: BaseException | str,
+        batch: Any = None,
+        result: Any = None,
+    ) -> None:
+        self.missed.append((site, error))
+        self.missed_batches.append((batch, result))
+
+    def tick(self, site: Any, backend: Any, **kwargs: Any) -> VectorizeReport:
+        self.ticks.append({"site": site, **kwargs})
+        if self.on_tick is not None:
+            self.on_tick(site, backend, **kwargs)
+        return self.report
+
+    def preload_if_enabled(self, db: Any) -> int:
+        self.preloads.append(db)
+        return 0
+
+    def request_rebuild(self, site: Any) -> tuple[bool, str]:
+        self.rebuilds.append(site)
+        return self.rebuild_answer

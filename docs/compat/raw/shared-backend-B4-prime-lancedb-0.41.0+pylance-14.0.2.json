@@ -1,0 +1,151 @@
+{
+  "b3_values": {
+    "i": null,
+    "ii": null,
+    "iii": null
+  },
+  "build": {
+    "bytes_on_disk": 94282671,
+    "expected_sizes": [
+      6,
+      6,
+      4,
+      8,
+      3,
+      5,
+      6,
+      4,
+      3,
+      7,
+      5,
+      6,
+      5,
+      5,
+      4,
+      3,
+      6,
+      8,
+      4,
+      4,
+      8,
+      3,
+      7,
+      6,
+      6,
+      4,
+      5,
+      6,
+      3,
+      5,
+      8,
+      5,
+      5,
+      6,
+      4,
+      8,
+      4,
+      5,
+      8,
+      5
+    ],
+    "queries": 40,
+    "rows": 100000,
+    "seconds": 8.9
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "shared-backend-B4-prime",
+  "results": {
+    "B4-prime": [
+      {
+        "forks": [
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.66
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.61
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.65
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.63
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.56
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.61
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.6
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.59
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.61
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.63
+          }
+        ],
+        "item": "B4-prime",
+        "item_seconds": 8.5,
+        "max_rss": 312455168,
+        "pass": true
+      }
+    ]
+  },
+  "swap_seconds_p95": 0.0,
+  "swaps_counted": 0,
+  "verdicts": {
+    "B1": "fail",
+    "B2": "fail",
+    "B3": "fail",
+    "B4": "fail",
+    "B4-prime": "pass",
+    "B5": "fail",
+    "B6": "fail",
+    "B7": "fail"
+  }
+}

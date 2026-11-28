@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object
+    name="portal_controlpanel"
+    meta_type="Plone Control Panel Tool"
+    >
+  <configlet
+      action_id="collective-lancedb"
+      appId="collective.lancedb"
+      category="Products"
+      condition_expr=""
+      icon_expr="string:search"
+      title="LanceDB search"
+      url_expr="string:${portal_url}/@@lancedb-controlpanel"
+      visible="True"
+      >
+    <permission>collective.lancedb: Manage search</permission>
+  </configlet>
+</object>

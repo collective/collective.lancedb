@@ -1,0 +1,368 @@
+{
+  "b3_values": {
+    "i": 906526720,
+    "i-cache": null,
+    "ii": 1058136064,
+    "iii": 720601088,
+    "q": null
+  },
+  "build": {
+    "bytes_on_disk": 94110998,
+    "expected_sizes": [
+      6,
+      6,
+      4,
+      8,
+      3,
+      5,
+      6,
+      4,
+      3,
+      7,
+      5,
+      6,
+      5,
+      5,
+      4,
+      3,
+      6,
+      8,
+      4,
+      4,
+      8,
+      3,
+      7,
+      6,
+      6,
+      4,
+      5,
+      6,
+      3,
+      5,
+      8,
+      5,
+      5,
+      6,
+      4,
+      8,
+      4,
+      5,
+      8,
+      5
+    ],
+    "queries": 40,
+    "rows": 100000,
+    "seconds": 7.5
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "shared-backend-B3-formal",
+  "results": {
+    "B3-i": [
+      {
+        "after_2000": {
+          "VmHWM": 646799360,
+          "VmRSS": 589168640
+        },
+        "baseline": {
+          "VmHWM": 204300288,
+          "VmRSS": 204300288
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 1005506560,
+          "VmRSS": 953159680
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 363991040,
+        "hung_threads": 0,
+        "increase": 748859392,
+        "item": "B3-i",
+        "item_seconds": 68.9,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1005506560,
+        "searches": 8000,
+        "seconds": 52.3,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 651096064,
+          "VmRSS": 642371584
+        },
+        "baseline": {
+          "VmHWM": 201400320,
+          "VmRSS": 201400320
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 1110810624,
+          "VmRSS": 1107927040
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 465555456,
+        "hung_threads": 0,
+        "increase": 906526720,
+        "item": "B3-i",
+        "item_seconds": 69.2,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1110810624,
+        "searches": 8000,
+        "seconds": 53.3,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 627765248,
+          "VmRSS": 611659776
+        },
+        "baseline": {
+          "VmHWM": 202321920,
+          "VmRSS": 202321920
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 971558912,
+          "VmRSS": 957091840
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 345432064,
+        "hung_threads": 0,
+        "increase": 754769920,
+        "item": "B3-i",
+        "item_seconds": 70.6,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 971558912,
+        "searches": 8000,
+        "seconds": 54.7,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      }
+    ],
+    "B3-ii": [
+      {
+        "after_2000": {
+          "VmHWM": 678912000,
+          "VmRSS": 656973824
+        },
+        "baseline": {
+          "VmHWM": 200601600,
+          "VmRSS": 200601600
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 1216032768,
+          "VmRSS": 1216032768
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 559058944,
+        "hung_threads": 0,
+        "increase": 1015431168,
+        "item": "B3-ii",
+        "item_seconds": 118.8,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1208963072,
+        "searches": 8000,
+        "seconds": 102.7,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 732868608,
+          "VmRSS": 700764160
+        },
+        "baseline": {
+          "VmHWM": 200429568,
+          "VmRSS": 200429568
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 1179103232,
+          "VmRSS": 1179103232
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 478339072,
+        "hung_threads": 0,
+        "increase": 978673664,
+        "item": "B3-ii",
+        "item_seconds": 117.0,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1173635072,
+        "searches": 8000,
+        "seconds": 101.1,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 703754240,
+          "VmRSS": 652341248
+        },
+        "baseline": {
+          "VmHWM": 200994816,
+          "VmRSS": 200994816
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 1259130880,
+          "VmRSS": 1259130880
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 606789632,
+        "hung_threads": 0,
+        "increase": 1058136064,
+        "item": "B3-ii",
+        "item_seconds": 121.1,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1253044224,
+        "searches": 8000,
+        "seconds": 105.10000000000001,
+        "threads": 16,
+        "version_retries": 0,
+        "writer_errors": []
+      }
+    ],
+    "B3-iii": [
+      {
+        "after_2000": {
+          "VmHWM": 600158208,
+          "VmRSS": 556728320
+        },
+        "baseline": {
+          "VmHWM": 201404416,
+          "VmRSS": 201404416
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 900300800,
+          "VmRSS": 865533952
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 308805632,
+        "hung_threads": 0,
+        "increase": 664129536,
+        "item": "B3-iii",
+        "item_seconds": 93.9,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 900300800,
+        "searches": 8000,
+        "seconds": 78.1,
+        "threads": 4,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 581435392,
+          "VmRSS": 537882624
+        },
+        "baseline": {
+          "VmHWM": 201048064,
+          "VmRSS": 201048064
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 924102656,
+          "VmRSS": 921649152
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 383766528,
+        "hung_threads": 0,
+        "increase": 720601088,
+        "item": "B3-iii",
+        "item_seconds": 88.7,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 924102656,
+        "searches": 8000,
+        "seconds": 72.9,
+        "threads": 4,
+        "version_retries": 0,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 594583552,
+          "VmRSS": 527335424
+        },
+        "baseline": {
+          "VmHWM": 200404992,
+          "VmRSS": 200404992
+        },
+        "cache_limits": null,
+        "end": {
+          "VmHWM": 873250816,
+          "VmRSS": 812265472
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 284930048,
+        "hung_threads": 0,
+        "increase": 611860480,
+        "item": "B3-iii",
+        "item_seconds": 91.9,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 873250816,
+        "searches": 8000,
+        "seconds": 76.1,
+        "threads": 4,
+        "version_retries": 0,
+        "writer_errors": []
+      }
+    ]
+  },
+  "swap_seconds_p95": 0.0,
+  "swaps_counted": 0,
+  "verdicts": {
+    "B1": "fail",
+    "B2": "fail",
+    "B3": "fail",
+    "B4": "fail",
+    "B4-prime": "fail",
+    "B5": "fail",
+    "B6": "fail",
+    "B7": "fail"
+  }
+}

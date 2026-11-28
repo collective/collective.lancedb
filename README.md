@@ -1,8 +1,25 @@
 # collective.lancedb
 
-Work in progress. Not ready for use.
+A Plone add-on that replaces the `SearchableText` index of `portal_catalog`
+with a full-text index backed by [LanceDB](https://lancedb.com/). The text
+leaves the ZODB; Plone's search entry points (the search page, live search,
+collections, the REST `@search` service, add-ons calling the catalog) keep
+working through the index.
 
-collective.lancedb is a Plone add-on that replaces the `SearchableText` index of `portal_catalog` with LanceDB. It improves full-text search, keeps the text index out of the ZODB, and adds optional vector and hybrid search. Authorization, paths, types and sorting stay in ZCatalog.
+**Alpha.** Read the notes below before trying it on a real site.
+
+## What it replaces, and what it does not
+
+- Replaced: only the `SearchableText` index, with multilingual keyword
+  search (Unicode word boundaries for the body; titles and descriptions
+  also match parts of words).
+- Not replaced: authorization, paths, types, dates and sorting stay in
+  ZCatalog. Every result is checked again by the catalog's restricted
+  search.
+- Text is written to LanceDB after the transaction that saved it, by a
+  worker thread; one process at a time writes (see
+  [docs/zeo.md](docs/zeo.md)).
+- Vector and hybrid search are planned, not available yet.
 
 ## Supported versions
 
@@ -12,8 +29,33 @@ collective.lancedb is a Plone add-on that replaces the `SearchableText` index of
 | 6.1 | 3.12 |
 | 6.0 | 3.11 |
 
-Only these combinations are tested in CI. The package depends on
-lancedb 0.41 and pylance 14.0 (see `docs/compat/version-spike.md`).
+Only these combinations are tested in CI. The package depends on a pair of
+lancedb and pylance versions checked together (see
+[docs/compat/version-spike.md](docs/compat/version-spike.md)).
+
+## Install
+
+```
+pip install collective.lancedb==1.0.0a1
+```
+
+Then activate the add-on in Site Setup. **Right after the install, every
+full-text search returns no results until the first build has finished**; the
+search says why (`not_built`). See [docs/install.md](docs/install.md).
+
+## Alpha notes
+
+- A new alpha version may need the table to be built again. `CHANGES.md`
+  says so when it does, and the status page shows `rebuild_needed` or
+  `schema_mismatch`.
+- Reasons, the shape of REST responses and the names of settings may change
+  during the alpha versions.
+- Before trying it on a production site, back up the ZODB and read
+  [docs/uninstall.md](docs/uninstall.md).
+
+## Documentation
+
+See [docs/index.md](docs/index.md).
 
 ## License
 

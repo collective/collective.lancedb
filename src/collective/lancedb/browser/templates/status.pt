@@ -1,0 +1,73 @@
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:tal="http://xml.zope.org/namespaces/tal"
+      xmlns:metal="http://xml.zope.org/namespaces/metal"
+      metal:use-macro="context/main_template/macros/master"
+      >
+<body>
+<metal:main fill-slot="main">
+  <h1 class="documentFirstHeading">State of the full-text index</h1>
+
+  <p class="portalMessage info" role="status"
+     tal:condition="view/message" tal:content="view/message">done</p>
+  <p class="portalMessage error" role="alert"
+     tal:condition="view/error" tal:content="view/error">refused</p>
+
+  <tal:installed condition="view/installed">
+    <section id="lancedb-warnings">
+      <h2>Warnings</h2>
+      <p class="portalMessage warning" role="status"
+         tal:define="note view/held_note"
+         tal:condition="note" tal:content="note">paused</p>
+      <p tal:condition="not: view/report/warnings">None.</p>
+      <ul tal:condition="view/report/warnings">
+        <li tal:repeat="code view/report/warnings">
+          <code tal:content="code">code</code>
+        </li>
+      </ul>
+      <tal:unreadable condition="view/report/unreadable">
+        <h3>Could not be read</h3>
+        <ul>
+          <li tal:repeat="key view/report/unreadable">
+            <code tal:content="key">key</code>
+          </li>
+        </ul>
+      </tal:unreadable>
+    </section>
+
+    <section id="lancedb-status">
+      <h2>Status</h2>
+      <dl>
+        <tal:item repeat="item view/items">
+          <dt tal:content="python: item[0]">key</dt>
+          <dd><pre tal:content="python: item[1]">value</pre></dd>
+        </tal:item>
+      </dl>
+    </section>
+
+    <section id="lancedb-actions">
+      <h2>Actions</h2>
+      <form method="post"
+            tal:repeat="action view/actions"
+            tal:attributes="action string:${context/absolute_url}/@@lancedb-status">
+        <input type="hidden" name="action" tal:attributes="value action/name" />
+        <span tal:replace="structure context/@@authenticator/authenticator" />
+        <label tal:condition="action/confirm">
+          <input type="checkbox" name="confirm" value="1" />
+          Confirm
+        </label>
+        <button type="submit" class="btn btn-secondary"
+                tal:content="action/title">action</button>
+        <small tal:condition="python: action.runs == 'worker'">(run by the indexing worker)</small>
+        <p class="discreet" tal:condition="action/note"
+           tal:content="action/note">what it costs</p>
+        <p class="discreet"
+           tal:define="line python: view.action_line(action)"
+           tal:condition="line" tal:content="line">last result</p>
+      </form>
+    </section>
+  </tal:installed>
+
+  <p tal:condition="not: view/installed">collective.lancedb is not installed in this site.</p>
+</metal:main>
+</body>
+</html>

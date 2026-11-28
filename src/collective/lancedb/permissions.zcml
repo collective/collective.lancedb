@@ -1,0 +1,10 @@
+<configure xmlns="http://namespaces.zope.org/zope">
+
+  <!-- The status page, its actions and the settings. Given to Manager and
+       Site Administrator by the profile's rolemap. -->
+  <permission
+      id="collective.lancedb.ManageSearch"
+      title="collective.lancedb: Manage search"
+      />
+
+</configure>

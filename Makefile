@@ -64,6 +64,9 @@ ifeq ($(PLONE_SERIES),$(LOCKED_SERIES))
 SERIES_DIR :=
 VENV := .venv
 SYNC_EXTRAS := --extra test --extra vector
+# The combinations that install the extra [vector] must be able to import
+# the embedding library; otherwise their tests would be skipped unnoticed.
+CHECK_ENV_REQUIRE := --require fastembed
 else
 SERIES_DIR := .series/$(PLONE_VERSION)
 VENV := $(SERIES_DIR)/.venv
@@ -164,13 +167,42 @@ typecheck: sync ## Run mypy
 
 .PHONY: test
 test: sync ## Run all tests
-	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
 	@$(BIN)/pytest
+
+.PHONY: test-fast
+test-fast: sync ## Run all tests except the slow ones (for local work; make ci runs all)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
+	@$(BIN)/pytest -m 'not slow'
+
+# Not part of ci: the model is several hundred megabytes. Give
+# FASTEMBED_CACHE_PATH a directory that stays; the model is downloaded there.
+.PHONY: test-model
+test-model: sync ## Run the tests that load the real embedding model (not in ci; downloads the model)
+	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
+	@LANCEDB_TEST_MODEL=1 $(BIN)/pytest -m model
 
 .PHONY: check-forbidden
 check-forbidden: ## Check for content that must not be published (WORDS=<file> [ALLOW=<file>])
 	@test -n "$(WORDS)" || { echo "WORDS=<word list> is required" >&2; exit 2; }
 	@python3 scripts/check_forbidden.py --words "$(WORDS)" $(if $(ALLOW),--allow "$(ALLOW)") --history
+
+# --- Distribution -------------------------------------------------------------
+
+TWINE_VERSION := 6.1.0
+
+.PHONY: dist
+dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and check them
+	@test -z "$$(git status --porcelain)" || { echo "the tree has changes: build from a clean checkout" >&2; exit 2; }
+	@test ! -e dist || { echo "dist/ exists: run make clean first" >&2; exit 2; }
+	@$(UV) build --quiet --sdist --wheel --out-dir dist .
+	@python3 scripts/check_dist.py dist/*.tar.gz dist/*.whl
+	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
+
+.PHONY: smoke-wheel
+smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])
+	@test -n "$(WHEEL)" || { echo "WHEEL=<file> is required" >&2; exit 2; }
+	@UV="$(CURDIR)/$(UV)" bash scripts/smoke_wheel.sh "$(WHEEL)" "$(PLONE_VERSION)" "$(PYTHON_VERSION)" "$(EXTRAS)"
 
 .PHONY: ci
 ci: lint lock-check typecheck test ## Run the checks of one combination (CI also runs cooldown-check)
@@ -255,7 +287,7 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 	@docker run --rm \
 		-v "$(CURDIR):/src:ro" \
 		-v "$(CURDIR)/docs/compat/raw:/out" \
-		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" -e S7_SERIES="$(S7_SERIES)" \
+		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" -e S7_SERIES="$(S7_SERIES)" -e ITEM="$(ITEM)" \
 		$(CI_IMAGE) \
 		bash -euo pipefail -c '\
 			git config --global --add safe.directory /src; \
@@ -269,4 +301,4 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
-	@rm -rf .venv .series build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt
+	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt

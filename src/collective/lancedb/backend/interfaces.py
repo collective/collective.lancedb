@@ -1,0 +1,285 @@
+"""The backend contract.
+
+A ``typing.Protocol`` rather than a zope interface, so that mypy checks
+every implementation and every caller.
+
+Rules for every search method (added by the full-text and vector search):
+
+1. take a ``Predicate`` as a required positional argument;
+2. take the table as a ``TableName`` (the caller chooses the table);
+3. never return text: uids, generations and scores only (text comes from
+   ``fetch_texts``, after the final authorization);
+4. say whether the results are exhausted, instead of leaving it to a count;
+5. never return tombstones;
+6. raise when the table cannot be read, rather than returning nothing;
+7. retry once after a refresh when the open version's files vanished.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+from typing import NewType
+from typing import Protocol
+from typing import runtime_checkable
+
+if TYPE_CHECKING:
+    from collective.lancedb.backend.predicate import Predicate
+    from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import ChunkSet
+    from collective.lancedb.backend.records import ChunkSetsResult
+    from collective.lancedb.backend.records import DocumentRecord
+    from collective.lancedb.backend.records import DocumentText
+    from collective.lancedb.backend.records import DuplicateReport
+    from collective.lancedb.backend.records import FilterUpdate
+    from collective.lancedb.backend.records import MaintenancePolicy
+    from collective.lancedb.backend.records import MaintenanceReport
+    from collective.lancedb.backend.records import RowState
+    from collective.lancedb.backend.records import UidPage
+    from collective.lancedb.backend.records import VectorPage
+    from collective.lancedb.backend.records import WriteBatch
+    from collective.lancedb.text.ast import TextQuery
+    from collective.lancedb.text.fulltext import FullTextResult
+
+#: The name of a table. Only ``backend.schema`` builds one.
+TableName = NewType("TableName", str)
+
+
+@runtime_checkable
+class LanceBackend(Protocol):
+    @property
+    def read_only(self) -> bool: ...
+
+    # -- tables ---------------------------------------------------------------
+
+    def table_exists(self, table: TableName) -> bool:
+        """Whether the table exists. Never creates it."""
+        ...
+
+    def ensure_table(self, table: TableName) -> None:
+        """Create the table and its indexes; idempotent.
+
+        Raises ``SchemaMismatch`` if the table exists with other columns.
+        """
+        ...
+
+    def list_tables(self) -> list[TableName]:
+        """The tables of the directory, in name order."""
+        ...
+
+    def drop_table(self, table: TableName) -> None:
+        """Remove the table; nothing happens if it does not exist."""
+        ...
+
+    # -- writes ---------------------------------------------------------------
+
+    def apply(self, table: TableName, batch: WriteBatch) -> BatchResult:
+        """Write a batch in at most one commit (two if duplicates are repaired).
+
+        A row is replaced unless its generation is newer than the item's.
+        """
+        ...
+
+    def delete_rows(self, table: TableName, uids: Sequence[str]) -> int:
+        """Remove every row of these uids, tombstones included.
+
+        Only for repairing duplicates and cleaning up a rebuild.
+        """
+        ...
+
+    # -- reads: search --------------------------------------------------------
+
+    def list_uids(
+        self, table: TableName, predicate: Predicate, *, limit: int
+    ) -> UidPage:
+        """uids of the rows that match ``predicate``, in uid order."""
+        ...
+
+    def match_uids(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        node: TextQuery,
+        *,
+        deadline: float | None = None,
+    ) -> FullTextResult:
+        """Every row that matches ``node`` and ``predicate``, with its rank.
+
+        The result is complete, or says why not (``incomplete``,
+        ``lance_timeout``); a partial set is never returned. ``deadline`` is
+        a ``time.monotonic()`` value. Raises ``TableMissing`` and the other
+        backend errors when the table cannot be read, and ``ValueError``
+        when ``node`` is not a text query.
+        """
+        ...
+
+    # -- reads: maintenance (no text) -----------------------------------------
+
+    def row_states(self, table: TableName, uids: Sequence[str]) -> dict[str, RowState]:
+        """The bookkeeping of these uids; uids without a row are left out."""
+        ...
+
+    def count_rows(self, table: TableName) -> int:
+        """Number of rows, tombstones included."""
+        ...
+
+    def unindexed_rows(self, table: TableName) -> int:
+        """Rows not yet in an index (the largest count over the indexes)."""
+        ...
+
+    def fragment_count(self, table: TableName) -> int:
+        """The table's fragments: each write adds one, maintenance compacts
+        them (spec 01, spec 03 5.1). ``TableMissing`` without the table."""
+        ...
+
+    def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
+        """uids that have more than one row."""
+        ...
+
+    # -- reads: the writer's copy of a table ----------------------------------
+
+    def read_records(
+        self,
+        table: TableName,
+        site_id: str,
+        *,
+        after_uid: str | None = None,
+        uids: Sequence[str] | None = None,
+        limit: int,
+        with_body: bool = True,
+    ) -> list[DocumentRecord]:
+        """The live documents of ``site_id``, in uid order, at most ``limit``.
+
+        Not a search: no ``Predicate``, and only for copying a table into
+        another (a rebuild). ``after_uid`` starts after that uid; ``uids``
+        reads only those. Tombstones are left out, and a duplicated uid
+        comes once (its newest row). Only the source columns are read, so a
+        table whose derived columns differ from the code's can be read.
+        An empty list means nothing is left.
+
+        ``with_body=False`` does not read the text columns: the records
+        come with an empty title and body and no description. For a caller
+        that only compares generations.
+        """
+        ...
+
+    def row_keys(self, table: TableName, site_id: str) -> list[tuple[str, str]]:
+        """(uid, generation) of every live document of ``site_id``, in uid
+        order: what a copy of the table must hold. No text."""
+        ...
+
+    # -- reads: text after authorization --------------------------------------
+
+    def fetch_texts(
+        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+    ) -> dict[str, DocumentText]:
+        """The text of the rows that match ``predicate``.
+
+        ``predicate.uids`` is required (``ValueError`` otherwise): text is
+        read for named documents only. Rows that do not match (tombstones,
+        other sites, other ACL) are left out. ``body_limit`` cuts ``body`` to
+        that many characters.
+        """
+        ...
+
+    # -- chunks (vector search) ------------------------------------------------
+
+    def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
+        """Create the chunks table and its indexes if it does not exist.
+
+        True when it was created. Raises ``SchemaMismatch`` if the table
+        exists with another dimension or other columns.
+        """
+        ...
+
+    def reset_chunks_table(self, table: TableName, dimension: int) -> None:
+        """Replace the table by an empty one, possibly of another dimension.
+
+        The table is overwritten, not dropped and created: a reader that has
+        it open moves to the new one with its next refresh.
+        """
+        ...
+
+    def replace_chunk_sets(
+        self, table: TableName, documents: TableName, items: Sequence[ChunkSet]
+    ) -> ChunkSetsResult:
+        """Replace the chunks of several documents in one commit.
+
+        The rows of each set are written and the document's other chunks
+        removed. A set is compared with the document's row in ``documents``
+        first: an older set is not written (``skipped_stale``), and the
+        chunks of a document without a row or with a tombstone are removed
+        (``skipped_missing``). The same uid twice is a ``ValueError``.
+        """
+        ...
+
+    def delete_chunks(self, table: TableName, uids: Sequence[str]) -> int:
+        """Remove every chunk of these uids; returns the number of rows."""
+        ...
+
+    def update_chunk_filters(
+        self, table: TableName, updates: Sequence[FilterUpdate]
+    ) -> int:
+        """Write the filter columns and the generation of the uids' chunks.
+
+        Vectors are neither read nor written. Rows newer than their update
+        are left alone. Returns the number of rows written.
+        """
+        ...
+
+    def chunk_generations(
+        self, table: TableName, uids: Sequence[str]
+    ) -> dict[str, str]:
+        """uid -> generation of its chunks; uids without chunks are left out."""
+        ...
+
+    def count_chunks(self, table: TableName) -> int:
+        """Number of rows of the chunks table."""
+        ...
+
+    def search_vector(
+        self,
+        table: TableName,
+        predicate: Predicate,
+        query: Sequence[float],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> VectorPage:
+        """The chunks nearest to ``query`` among those matching ``predicate``.
+
+        Cosine distance over every matching row (the filter is applied
+        first, and there is no approximate index), ordered by (distance,
+        uid, chunk_index). Follows the rules for search methods above. A
+        query of another dimension is a ``ValueError``.
+        """
+        ...
+
+    # -- versions -------------------------------------------------------------
+
+    def version(self, table: TableName) -> int:
+        """The version the cached handle has open (no I/O)."""
+        ...
+
+    def refresh(self, table: TableName) -> int:
+        """Move the cached handle to the latest version and return it."""
+        ...
+
+    # -- maintenance ----------------------------------------------------------
+
+    def maintain(
+        self,
+        table: TableName,
+        policy: MaintenancePolicy,
+        *,
+        should_continue: Callable[[], bool] | None = None,
+    ) -> MaintenanceReport:
+        """Index new rows, merge index segments, compact, remove old versions.
+
+        ``should_continue`` is asked before every step; when it says no, the
+        remaining steps are skipped and the report says it was interrupted.
+        """
+        ...
+
+    def close(self) -> None: ...

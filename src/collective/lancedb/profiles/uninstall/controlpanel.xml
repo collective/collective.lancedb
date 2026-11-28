@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<object
+    name="portal_controlpanel"
+    meta_type="Plone Control Panel Tool"
+    >
+  <configlet
+      action_id="collective-lancedb"
+      category="Products"
+      remove="True"
+      />
+</object>

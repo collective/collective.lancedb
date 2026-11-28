@@ -1,0 +1,39 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:browser="http://namespaces.zope.org/browser"
+    >
+
+  <!-- Below the content: results are rendered inside it. -->
+  <browser:viewlet
+      name="collective.lancedb.search_unavailable"
+      manager="plone.app.layout.viewlets.interfaces.IBelowContent"
+      class=".viewlets.SearchUnavailableViewlet"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="zope2.View"
+      />
+
+  <!-- After plone.app.caching rewrites Cache-Control: an answer declared
+       unavailable keeps no-store. -->
+  <subscriber
+      for="ZPublisher.interfaces.IPubBeforeCommit"
+      handler="collective.lancedb.declare.keep_no_store"
+      />
+
+  <!-- Settings and the state of the index, for those who manage the site. -->
+  <browser:page
+      name="lancedb-controlpanel"
+      for="plone.base.interfaces.IPloneSiteRoot"
+      class=".controlpanel.LanceDBControlPanelView"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="collective.lancedb.ManageSearch"
+      />
+
+  <browser:page
+      name="lancedb-status"
+      for="plone.base.interfaces.IPloneSiteRoot"
+      class=".status.StatusView"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      permission="collective.lancedb.ManageSearch"
+      />
+
+</configure>

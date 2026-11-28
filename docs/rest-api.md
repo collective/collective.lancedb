@@ -1,0 +1,104 @@
+# REST API: `@lancedb-search`
+
+A full-text search service with snippets, next to plone.restapi's `@search`
+(which keeps working through the replaced index, see
+[reasons.md](reasons.md)). It answers the same results as
+`portal_catalog(SearchableText=...)` for the same user: authorization,
+publication dates and filters are the catalog's.
+
+```
+GET /plone/@lancedb-search?q=harbor&b_size=10
+Accept: application/json
+```
+
+The service is available on any content object; without `path`, it
+searches below that object.
+
+## Arguments
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `q` | (required) | The query, in the syntax of [search-behaviour.md](search-behaviour.md); at most 1,000 characters. |
+| `mode` | `keyword` | `keyword`, `vector` (by meaning) or `hybrid` (both rankings merged); see [vector.md](vector.md). In `vector` and `hybrid`, `b_start + b_size` is at most 100. |
+| `b_start` | 0 | The first result, from 0 to 1,000. |
+| `b_size` | 25 | Results per page, from 1 to 100. |
+| `snippet` | `1` | `0` or `false` leaves the snippets out. |
+| `path` | the object's path | A path below the navigation root, starting with `/`. |
+| `path.depth` | (none) | The depth below `path`, as in the catalog. |
+| `portal_type`, `review_state`, `Language`, `Subject` | (none) | Catalog filters; may be given more than once. |
+
+Any other argument is refused with `400`: sorting, dates and roles cannot
+be set by a request.
+
+## Response
+
+```json
+{
+  "@id": "http://localhost:8080/plone/@lancedb-search?q=harbor&b_size=10",
+  "mode": "keyword",
+  "b_start": 0,
+  "b_size": 10,
+  "has_more": false,
+  "items_total": 1,
+  "truncated": false,
+  "items": [
+    {
+      "@id": "http://localhost:8080/plone/news/harbor-day",
+      "@type": "News Item",
+      "UID": "4f1a...",
+      "title": "Harbor day",
+      "description": "",
+      "review_state": "published",
+      "snippet": {
+        "text": "... the harbor opens at nine ...",
+        "source": "body",
+        "highlights": [[8, 14]],
+        "matched": true,
+        "omitted_highlights": 0,
+        "truncated_highlights": false
+      },
+      "snippet_unavailable": null
+    }
+  ]
+}
+```
+
+- `items_total` counts the results the user may see, after authorization
+  and filters. `has_more` is true when results follow this page.
+  `truncated` is false in keyword mode: every result is counted. A page
+  starting after the 1,000th result cannot be asked for (`b_start` is at
+  most 1,000).
+- In the modes `vector` and `hybrid`, only the best 100 results are
+  ranked: `items_total` is `null`, and `truncated` is true when fewer
+  results than asked for could be ranked after authorization. A result
+  found by meaning only has an excerpt of the part of its text it was
+  found by, without highlights.
+- `matched` is false when no word of the query was found in the text, and
+  the snippet is the start of the first field that has text.
+  `omitted_highlights` counts the matches of the field that fall outside
+  the snippet. `truncated_highlights` is true when the snippet holds more
+  matches than are marked (at most 10 are).
+- `snippet.text` is plain text, not HTML: escape it before showing it.
+  `highlights` are `[start, end)` ranges on it, in Unicode code points.
+  `source` names the field the snippet comes from (`title`, `description`
+  or `body`).
+- `snippet` is `null` when it was not asked for (`snippet_unavailable` is
+  `not_requested`), or when the stored text of the document may be older
+  than the document (its latest version is not written yet) or cannot be
+  read (`display_unavailable`).
+- Responses carry `Cache-Control: no-store`: results depend on the user.
+
+## Errors
+
+```json
+{"error": {"type": "ServiceUnavailable", "message": "Full-text search is not available.", "reason": "not_built"}}
+```
+
+| Status | When | `reason` |
+|---|---|---|
+| `400` | An argument is missing, unknown or out of range | `invalid_request` |
+| `400` | The query cannot be used | `parse_error`, `unsupported_syntax` |
+| `501` | The mode is not offered | `vector_not_installed`, `vector_disabled` |
+| `503` | The search could not run | the reasons of the kind *availability* in [reasons.md](reasons.md) |
+
+The error body never holds the query, uids or counts.

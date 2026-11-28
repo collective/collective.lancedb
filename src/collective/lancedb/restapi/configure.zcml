@@ -1,0 +1,61 @@
+<configure
+    xmlns="http://namespaces.zope.org/zope"
+    xmlns:plone="http://namespaces.plone.org/plone"
+    >
+
+  <!-- Plone's REST searches, with a 503 when full-text search is not
+       available. Bound to the add-on's layer: sites without the profile
+       keep the original services. -->
+  <plone:service
+      method="GET"
+      factory=".status.SearchGet"
+      for="zope.interface.Interface"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@search"
+      />
+
+  <plone:service
+      method="POST"
+      factory=".status.QuerystringSearchPost"
+      for="plone.restapi.bbb.IPloneSiteRoot"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@querystring-search"
+      />
+  <plone:service
+      method="POST"
+      factory=".status.QuerystringSearchPost"
+      for="Products.CMFCore.interfaces.IContentish"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@querystring-search"
+      />
+  <plone:service
+      method="GET"
+      factory=".status.QuerystringSearchGet"
+      for="plone.restapi.bbb.IPloneSiteRoot"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@querystring-search"
+      />
+  <plone:service
+      method="GET"
+      factory=".status.QuerystringSearchGet"
+      for="Products.CMFCore.interfaces.IContentish"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@querystring-search"
+      />
+
+  <!-- Full-text search with snippets. -->
+  <plone:service
+      method="GET"
+      factory=".search.LanceSearchGet"
+      for="*"
+      permission="zope2.View"
+      layer="collective.lancedb.interfaces.ICollectiveLancedbLayer"
+      name="@lancedb-search"
+      />
+
+</configure>

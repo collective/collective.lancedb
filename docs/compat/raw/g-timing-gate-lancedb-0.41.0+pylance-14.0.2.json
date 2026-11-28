@@ -1,0 +1,795 @@
+{
+  "above_report_line": [
+    18
+  ],
+  "docs": 50000,
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "outcome": "complete",
+  "pass": true,
+  "path_1": [
+    {
+      "hits": 17,
+      "id": 1,
+      "max": 0.01708878204226494,
+      "median": 0.014068320975638926,
+      "pass": true
+    },
+    {
+      "hits": 17,
+      "id": 2,
+      "max": 0.01962679496500641,
+      "median": 0.019503501942381263,
+      "pass": true
+    },
+    {
+      "hits": 3552,
+      "id": 3,
+      "max": 0.04268563794903457,
+      "median": 0.04161255492363125,
+      "pass": true
+    },
+    {
+      "hits": 3396,
+      "id": 4,
+      "max": 0.03188784990925342,
+      "median": 0.03108516801148653,
+      "pass": true
+    },
+    {
+      "hits": 18003,
+      "id": 5,
+      "max": 0.07927633996587247,
+      "median": 0.07909287395887077,
+      "pass": true
+    },
+    {
+      "hits": 18015,
+      "id": 6,
+      "max": 0.07953152991831303,
+      "median": 0.07870782807003707,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 7,
+      "max": 0.03186940506566316,
+      "median": 0.03156317805405706,
+      "pass": true
+    },
+    {
+      "hits": 2162,
+      "id": 8,
+      "max": 0.06255567097105086,
+      "median": 0.05794233700726181,
+      "pass": true
+    },
+    {
+      "hits": 2051,
+      "id": 9,
+      "max": 0.058987676980905235,
+      "median": 0.057638884987682104,
+      "pass": true
+    },
+    {
+      "hits": 34,
+      "id": 10,
+      "max": 0.02606276294682175,
+      "median": 0.025866714073345065,
+      "pass": true
+    },
+    {
+      "hits": 6596,
+      "id": 11,
+      "max": 0.06798624398652464,
+      "median": 0.055061627994291484,
+      "pass": true
+    },
+    {
+      "hits": 2028,
+      "id": 12,
+      "max": 0.024339305004104972,
+      "median": 0.024186818045563996,
+      "pass": true
+    },
+    {
+      "hits": 683,
+      "id": 13,
+      "max": 0.021828875062055886,
+      "median": 0.02045947394799441,
+      "pass": true
+    },
+    {
+      "hits": 15841,
+      "id": 14,
+      "max": 0.0938291329657659,
+      "median": 0.08895827399101108,
+      "pass": true
+    },
+    {
+      "hits": 17995,
+      "id": 15,
+      "max": 0.09269488498102874,
+      "median": 0.09079495503101498,
+      "pass": true
+    },
+    {
+      "hits": 15964,
+      "id": 16,
+      "max": 0.09654196503106505,
+      "median": 0.09167197800707072,
+      "pass": true
+    },
+    {
+      "hits": 343,
+      "id": 17,
+      "max": 0.02493990701623261,
+      "median": 0.024281475925818086,
+      "pass": true
+    },
+    {
+      "hits": 172,
+      "id": 18,
+      "max": 0.05814439803361893,
+      "median": 0.05429218802601099,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 19,
+      "max": 0.015443912940099835,
+      "median": 0.013780226930975914,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 20,
+      "max": 0.013897539000026882,
+      "median": 0.013501613051630557,
+      "pass": true
+    },
+    {
+      "hits": 17,
+      "id": 21,
+      "max": 0.014832801069132984,
+      "median": 0.01441261894069612,
+      "pass": true
+    },
+    {
+      "hits": 2162,
+      "id": 22,
+      "max": 0.059989384026266634,
+      "median": 0.05773657897952944,
+      "pass": true
+    },
+    {
+      "hits": 343,
+      "id": 23,
+      "max": 0.026159796048887074,
+      "median": 0.02367065497674048,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 24,
+      "max": 0.014262334909290075,
+      "median": 0.013341100071556866,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 25,
+      "max": 0.007891049957834184,
+      "median": 0.007812040974386036,
+      "pass": true
+    },
+    {
+      "hits": 0,
+      "id": 26,
+      "max": 0.0630022210534662,
+      "median": 0.061155371950007975,
+      "pass": true
+    },
+    {
+      "hits": 3688,
+      "id": 27,
+      "max": 0.07886453496757895,
+      "median": 0.0782060930505395,
+      "pass": true
+    },
+    {
+      "hits": 26714,
+      "id": 28,
+      "max": 0.1430643709609285,
+      "median": 0.14038270490709692,
+      "pass": true
+    },
+    {
+      "hits": 360,
+      "id": 29,
+      "max": 0.03636921208817512,
+      "median": 0.03577108099125326,
+      "pass": true
+    },
+    {
+      "hits": 2,
+      "id": 30,
+      "max": 0.031577601097524166,
+      "median": 0.030697093927301466,
+      "pass": true
+    }
+  ],
+  "path_2": [
+    {
+      "hits": 17,
+      "id": 1,
+      "max": 0.1160767269320786,
+      "median": 0.08104495191946626,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 1,
+      "max": 0.04073409002739936,
+      "median": 0.03669628093484789,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 17,
+      "id": 2,
+      "max": 0.12715365993790329,
+      "median": 0.11880421708337963,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 2,
+      "max": 0.06446646095719188,
+      "median": 0.04076649097260088,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 3552,
+      "id": 3,
+      "max": 0.10255106899421662,
+      "median": 0.09838642098475248,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 2,
+      "id": 3,
+      "max": 0.07503136096056551,
+      "median": 0.07347881398163736,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 3396,
+      "id": 4,
+      "max": 0.10253435699269176,
+      "median": 0.09984155301935971,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 6,
+      "id": 4,
+      "max": 0.08285805897321552,
+      "median": 0.07960664201527834,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 18003,
+      "id": 5,
+      "max": 0.17891037103254348,
+      "median": 0.15627689997199923,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 19,
+      "id": 5,
+      "max": 0.1392832670826465,
+      "median": 0.1368597709806636,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 18015,
+      "id": 6,
+      "max": 0.1581859269645065,
+      "median": 0.15631730598397553,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 12,
+      "id": 6,
+      "max": 0.14066413906402886,
+      "median": 0.13493489299435169,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 7,
+      "max": 0.06948077003471553,
+      "median": 0.06897927494719625,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 7,
+      "max": 0.05727839597966522,
+      "median": 0.054631537990644574,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 2162,
+      "id": 8,
+      "max": 0.13042399298865348,
+      "median": 0.12478217098396271,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 1,
+      "id": 8,
+      "max": 0.10428902308922261,
+      "median": 0.09949877695180476,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 2051,
+      "id": 9,
+      "max": 0.12774222902953625,
+      "median": 0.1248282470041886,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 2,
+      "id": 9,
+      "max": 0.10374881501775235,
+      "median": 0.10224208596628159,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 34,
+      "id": 10,
+      "max": 0.08890600502490997,
+      "median": 0.0864131780108437,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 10,
+      "max": 0.05299639597069472,
+      "median": 0.049341419944539666,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 6596,
+      "id": 11,
+      "max": 0.1336131120333448,
+      "median": 0.1304021009709686,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 8,
+      "id": 11,
+      "max": 0.11357261799275875,
+      "median": 0.1125241209520027,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 2028,
+      "id": 12,
+      "max": 0.09860645502340049,
+      "median": 0.09395988890901208,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 1,
+      "id": 12,
+      "max": 0.07284970895852894,
+      "median": 0.0670087409671396,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 683,
+      "id": 13,
+      "max": 0.0898430310189724,
+      "median": 0.08417917799670249,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 1,
+      "id": 13,
+      "max": 0.05977836693637073,
+      "median": 0.05561828799545765,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 15841,
+      "id": 14,
+      "max": 0.1695839751046151,
+      "median": 0.16256918699946254,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 18,
+      "id": 14,
+      "max": 0.1535668330034241,
+      "median": 0.149053486995399,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 17995,
+      "id": 15,
+      "max": 0.18100366496946663,
+      "median": 0.1630949469981715,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 19,
+      "id": 15,
+      "max": 0.1537466720910743,
+      "median": 0.15171348000876606,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 15964,
+      "id": 16,
+      "max": 0.1638892840128392,
+      "median": 0.16326247295364738,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 10,
+      "id": 16,
+      "max": 0.14789399306755513,
+      "median": 0.14370743301697075,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 343,
+      "id": 17,
+      "max": 0.09256186499260366,
+      "median": 0.08797776594292372,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 17,
+      "max": 0.052144531975500286,
+      "median": 0.05100909201428294,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 172,
+      "id": 18,
+      "max": 1.1224180710269138,
+      "median": 0.11661404801998287,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 18,
+      "max": 0.08234452095348388,
+      "median": 0.0782174039632082,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 19,
+      "max": 0.024848634959198534,
+      "median": 0.019756208057515323,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 19,
+      "max": 0.03693476994521916,
+      "median": 0.036362250917591155,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 20,
+      "max": 0.019774523912929,
+      "median": 0.019281152985058725,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 20,
+      "max": 0.03671831206884235,
+      "median": 0.0355271379230544,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 17,
+      "id": 21,
+      "max": 0.07127143396064639,
+      "median": 0.06989332695957273,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 21,
+      "max": 0.03858814493287355,
+      "median": 0.037690845085307956,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 2162,
+      "id": 22,
+      "max": 0.13966667908243835,
+      "median": 0.13426084199454635,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 1,
+      "id": 22,
+      "max": 0.1122476200107485,
+      "median": 0.10118963290005922,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 343,
+      "id": 23,
+      "max": 0.0885533900000155,
+      "median": 0.08301175700034946,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 23,
+      "max": 0.051039127982221544,
+      "median": 0.0492110539926216,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 24,
+      "max": 0.020036736968904734,
+      "median": 0.018679028027690947,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 24,
+      "max": 0.03550507593899965,
+      "median": 0.03428479703143239,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 25,
+      "max": 0.01511369098443538,
+      "median": 0.013483558897860348,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 25,
+      "max": 0.03233067400287837,
+      "median": 0.017391082015819848,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 0,
+      "id": 26,
+      "max": 0.10088113497477025,
+      "median": 0.09725138102658093,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 26,
+      "max": 0.08601266494952142,
+      "median": 0.07103979797102511,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 3688,
+      "id": 27,
+      "max": 0.1564240880543366,
+      "median": 0.15214166999794543,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 4,
+      "id": 27,
+      "max": 0.13023231795523316,
+      "median": 0.11730698798783123,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 26714,
+      "id": 28,
+      "max": 0.22025117801968008,
+      "median": 0.21702278696466237,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 24,
+      "id": 28,
+      "max": 0.22190602798946202,
+      "median": 0.204592127003707,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 360,
+      "id": 29,
+      "max": 0.1042548610130325,
+      "median": 0.09783926501404494,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 29,
+      "max": 0.06790121702942997,
+      "median": 0.05493942799512297,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    },
+    {
+      "hits": 2,
+      "id": 30,
+      "max": 0.08086328697390854,
+      "median": 0.07246980501804501,
+      "pass": true,
+      "status": "200 OK",
+      "where": "root"
+    },
+    {
+      "hits": 0,
+      "id": 30,
+      "max": 0.055816737934947014,
+      "median": 0.04359552206005901,
+      "pass": true,
+      "status": "200 OK",
+      "where": "deep"
+    }
+  ],
+  "planted": {
+    "almanac": 480,
+    "harbor": 5057,
+    "phrase_en": 1017,
+    "phrase_ja": 966,
+    "private": 14865,
+    "quokka": 25,
+    "river": 25116,
+    "\u5ddd\u6cbf\u3044": 25031,
+    "\u6e2f\u753a": 4881,
+    "\u937e\u4e73\u6d1e": 21
+  },
+  "probe": "g-timing-gate",
+  "rows": 51111,
+  "seed": 20261118,
+  "stages": {
+    "build_seconds": 364.08279898704495,
+    "content_seconds": 6070.085183153977,
+    "maintain_seconds": 0.45143086405005306
+  },
+  "table_bytes": 1680430586,
+  "wall_seconds": 6499.056632313994
+}

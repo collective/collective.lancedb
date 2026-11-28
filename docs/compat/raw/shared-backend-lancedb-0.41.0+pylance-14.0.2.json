@@ -1,0 +1,720 @@
+{
+  "b3_values": {
+    "i": 801738752,
+    "ii": 1042776064,
+    "iii": 671522816
+  },
+  "build": {
+    "bytes_on_disk": 94696920,
+    "expected_sizes": [
+      6,
+      6,
+      4,
+      8,
+      3,
+      5,
+      6,
+      4,
+      3,
+      7,
+      5,
+      6,
+      5,
+      5,
+      4,
+      3,
+      6,
+      8,
+      4,
+      4,
+      8,
+      3,
+      7,
+      6,
+      6,
+      4,
+      5,
+      6,
+      3,
+      5,
+      8,
+      5,
+      5,
+      6,
+      4,
+      8,
+      4,
+      5,
+      8,
+      5
+    ],
+    "queries": 40,
+    "rows": 100000,
+    "seconds": 6.5
+  },
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.5"
+  },
+  "probe": "shared-backend",
+  "results": {
+    "B1": [
+      {
+        "error_samples": [],
+        "errors": 0,
+        "hung_threads": 0,
+        "item": "B1",
+        "item_seconds": 36.8,
+        "max_rss": 1001345024,
+        "pass": true,
+        "searches": 8000,
+        "seconds": 36.1,
+        "swaps": 200,
+        "writer_errors": [],
+        "writer_rounds": 200
+      }
+    ],
+    "B2a": [
+      {
+        "checks": 200,
+        "errors": [],
+        "item": "B2a",
+        "item_seconds": 11.8,
+        "max_rss": 570961920,
+        "visible": 200
+      }
+    ],
+    "B2b": [
+      {
+        "errors": [],
+        "item": "B2b",
+        "item_seconds": 12.6,
+        "max_rss": 220127232,
+        "rounds": 200,
+        "version_matches": 200,
+        "visible_after_swap": 200,
+        "visible_before_swap": 0
+      }
+    ],
+    "B3-i": [
+      {
+        "after_2000": {
+          "VmHWM": 640618496,
+          "VmRSS": 613535744
+        },
+        "baseline": {
+          "VmHWM": 203001856,
+          "VmRSS": 203001856
+        },
+        "end": {
+          "VmHWM": 982446080,
+          "VmRSS": 902803456
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 289267712,
+        "hung_threads": 0,
+        "increase": 699801600,
+        "item": "B3-i",
+        "item_seconds": 63.3,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 982446080,
+        "searches": 8000,
+        "seconds": 47.4,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 632737792,
+          "VmRSS": 610578432
+        },
+        "baseline": {
+          "VmHWM": 202412032,
+          "VmRSS": 202412032
+        },
+        "end": {
+          "VmHWM": 1046007808,
+          "VmRSS": 1004150784
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 393572352,
+        "hung_threads": 0,
+        "increase": 801738752,
+        "item": "B3-i",
+        "item_seconds": 64.2,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1046007808,
+        "searches": 8000,
+        "seconds": 48.4,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 634093568,
+          "VmRSS": 598618112
+        },
+        "baseline": {
+          "VmHWM": 203276288,
+          "VmRSS": 203276288
+        },
+        "end": {
+          "VmHWM": 1015463936,
+          "VmRSS": 995020800
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "i",
+        "growth_2000_to_end": 396402688,
+        "hung_threads": 0,
+        "increase": 791744512,
+        "item": "B3-i",
+        "item_seconds": 64.4,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1015463936,
+        "searches": 8000,
+        "seconds": 48.7,
+        "threads": 16,
+        "writer_errors": []
+      }
+    ],
+    "B3-ii": [
+      {
+        "after_2000": {
+          "VmHWM": 735629312,
+          "VmRSS": 693952512
+        },
+        "baseline": {
+          "VmHWM": 202399744,
+          "VmRSS": 202399744
+        },
+        "end": {
+          "VmHWM": 1136230400,
+          "VmRSS": 1136230400
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 442277888,
+        "hung_threads": 0,
+        "increase": 933830656,
+        "item": "B3-ii",
+        "item_seconds": 106.8,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1130123264,
+        "searches": 8000,
+        "seconds": 91.0,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 697438208,
+          "VmRSS": 690606080
+        },
+        "baseline": {
+          "VmHWM": 201531392,
+          "VmRSS": 201531392
+        },
+        "end": {
+          "VmHWM": 1145716736,
+          "VmRSS": 1145716736
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 455110656,
+        "hung_threads": 0,
+        "increase": 944185344,
+        "item": "B3-ii",
+        "item_seconds": 106.5,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1138954240,
+        "searches": 8000,
+        "seconds": 90.7,
+        "threads": 16,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 678379520,
+          "VmRSS": 627421184
+        },
+        "baseline": {
+          "VmHWM": 202096640,
+          "VmRSS": 202096640
+        },
+        "end": {
+          "VmHWM": 1244872704,
+          "VmRSS": 1244872704
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "ii",
+        "growth_2000_to_end": 617451520,
+        "hung_threads": 0,
+        "increase": 1042776064,
+        "item": "B3-ii",
+        "item_seconds": 107.8,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 1238855680,
+        "searches": 8000,
+        "seconds": 91.89999999999999,
+        "threads": 16,
+        "writer_errors": []
+      }
+    ],
+    "B3-iii": [
+      {
+        "after_2000": {
+          "VmHWM": 541184000,
+          "VmRSS": 516517888
+        },
+        "baseline": {
+          "VmHWM": 201965568,
+          "VmRSS": 201965568
+        },
+        "end": {
+          "VmHWM": 856432640,
+          "VmRSS": 825384960
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 308867072,
+        "hung_threads": 0,
+        "increase": 623419392,
+        "item": "B3-iii",
+        "item_seconds": 90.3,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 856432640,
+        "searches": 8000,
+        "seconds": 74.4,
+        "threads": 4,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 575422464,
+          "VmRSS": 549228544
+        },
+        "baseline": {
+          "VmHWM": 203681792,
+          "VmRSS": 203681792
+        },
+        "end": {
+          "VmHWM": 875204608,
+          "VmRSS": 875204608
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 325976064,
+        "hung_threads": 0,
+        "increase": 671522816,
+        "item": "B3-iii",
+        "item_seconds": 89.7,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 873521152,
+        "searches": 8000,
+        "seconds": 73.9,
+        "threads": 4,
+        "writer_errors": []
+      },
+      {
+        "after_2000": {
+          "VmHWM": 555020288,
+          "VmRSS": 527597568
+        },
+        "baseline": {
+          "VmHWM": 202563584,
+          "VmRSS": 202563584
+        },
+        "end": {
+          "VmHWM": 856477696,
+          "VmRSS": 853504000
+        },
+        "error_samples": [],
+        "errors": 0,
+        "form": "iii",
+        "growth_2000_to_end": 325906432,
+        "hung_threads": 0,
+        "increase": 650940416,
+        "item": "B3-iii",
+        "item_seconds": 90.5,
+        "live_read_handles": 1,
+        "malloc_env": [],
+        "max_rss": 856477696,
+        "searches": 8000,
+        "seconds": 74.69999999999999,
+        "threads": 4,
+        "writer_errors": []
+      }
+    ],
+    "B4": [
+      {
+        "child": {},
+        "child_finished_within_60s": false,
+        "child_seconds": 60.1,
+        "import_opens_nothing": true,
+        "item": "B4",
+        "item_seconds": 60.8,
+        "max_rss": 267063296,
+        "parent_good": 100,
+        "pass": false
+      }
+    ],
+    "B4-prime": [
+      {
+        "forks": [
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.64
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.58
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.57
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.57
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.65
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.65
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.64
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.63
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.61
+          },
+          {
+            "finished_within_60s": true,
+            "parent_good": 100,
+            "refused": 100,
+            "seconds": 0.62
+          }
+        ],
+        "item": "B4-prime",
+        "item_seconds": 6.9,
+        "max_rss": 312082432,
+        "pass": true
+      }
+    ],
+    "B5a": [
+      {
+        "dataset_version": 7,
+        "good_after": 40,
+        "good_before": 40,
+        "item": "B5a",
+        "item_seconds": 3.3,
+        "max_rss": 504582144,
+        "mode": "a",
+        "pass": true,
+        "read_version": 7,
+        "search_seconds_after": 0.257,
+        "search_seconds_before": 0.261,
+        "unindexed_after": 0,
+        "unindexed_after_write": 5000
+      }
+    ],
+    "B5b": [
+      {
+        "dataset_version": 7,
+        "good_after": 40,
+        "good_before": 40,
+        "item": "B5b",
+        "item_seconds": 2.7,
+        "max_rss": 424792064,
+        "mode": "b",
+        "pass": true,
+        "read_version": 7,
+        "search_seconds_after": 0.245,
+        "search_seconds_before": 0.266,
+        "unindexed_after": 0,
+        "unindexed_after_write": 5000
+      }
+    ],
+    "B6": [
+      {
+        "item": "B6",
+        "item_seconds": 63.0,
+        "max_rss": 342933504,
+        "mismatches": 0,
+        "rounds": [
+          {
+            "mismatches": 0,
+            "pinned_version": 5,
+            "removed_files": 23,
+            "removed_files_of_v": 0,
+            "retried": 40,
+            "round": 0,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 7,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 1,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 9,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 2,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 11,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 3,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 13,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 4,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 15,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 5,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 17,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 6,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 19,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 7,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 21,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 8,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 23,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 9,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 25,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 10,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 27,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 11,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 29,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 12,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 31,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 13,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 33,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 14,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 35,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 15,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 37,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 16,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 39,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 17,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 41,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 18,
+            "vanished": 40
+          },
+          {
+            "mismatches": 0,
+            "pinned_version": 43,
+            "removed_files": 22,
+            "removed_files_of_v": 1,
+            "retried": 40,
+            "round": 19,
+            "vanished": 40
+          }
+        ],
+        "second_failures": 0,
+        "unrecognized_errors": [],
+        "vanish_messages": [
+          "RuntimeError: lance error: Not found: <path>, <path>",
+          "RuntimeError: lance error: Not found: <path>, <path>",
+          "RuntimeError: lance error: Not found: <path>, <path>",
+          "RuntimeError: lance error: Not found: <path>, <path>",
+          "RuntimeError: lance error: Not found: <path>, <path>"
+        ],
+        "vanish_observed": 800,
+        "verdict": "pass"
+      }
+    ],
+    "B7": [
+      {
+        "error_samples": [],
+        "errors": 0,
+        "hung_threads": 0,
+        "item": "B7",
+        "item_seconds": 173.6,
+        "max_rss": 917143552,
+        "one_version": 8000,
+        "pass": true,
+        "retries_used": 0,
+        "searches": 8000,
+        "seconds": 172.9,
+        "writer_errors": []
+      }
+    ]
+  },
+  "swap_seconds_p95": 0.001,
+  "swaps_counted": 400,
+  "verdicts": {
+    "B1": "pass",
+    "B2": "pass",
+    "B3": "fail",
+    "B4": "fail",
+    "B4-prime": "pass",
+    "B5": "pass",
+    "B6": "pass",
+    "B7": "pass"
+  }
+}

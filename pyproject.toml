@@ -51,11 +51,18 @@ test = [
     "pytest",
     "pytest-cov",
     "pytest-plone",
+    # Two Zope processes sharing one database, for the writer lease tests.
+    "ZEO",
     # Not in the Plone constraints: pinned so that a new release cannot turn CI red.
     "ruff==0.17.4",
     "mypy==2.4.1",
 ]
-vector = []
+vector = [
+    # Embeddings on the CPU through ONNX Runtime; pulls onnxruntime,
+    # tokenizers, huggingface-hub and numpy. Raise the range only after the
+    # tests marked "model" pass with the new version.
+    "fastembed>=0.9.1,<0.10",
+]
 release = [
     "zest.releaser[recommended]",
     "zestreleaser.towncrier",
@@ -74,7 +81,9 @@ where = ["src"]
 namespaces = true
 
 [tool.setuptools.package-data]
-"*" = ["*.zcml", "*.xml"]
+# Everything under src/ that is not Python; scripts/check_dist.py checks
+# that the sdist and the wheel have all of it.
+"*" = ["*.zcml", "*.xml", "*.pt", "*.dtml", "*.po", "*.mo"]
 
 [tool.uv]
 # Do not use releases younger than 10 days. Kept here (not in a personal
@@ -593,6 +602,10 @@ addopts = "--strict-markers --import-mode=importlib -p no:cacheprovider"
 markers = [
     "plone: tests that set up a Plone site (plone.app.testing layers)",
     "lancedb: tests that use a real LanceDB table in a temporary directory",
+    "slow: tests that take minutes; make test-fast leaves them out",
+    "zeo: tests with a ZEO server and several processes",
+    "vector: tests that need the embedding library of the extra [vector] (no model download)",
+    "model: tests that load a real embedding model; not run in CI (make test-model)",
 ]
 
 [tool.towncrier]

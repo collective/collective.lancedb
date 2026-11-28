@@ -46,6 +46,71 @@ case "$probe" in
       python probes/s1_behaviours.py --name s6-s1-s2-python-3.14 || status=$?
     exit "$status"
     ;;
+  b_shared_backend)
+    # The shared-backend spike (C1): one data set, then each item in its own
+    # process; B3 runs each form three times. A process that outlives the
+    # item budget is stopped and recorded as cut off.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B1 B2a B2b B3-i B3-i B3-i B3-ii B3-ii B3-ii B3-iii B3-iii B3-iii \
+        B4 B4-prime B5a B5b B6 B7; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
+  b_shared_backend_b3cache)
+    # B3 again with cache limits on the connection, three runs (path (1) of
+    # the pre-registered handling of a B3 failure).
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B3-i-cache B3-i-cache B3-i-cache; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    SUMMARY_NAME="shared-backend-B3-cache" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
+  b_shared_backend_b3q)
+    # B3 again in form (q), three runs (path (2) of the pre-registered
+    # handling of a B3 failure).
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B3-q B3-q B3-q; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    SUMMARY_NAME="shared-backend-B3-q" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
+  b_shared_backend_b3)
+    # B3 under the revised budget: the three forms, three runs each, each
+    # run in a new process; the control is measured in the same run.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    for item in B3-i B3-i B3-i B3-ii B3-ii B3-ii B3-iii B3-iii B3-iii; do
+      echo "== $item $(date -u +%H:%M:%S)"
+      timeout 960 "${run[@]}" probes/b_shared_backend.py item "$item" "$work" \
+        || echo "item $item exited with $?"
+    done
+    SUMMARY_NAME="shared-backend-B3-formal" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
+  b_shared_backend_one)
+    # One item of the shared-backend spike on a fresh data set (ITEM=...),
+    # recorded under its own name.
+    work="$(mktemp -d)"
+    "${run[@]}" probes/b_shared_backend.py build "$work"
+    echo "== $ITEM $(date -u +%H:%M:%S)"
+    timeout 960 "${run[@]}" probes/b_shared_backend.py item "$ITEM" "$work" \
+      || echo "item $ITEM exited with $?"
+    SUMMARY_NAME="shared-backend-$ITEM" "${run[@]}" probes/b_shared_backend.py summarize "$work"
+    ;;
+  g_timing_gate)
+    # The timing gate needs Plone: the package's environment, on one core.
+    make --no-print-directory install > /dev/null
+    taskset -c 0 .venv/bin/python probes/g_timing_gate.py
+    ;;
   *)
     "${run[@]}" "probes/${probe}.py"
     ;;
