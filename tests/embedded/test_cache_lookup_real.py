@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from collective.lancedb.backend.cache import LOOKUP_SLICE
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.embedding.fake import FakeEmbeddingProvider
 from collective.lancedb.embedding.models import ModelSpec
@@ -100,3 +101,20 @@ def test_lancedb_itself_refuses_a_vector_with_a_null_element(tmp_path: Path) -> 
             )
         )
     assert backend.count_rows(table) == 0
+
+
+def test_a_lookup_of_more_keys_than_one_slice_finds_them_all(tmp_path: Path) -> None:
+    # The keys are asked in slices of LOOKUP_SLICE; every slice is answered.
+    fingerprint = fingerprint_of(SPEC, "rev")
+    assert fingerprint is not None
+    table = table_for(fingerprint)
+    backend = EmbeddedBackend(tmp_path / "lancedb")
+    backend.ensure_cache_table(table, DIMENSION, encode_fingerprint(fingerprint))
+    texts = [f"text {number}" for number in range(LOOKUP_SLICE * 2 + 3)]
+    rows = [
+        (text_key(text), [float(n + 1)] * DIMENSION) for n, text in enumerate(texts)
+    ]
+    backend.add_cache_rows(table, rows)
+    found = backend.lookup_cache(table, [key for key, _ in rows])
+    assert sorted(found) == sorted(key for key, _ in rows)
+    assert found[rows[-1][0]] == rows[-1][1]
