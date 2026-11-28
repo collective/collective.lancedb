@@ -27,7 +27,10 @@ if [ -e "$work" ]; then
 fi
 mkdir -p "$work"
 
-"$uv" venv --quiet --seed --python "$python_version" "$work/venv"
+# --project: the seed (pip; setuptools and wheel on Python 3.11) is
+# resolved with the settings of dev/pyproject.toml, the 10-day rule among
+# them.
+"$uv" venv --project "$root/dev" --quiet --seed --python "$python_version" "$work/venv"
 python="$work/venv/bin/python"
 
 constraints="$work/constraints.txt"

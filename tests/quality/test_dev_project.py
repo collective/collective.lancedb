@@ -53,3 +53,14 @@ def test_the_distribution_is_built_with_the_development_settings() -> None:
     assert builds
     for line in builds:
         assert "--project dev" in line, line
+
+
+def test_the_smoke_environment_is_seeded_with_the_development_settings() -> None:
+    # uv venv --seed resolves pip (and setuptools and wheel on Python 3.11):
+    # without the development project it would do so without the 10-day
+    # rule.
+    script = (ROOT / "scripts" / "smoke_wheel.sh").read_text()
+    calls = [line for line in script.splitlines() if line.lstrip().startswith('"$uv"')]
+    assert calls
+    for line in calls:
+        assert '--project "$root/dev"' in line, line
