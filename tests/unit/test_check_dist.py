@@ -50,7 +50,11 @@ Body.
 PYPROJECT = b'[project]\nname = "collective.lancedb"\n'
 
 
-def sdist(path: Path, names: list[str], pyproject: bytes = PYPROJECT) -> Path:
+def sdist(path: Path, names: list[str], pyproject: bytes | None = PYPROJECT) -> Path:
+    """An sdist of ``names``, with a pyproject.toml unless ``pyproject`` is
+    None."""
+    if pyproject is not None and "pyproject.toml" not in names:
+        names = [*names, "pyproject.toml"]
     with tarfile.open(path, "w:gz") as archive:
         for name in names:
             data = pyproject if name == "pyproject.toml" else b"x"
@@ -95,6 +99,12 @@ def test_uv_settings_in_the_sdist_are_refused(tmp_path: Path, settings: bytes) -
     assert check_dist.check(s, w, DATA) == [
         "sdist pyproject.toml has uv settings ([tool.uv])"
     ]
+
+
+def test_an_sdist_without_pyproject_is_refused(tmp_path: Path) -> None:
+    s = sdist(tmp_path / "s.tar.gz", [f"src/{n}" for n in DATA], pyproject=None)
+    w = wheel(tmp_path / "w.whl", DATA)
+    assert check_dist.check(s, w, DATA) == ["sdist lacks pyproject.toml"]
 
 
 def test_other_tool_settings_in_the_sdist_pass(tmp_path: Path) -> None:
@@ -211,6 +221,9 @@ def archives_with(tmp_path: Path, files: dict[str, bytes]) -> tuple[Path, Path]:
             info = tarfile.TarInfo(f"collective_lancedb-1/src/{name}")
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
+        info = tarfile.TarInfo("collective_lancedb-1/pyproject.toml")
+        info.size = len(PYPROJECT)
+        archive.addfile(info, io.BytesIO(PYPROJECT))
     w = tmp_path / "w.whl"
     with zipfile.ZipFile(w, "w") as archive:
         for name in [*DATA, PO]:

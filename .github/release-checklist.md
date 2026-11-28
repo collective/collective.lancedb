@@ -89,6 +89,7 @@ branch, uploading to TestPyPI. No credentials are kept where agents run.
    and run `make lock` (`dev/uv.lock` records it), run
    `towncrier build --yes --version <version>`, adjust README and docs,
    commit. Run the checks of sections 1 and 2 that do not need the tag.
+   towncrier runs from the development project (`make sync` afterwards takes the release tools out again): `UV_PROJECT_ENVIRONMENT=.venv .tools/bin/uv run --project dev --extra release towncrier build --yes --version <version>`.
 2. A maintainer pushes the branch and merges the pull request.
 3. A maintainer tags the merge commit `<version>` and pushes the tag.
 4. From a clean clone of the tag: `make dist`, `make smoke-wheel` for

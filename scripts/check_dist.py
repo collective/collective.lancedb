@@ -154,7 +154,8 @@ def sdist_pyproject_problems(path: Path) -> list[str]:
                 project = tomllib.loads(handle.read().decode("utf-8"))
                 if "uv" in project.get("tool", {}):
                     return ["sdist pyproject.toml has uv settings ([tool.uv])"]
-    return []
+                return []
+    return ["sdist lacks pyproject.toml"]
 
 
 def wheel_names(path: Path) -> list[str]:

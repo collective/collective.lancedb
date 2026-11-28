@@ -42,3 +42,14 @@ def test_the_lock_is_the_development_projects() -> None:
     [package] = [p for p in lock["package"] if p["name"] == "collective-lancedb"]
     assert package["source"] == {"editable": "../"}
     assert not (ROOT / "uv.lock").exists()
+
+
+def test_the_distribution_is_built_with_the_development_settings() -> None:
+    # Run at the root without --project dev, uv reads no uv settings (the
+    # package's pyproject.toml has none): the build requirements would be
+    # resolved without the 10-day rule and the required uv version.
+    makefile = (ROOT / "Makefile").read_text()
+    builds = [line for line in makefile.splitlines() if "$(UV) build" in line]
+    assert builds
+    for line in builds:
+        assert "--project dev" in line, line

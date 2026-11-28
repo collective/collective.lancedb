@@ -208,7 +208,8 @@ dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and chec
 	@test -z "$$(git status --porcelain)" || { echo "the tree has changes: build from a clean checkout" >&2; exit 2; }
 	@test ! -e dist || { echo "dist/ exists: run make clean first" >&2; exit 2; }
 	@$(GETTEXT_RUN) scripts/compile_mo.py
-	@$(UV) build --quiet --sdist --wheel --out-dir dist .
+	@# The settings (10-day rule, uv version) are dev/pyproject.toml's.
+	@$(UV) build --project dev --quiet --sdist --wheel --out-dir dist .
 	@$(GETTEXT_RUN) scripts/check_dist.py dist/*.tar.gz dist/*.whl
 	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
 
