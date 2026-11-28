@@ -20,6 +20,11 @@ PYTHON_6.2 := 3.13
 PYTHON_6.1 := 3.12
 PYTHON_6.0 := 3.11
 LOCKED_SERIES := 6.2
+# Every combination that CI runs and that is claimed as supported, as
+# <series>/<python>. The first Python of a series is its default above;
+# Python 3.14 is supported with Plone 6.2 only. A test checks that the CI
+# matrix lists exactly these.
+SUPPORTED_COMBINATIONS := 6.2/3.13 6.2/3.14 6.1/3.12 6.0/3.11
 
 # Select with PLONE_SERIES=6.1, or with an explicit PLONE_VERSION=6.1.5.
 ifdef PLONE_VERSION
@@ -230,6 +235,37 @@ ci-container: ## Run ci and cooldown-check in the CI image, from scratch, on the
 			git -C /src ls-files -z --cached --others --exclude-standard \
 				| (cd /src && tar --null -T - -cf -) | tar -xf - -C /work; \
 			cd /work && make ci cooldown-check'
+
+# --- Version probes (docs/compat) ----------------------------------------------
+
+PROBE ?=
+PAIR ?= 0.41
+S7_SERIES ?=
+
+.PHONY: print-venv print-plone-version
+print-venv: ## Print the environment directory of the selected combination
+	@echo $(VENV)
+print-plone-version: ## Print the Plone patch of the selected combination
+	@echo $(PLONE_VERSION)
+
+.PHONY: probe-container
+probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); results go to docs/compat/raw/
+	@test -n "$(PROBE)" || { echo "PROBE=<name> is required" >&2; exit 2; }
+	@mkdir -p docs/compat/raw
+	@docker run --rm \
+		-v "$(CURDIR):/src:ro" \
+		-v "$(CURDIR)/docs/compat/raw:/out" \
+		-e PROBE_RAW_DIR=/out -e HOST_IDS="$$(id -u):$$(id -g)" -e S7_SERIES="$(S7_SERIES)" \
+		$(CI_IMAGE) \
+		bash -euo pipefail -c '\
+			git config --global --add safe.directory /src; \
+			git config --global --add safe.directory /src/.git; \
+			git clone --quiet /src /work; \
+			git -C /src ls-files -z --cached --others --exclude-standard \
+				| (cd /src && tar --null -T - -cf -) | tar -xf - -C /work; \
+			cd /work && make --no-print-directory tools > /dev/null; \
+			trap "chown -R $$HOST_IDS /out" EXIT; \
+			bash probes/run.sh $(PROBE) $(PAIR)'
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches

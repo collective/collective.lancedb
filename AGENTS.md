@@ -49,12 +49,14 @@ Python version of the combination.
 | Plone | Python | Notes |
 |---|---|---|
 | 6.2 | 3.13 | Locked in `uv.lock`; all tests, extra `[vector]` |
+| 6.2 | 3.14 | Same lock and tests (`PYTHON_VERSION=3.14`); Python 3.14 is supported with Plone 6.2 only |
 | 6.1 | 3.12 | Resolved afresh in `.series/<version>/` |
 | 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
 
 Only combinations that run in CI are claimed as supported (classifiers,
-README). The Plone patch and Python version of each series are named in the
-`Makefile` only.
+README). The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch and the
+default Python of each series are named in the `Makefile`; a test checks
+that the CI matrix lists the same combinations.
 
 ## Dependencies
 
