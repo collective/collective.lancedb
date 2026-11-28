@@ -52,7 +52,7 @@ jobs:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-          key: uv-${{ matrix.series }}-${{ matrix.python }}-${{ hashFiles('Makefile', 'pyproject.toml', 'uv.lock', 'mx.ini', 'series/**') }}
+          key: uv-${{ matrix.series }}-${{ matrix.python }}-${{ hashFiles('Makefile', 'pyproject.toml', 'dev/**', 'series/**') }}
           restore-keys: |
             uv-${{ matrix.series }}-${{ matrix.python }}-
 

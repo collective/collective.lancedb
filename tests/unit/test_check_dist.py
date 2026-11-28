@@ -46,12 +46,17 @@ Body.
 """
 
 
-def sdist(path: Path, names: list[str]) -> Path:
+#: The pyproject.toml of a good sdist: no uv settings.
+PYPROJECT = b'[project]\nname = "collective.lancedb"\n'
+
+
+def sdist(path: Path, names: list[str], pyproject: bytes = PYPROJECT) -> Path:
     with tarfile.open(path, "w:gz") as archive:
         for name in names:
+            data = pyproject if name == "pyproject.toml" else b"x"
             info = tarfile.TarInfo(f"collective_lancedb-1/{name}")
-            info.size = 1
-            archive.addfile(info, io.BytesIO(b"x"))
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
     return path
 
 
@@ -74,6 +79,32 @@ def test_complete_archives_pass(tmp_path: Path) -> None:
     assert check_dist.check(*good(tmp_path), DATA) == []
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [
+        b'[tool.uv]\nconstraint-dependencies = ["Zope==6.2"]\n',
+        b'[tool.uv]\nexclude-newer = "10 days"\n',
+    ],
+)
+def test_uv_settings_in_the_sdist_are_refused(tmp_path: Path, settings: bytes) -> None:
+    # The Plone constraints of development belong to dev/, not to the
+    # project file that installs the package.
+    names = [f"src/{n}" for n in DATA] + ["pyproject.toml"]
+    s = sdist(tmp_path / "s.tar.gz", names, PYPROJECT + settings)
+    w = wheel(tmp_path / "w.whl", DATA)
+    assert check_dist.check(s, w, DATA) == [
+        "sdist pyproject.toml has uv settings ([tool.uv])"
+    ]
+
+
+def test_other_tool_settings_in_the_sdist_pass(tmp_path: Path) -> None:
+    names = [f"src/{n}" for n in DATA] + ["pyproject.toml"]
+    s = sdist(
+        tmp_path / "s.tar.gz", names, PYPROJECT + b"[tool.ruff]\nline-length = 88\n"
+    )
+    assert check_dist.check(s, wheel(tmp_path / "w.whl", DATA), DATA) == []
+
+
 def test_a_missing_template_is_found(tmp_path: Path) -> None:
     s = sdist(tmp_path / "s.tar.gz", ["src/collective/lancedb/configure.zcml"])
     w = wheel(tmp_path / "w.whl", ["collective/lancedb/configure.zcml"])
@@ -93,6 +124,7 @@ def test_a_missing_template_is_found(tmp_path: Path) -> None:
         ".local/notes.md",
         ".series/6.0/x",
         ".tools/bin/uv",
+        "dev/uv.lock",
         "scripts/check_forbidden.py",
         ".github/release-checklist.md",
     ],

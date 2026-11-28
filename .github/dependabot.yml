@@ -7,11 +7,11 @@ updates:
     cooldown:
       default-days: 10
 
-  # Only uv.lock (Plone 6.2) is watched; the other series have no lock file
-  # and are re-resolved by the weekly CI run. A Dependabot pull request is
-  # accepted when `make lock-check` and the rest of CI pass.
+  # Only dev/uv.lock (Plone 6.2) is watched; the other series have no lock
+  # file and are re-resolved by the weekly CI run. A Dependabot pull request
+  # is accepted when `make lock-check` and the rest of CI pass.
   - package-ecosystem: uv
-    directory: /
+    directory: /dev
     schedule:
       interval: weekly
     cooldown:

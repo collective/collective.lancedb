@@ -7,13 +7,16 @@
 - each .po file has its .mo next to it in both, with the translations
   the .po gives now (built with the same compiler, python-gettext);
 - nothing of the development tree is (tests, probes, benchmarks, raw
-  measurements, local notes, series environments, pinned tools);
+  measurements, local notes, the development project, series
+  environments, pinned tools);
+- the sdist's pyproject.toml has no uv settings: the Plone constraints of
+  development live in dev/pyproject.toml;
 - the wheel's metadata names the license, its file, the Python versions
   and the ``vector`` extra.
 
 It prints the sha256 of both files, to compare with the files uploaded.
 Exit status 1 when a check fails. It reads the archives only; nothing is
-extracted. ``make dist`` runs it with the python-gettext of uv.lock.
+extracted. ``make dist`` runs it with the python-gettext of dev/uv.lock.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import io
 import subprocess
 import sys
 import tarfile
+import tomllib
 import zipfile
 from collections.abc import Iterable
 from email.parser import HeaderParser
@@ -41,6 +45,7 @@ EXCLUDED = (
     "docs/",
     "scripts/",
     "news/",
+    "dev/",
     ".local/",
     ".series/",
     ".tools/",
@@ -139,6 +144,19 @@ def sdist_names(path: Path) -> list[str]:
         ]
 
 
+def sdist_pyproject_problems(path: Path) -> list[str]:
+    """The sdist's pyproject.toml must not carry uv settings."""
+    with tarfile.open(path) as archive:
+        for member in archive.getmembers():
+            if member.name.split("/", 1)[-1:] == ["pyproject.toml"]:
+                handle = archive.extractfile(member)
+                assert handle is not None
+                project = tomllib.loads(handle.read().decode("utf-8"))
+                if "uv" in project.get("tool", {}):
+                    return ["sdist pyproject.toml has uv settings ([tool.uv])"]
+    return []
+
+
 def wheel_names(path: Path) -> list[str]:
     with zipfile.ZipFile(path) as archive:
         return archive.namelist()
@@ -190,6 +208,7 @@ def check(
     problems.extend(f"wheel lacks {n}" for n in missing(data, in_wheel, ""))
     problems.extend(f"sdist ships {n}" for n in excluded(in_sdist))
     problems.extend(f"wheel ships {n}" for n in excluded(in_wheel))
+    problems.extend(sdist_pyproject_problems(sdist))
     problems.extend(metadata_problems(wheel_metadata(wheel)))
     problems.extend(translation_problems(sdist, wheel, translations or {}))
     return problems

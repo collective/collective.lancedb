@@ -1,0 +1,44 @@
+"""The Plone constraints of development and CI live in the development
+project (dev/), not in the package's pyproject.toml, which goes into the
+sdist."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load(path: Path) -> dict:
+    return tomllib.loads(path.read_text())
+
+
+def test_the_package_carries_no_uv_settings() -> None:
+    # Neither the constraints nor any other uv setting: uv would read them
+    # from here only when this file is a workspace root, which it is not.
+    assert "uv" not in load(ROOT / "pyproject.toml").get("tool", {})
+
+
+def test_the_development_project_is_a_workspace_of_the_package() -> None:
+    project = load(ROOT / "dev" / "pyproject.toml")
+    # Virtual: it is no package, it only holds the settings and the lock.
+    assert "project" not in project
+    assert project["tool"]["uv"]["workspace"]["members"] == [".."]
+
+
+def test_the_development_project_holds_the_plone_constraints() -> None:
+    uv = load(ROOT / "dev" / "pyproject.toml")["tool"]["uv"]
+    pinned = {item.split("==")[0] for item in uv["constraint-dependencies"]}
+    assert {"Products.CMFPlone", "Zope", "plone.api"} <= pinned
+    # mxdev writes the block only into a project marked as managed by uv.
+    assert uv["managed"] is True
+    assert uv["exclude-newer"] == "10 days"
+
+
+def test_the_lock_is_the_development_projects() -> None:
+    lock = load(ROOT / "dev" / "uv.lock")
+    assert lock["manifest"]["members"] == ["collective-lancedb"]
+    [package] = [p for p in lock["package"] if p["name"] == "collective-lancedb"]
+    assert package["source"] == {"editable": "../"}
+    assert not (ROOT / "uv.lock").exists()

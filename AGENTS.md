@@ -33,8 +33,8 @@ All commands go through `make`; run `make help` for the list.
 | `make lint` | Check formatting and lint, without rewriting files |
 | `make format` | Format the code (rewrites files) |
 | `make typecheck` | Run mypy |
-| `make lock` | Re-create `uv.lock` from the Plone constraints |
-| `make lock-check` | Check that `uv.lock` matches `pyproject.toml` |
+| `make lock` | Re-create `dev/uv.lock` from the Plone constraints |
+| `make lock-check` | Check that `dev/uv.lock` matches the project files |
 | `make cooldown-check` | Check that the 10-day rule comes from this repository alone |
 | `make ci` | lint, lock-check, typecheck and test for one combination |
 | `make dist` | Build the sdist and wheel of a clean checkout into `dist/` and check them |
@@ -51,7 +51,7 @@ Python version of the combination.
 
 | Plone | Python | Notes |
 |---|---|---|
-| 6.2 | 3.13 | Locked in `uv.lock`; all tests, extra `[vector]` |
+| 6.2 | 3.13 | Locked in `dev/uv.lock`; all tests, extra `[vector]` |
 | 6.2 | 3.14 | Same lock and tests (`PYTHON_VERSION=3.14`); Python 3.14 is supported with Plone 6.2 only |
 | 6.1 | 3.12 | Resolved afresh in `.series/<version>/` |
 | 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
@@ -65,8 +65,15 @@ checks that the CI jobs list the same combinations.
 
 ## Dependencies
 
-- uv in project mode, with one lock file (`uv.lock`, Plone 6.2). Do not use
-  `uv pip`.
+- uv in project mode, with one lock file (`dev/uv.lock`, Plone 6.2). Do not
+  use `uv pip`.
+- The development project is `dev/pyproject.toml`: a uv workspace whose
+  only member is this package. It holds the uv settings and the Plone
+  constraints that mxdev writes (`dev/mx.ini`), so that the package's own
+  `pyproject.toml`, which goes into the sdist, carries none of them. The
+  `Makefile` runs uv with `--project dev`; the environment is `.venv` at the
+  repository root. Run uv through `make`: a uv command run at the root
+  without `--project dev` resolves without the Plone constraints.
 - People change locked versions with `make lock` only. Dependabot pull
   requests are the other way in; accept them when `make lock-check` and the
   rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; a CI run
@@ -75,7 +82,7 @@ checks that the CI jobs list the same combinations.
 - `lancedb` and `pylance` are upgraded together, by hand, from the list of
   verified pairs.
 - Releases younger than 10 days are not used (`exclude-newer = "10 days"` in
-  `pyproject.toml`). Do not rely on a personal uv configuration for this.
+  `dev/pyproject.toml`). Do not rely on a personal uv configuration for this.
 - The CI image is pinned by digest in the `Makefile` (`CI_IMAGE`) and in
   `.github/workflows/ci.yml`; a test checks that both match. Dependabot does
   not update it: look up the new digest of `buildpack-deps:trixie`, change

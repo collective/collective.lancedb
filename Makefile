@@ -56,10 +56,14 @@ ifeq ($(PYTHON_VERSION),)
 $(error Plone $(PLONE_SERIES) is not a supported series)
 endif
 
-# The locked series uses the repository project and uv.lock. The other
-# series get a generated project in .series/<PLONE_VERSION>/ that installs
-# this package from the repository (editable path dependency) and is
-# resolved against that series' constraints; see series/.
+# The locked series uses the development project in dev/ and its lock,
+# dev/uv.lock: a uv workspace whose member is this package, with the Plone
+# constraints in dev/pyproject.toml, so that the package's own
+# pyproject.toml carries none (see dev/pyproject.toml). Its environment is
+# .venv at the repository root. The other series get a generated project in
+# .series/<PLONE_VERSION>/ that installs this package from the repository
+# (editable path dependency) and is resolved against that series'
+# constraints; see series/.
 ifeq ($(PLONE_SERIES),$(LOCKED_SERIES))
 SERIES_DIR :=
 VENV := .venv
@@ -94,17 +98,17 @@ tools: $(UV) ## Download the pinned uv into .tools/
 .PHONY: sync
 ifeq ($(SERIES_DIR),)
 sync: tools ## Create or update the environment (PLONE_SERIES or PLONE_VERSION selects the combination)
-	@$(UV) sync --locked --python $(PYTHON_VERSION) $(SYNC_EXTRAS)
+	@UV_PROJECT_ENVIRONMENT="$(CURDIR)/$(VENV)" $(UV) sync --project dev --locked --python $(PYTHON_VERSION) $(SYNC_EXTRAS)
 else
 # Generated files are overwritten and the lock is re-resolved with
 # --upgrade, so an earlier run in the same directory does not carry over.
 sync: tools
 	@mkdir -p $(SERIES_DIR)
 	@# Hashes of the repository's own project files, compared at the end.
-	@sha256sum pyproject.toml uv.lock > $(SERIES_DIR)/root-files.sha256
-	@# exclude-newer and required-version are copied from the repository's pyproject.toml.
-	@exclude_newer="$$(sed -n 's/^exclude-newer = "\(.*\)"$$/\1/p' pyproject.toml)"; \
-	required_version="$$(sed -n 's/^required-version = "\(.*\)"$$/\1/p' pyproject.toml)"; \
+	@sha256sum pyproject.toml dev/pyproject.toml dev/uv.lock > $(SERIES_DIR)/root-files.sha256
+	@# exclude-newer and required-version are copied from dev/pyproject.toml.
+	@exclude_newer="$$(sed -n 's/^exclude-newer = "\(.*\)"$$/\1/p' dev/pyproject.toml)"; \
+	required_version="$$(sed -n 's/^required-version = "\(.*\)"$$/\1/p' dev/pyproject.toml)"; \
 	test -n "$$exclude_newer" && test -n "$$required_version"; \
 	sed -e "s/@EXCLUDE_NEWER@/$$exclude_newer/" -e "s/@REQUIRED_VERSION@/$$required_version/" \
 		series/pyproject.toml.in > $(SERIES_DIR)/pyproject.toml
@@ -117,7 +121,7 @@ sync: tools
 	@cd $(SERIES_DIR) && ../../$(UV) sync --locked --python $(PYTHON_VERSION)
 	@cp $(SERIES_DIR)/uv.lock $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock
 	@# The series setup must not touch the repository's own project files.
-	@sha256sum --check --quiet $(SERIES_DIR)/root-files.sha256 || { echo "the series setup changed pyproject.toml or uv.lock" >&2; exit 1; }
+	@sha256sum --check --quiet $(SERIES_DIR)/root-files.sha256 || { echo "the series setup changed pyproject.toml, dev/pyproject.toml or dev/uv.lock" >&2; exit 1; }
 endif
 
 .PHONY: install
@@ -126,15 +130,15 @@ install: sync ## Same as sync (no Zope instance is created)
 # --- Dependencies -------------------------------------------------------------
 
 .PHONY: lock
-lock: tools ## Re-create uv.lock from the Plone constraints (the only manual way to change versions)
-	@echo "-c https://dist.plone.org/release/$(PLONE_VERSION)/constraints.txt" > requirements.txt
-	@$(UV) tool run --from "mxdev[uv]==$(MXDEV_VERSION)" mxdev -c mx.ini
-	@$(UV) lock
+lock: tools ## Re-create dev/uv.lock from the Plone constraints (the only manual way to change versions)
+	@echo "-c https://dist.plone.org/release/$(PLONE_VERSION)/constraints.txt" > dev/requirements.txt
+	@cd dev && ../$(UV) tool run --from "mxdev[uv]==$(MXDEV_VERSION)" mxdev -c mx.ini
+	@$(UV) lock --project dev
 
 .PHONY: lock-check
 ifeq ($(SERIES_DIR),)
-lock-check: tools ## Fail if uv.lock does not match pyproject.toml (other series: resolve afresh)
-	@$(UV) lock --check
+lock-check: tools ## Fail if dev/uv.lock does not match the project files (other series: resolve afresh)
+	@$(UV) lock --check --project dev
 else
 lock-check: sync
 	@echo "resolved $(PLONE_VERSION): $(SERIES_DIR)/resolved-$(PLONE_VERSION).lock"
@@ -195,7 +199,7 @@ check-forbidden: ## Check for content that must not be published (WORDS=<file> [
 # --- Distribution -------------------------------------------------------------
 
 TWINE_VERSION := 6.1.0
-# The compiler of the translations, as zope.i18n uses it (uv.lock's version).
+# The compiler of the translations, as zope.i18n uses it (dev/uv.lock's version).
 PYTHON_GETTEXT_VERSION := 5.0
 GETTEXT_RUN = $(UV) run --quiet --isolated --no-project --with python-gettext==$(PYTHON_GETTEXT_VERSION) python
 
@@ -221,13 +225,13 @@ ci: lint lock-check typecheck test ## Run the checks of one combination (CI also
 # an empty environment (env -i) and empty personal and system config
 # directories; only PATH, the cache and data directories and the series
 # selection are passed. UV_NO_CONFIG is not used: it would also skip this
-# project's own settings. The expected span is derived from pyproject.toml.
+# project's own settings. The expected span is derived from dev/pyproject.toml.
 COOLDOWN_DIR := .series/cooldown-check
 
 .PHONY: cooldown-check
 cooldown-check: tools ## Check the 10-day rule with personal and system uv settings shut out
 	@test ! -e /etc/uv/uv.toml || { echo "/etc/uv/uv.toml exists: run this in the CI image (make ci-container)" >&2; exit 1; }
-	@mkdir -p $(COOLDOWN_DIR)/home $(COOLDOWN_DIR)/config $(COOLDOWN_DIR)/system-config $(COOLDOWN_DIR)/root
+	@mkdir -p $(COOLDOWN_DIR)/home $(COOLDOWN_DIR)/config $(COOLDOWN_DIR)/system-config $(COOLDOWN_DIR)/root/dev
 	@env -i PATH="$$PATH" \
 		HOME="$(CURDIR)/$(COOLDOWN_DIR)/home" \
 		XDG_CONFIG_HOME="$(CURDIR)/$(COOLDOWN_DIR)/config" \
@@ -240,13 +244,14 @@ cooldown-check: tools ## Check the 10-day rule with personal and system uv setti
 .PHONY: cooldown-check-isolated
 cooldown-check-isolated:
 	@if env | grep -q '^UV_'; then echo "UV_ variables are set" >&2; exit 1; fi
-	@days="$$(sed -n 's/^exclude-newer = "\([0-9]*\) days"$$/\1/p' pyproject.toml)"; \
+	@days="$$(sed -n 's/^exclude-newer = "\([0-9]*\) days"$$/\1/p' dev/pyproject.toml)"; \
 	test -n "$$days"; \
 	expected="exclude-newer-span = \"P$${days}D\""; \
 	cp pyproject.toml README.md LICENSE $(COOLDOWN_DIR)/root/; \
+	cp dev/pyproject.toml $(COOLDOWN_DIR)/root/dev/; \
 	cp -R src $(COOLDOWN_DIR)/root/; \
-	(cd $(COOLDOWN_DIR)/root && ../../../$(UV) lock --upgrade --quiet --python $(PYTHON_VERSION)); \
-	grep -qxF "$$expected" $(COOLDOWN_DIR)/root/uv.lock || { echo "root project: fresh lock lacks $$expected" >&2; exit 1; }; \
+	(cd $(COOLDOWN_DIR)/root && ../../../$(UV) lock --project dev --upgrade --quiet --python $(PYTHON_VERSION)); \
+	grep -qxF "$$expected" $(COOLDOWN_DIR)/root/dev/uv.lock || { echo "root project: fresh lock lacks $$expected" >&2; exit 1; }; \
 	echo "root project: fresh lock has $$expected"; \
 	$(MAKE) --no-print-directory lock-check; \
 	if [ -n "$(SERIES_DIR)" ]; then \
@@ -310,5 +315,5 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
-	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt
+	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info dev/requirements.txt dev/constraints-mxdev.txt dev/requirements-mxdev.txt
 	@find src -name '*.mo' -path '*/LC_MESSAGES/*' -delete

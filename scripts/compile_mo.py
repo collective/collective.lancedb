@@ -2,7 +2,7 @@
 
     python scripts/compile_mo.py
 
-Run by ``make dist`` with the python-gettext of uv.lock (the compiler
+Run by ``make dist`` with the python-gettext of dev/uv.lock (the compiler
 zope.i18n uses), so that a released wheel carries its translations and
 needs no environment variable to have them compiled at start-up. The .mo
 files are not tracked: the .po files are the source.

@@ -85,7 +85,8 @@ Agents run the checks above, `towncrier build` on the release branch,
 `uv publish`, `gh release create`, creating or pushing a tag, pushing a
 branch, uploading to TestPyPI. No credentials are kept where agents run.
 
-1. On a branch `release/<version>`: set the version, run
+1. On a branch `release/<version>`: set the version in `pyproject.toml`
+   and run `make lock` (`dev/uv.lock` records it), run
    `towncrier build --yes --version <version>`, adjust README and docs,
    commit. Run the checks of sections 1 and 2 that do not need the tag.
 2. A maintainer pushes the branch and merges the pull request.

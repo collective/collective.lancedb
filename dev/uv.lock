@@ -17,6 +17,9 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P10D"
 
 [manifest]
+members = [
+    "collective-lancedb",
+]
 constraints = [
     { name = "accesscontrol", specifier = "==7.4" },
     { name = "accessible-pygments", specifier = "==0.0.5" },
@@ -887,7 +890,7 @@ wheels = [
 [[package]]
 name = "collective-lancedb"
 version = "1.0.0b3"
-source = { editable = "." }
+source = { editable = "../" }
 dependencies = [
     { name = "lancedb" },
     { name = "plone-api" },
