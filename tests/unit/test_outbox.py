@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import body_unsettled
 from ZODB.utils import z64
 
 from collective.lancedb.generation import tid_to_generation
@@ -182,32 +183,10 @@ def test_pending_key_time_is_created_at_and_never_changes(conn: Any) -> None:
     assert list(box(conn).pending.keys()) == [(2, NOW, job_id)]
 
 
-@pytest.mark.parametrize(
-    ("jobs", "unsettled"),
-    [
-        (["upsert"], True),
-        (["retry-upsert"], True),
-        (["dead-upsert"], True),
-        (["dead-delete"], True),
-        (["security_update"], False),
-        (["dead-security_update"], False),
-        ([], False),
-    ],
-)
-def test_body_unsettled_table(conn: Any, jobs: list[str], unsettled: bool) -> None:
-    for job in jobs:
-        kind = job.split("-")[-1]
-        box(conn).add("u1", kind, now=NOW)  # type: ignore[arg-type]
-        commit(conn)
-        if job.startswith(("retry", "dead")):
-            (work,) = box(conn).claim(10, now=NOW)
-            attempts = 1 if job.startswith("dead") else 5
-            box(conn).retry(work, now=NOW, error="OSError", max_attempts=attempts)
-            commit(conn)
-    assert (box(conn).body_unsettled(["u1"]) == {"u1"}) is unsettled
-
-
-def test_security_update_after_dead_upsert_is_claimed_as_upsert(conn: Any) -> None:
+def test_security_update_after_dead_upsert_stays_an_acl_update(conn: Any) -> None:
+    # The row of a failed body write holds an older version than the
+    # document's: no search uses it, so the ACL change need not carry the
+    # body.
     box(conn).add("u1", "upsert", now=NOW)
     commit(conn)
     (work,) = box(conn).claim(10, now=NOW)
@@ -216,7 +195,7 @@ def test_security_update_after_dead_upsert_is_claimed_as_upsert(conn: Any) -> No
     box(conn).add("u1", "security_update", now=NOW + 1)
     commit(conn)
     (later,) = box(conn).claim(10, now=NOW + 1)
-    assert later.kind == "upsert"
+    assert later.kind == "security_update"
 
 
 def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
@@ -231,51 +210,9 @@ def test_dead_upsert_cleared_by_successful_upsert(conn: Any) -> None:
     box(conn).complete(again)
     commit(conn)
     outbox = box(conn)
-    assert outbox.body_unsettled(["u1"]) == frozenset()
+    assert body_unsettled(outbox, ["u1"]) == frozenset()
     assert len(outbox.dead) == len(outbox.dead_by_uid) == 0
     assert outbox.jobs[work.job_ids[0]]["state"] == "done"
-
-
-@pytest.mark.parametrize(
-    ("unsettled", "untrusted", "takeover", "kind"),
-    [
-        (False, False, False, "security_update"),
-        (True, False, False, "upsert"),
-        (False, True, False, "upsert"),
-        (False, False, True, "upsert"),
-    ],
-)
-def test_settle_kind_table(
-    unsettled: bool, untrusted: bool, takeover: bool, kind: str
-) -> None:
-    from collective.lancedb.indexing.outbox import settle_kind
-
-    assert (
-        settle_kind(
-            "security_update",
-            body_unsettled=unsettled,
-            rows_untrusted=untrusted,
-            after_takeover=takeover,
-        )
-        == kind
-    )
-    assert (
-        settle_kind(
-            "delete", body_unsettled=True, rows_untrusted=True, after_takeover=True
-        )
-        == "delete"
-    )
-
-
-def test_rows_untrusted_only_for_restart_builds(conn: Any) -> None:
-    from persistent.mapping import PersistentMapping
-
-    outbox = box(conn)
-    assert not outbox.rows_untrusted()
-    outbox.build = PersistentMapping({"restart": False})
-    assert not outbox.rows_untrusted()
-    outbox.build = PersistentMapping({"restart": True})
-    assert outbox.rows_untrusted()
 
 
 def test_retry_backs_off_and_dies_after_max_attempts(conn: Any) -> None:
@@ -386,29 +323,6 @@ def test_flush_moves_at_most_flush_max(conn: Any) -> None:
     assert not outbox.build_retries_pending()
 
 
-def test_body_unsettled_cost_is_per_uid(conn: Any) -> None:
-    outbox = box(conn)
-    for number in range(1000):
-        outbox.add(f"u{number:04d}", "upsert", now=NOW + number)
-    outbox.add("u0500", "security_update", now=NOW + 2000)
-    commit(conn)
-    jobs = outbox.jobs
-    read: list[str] = []
-
-    class Counting:
-        def get(self, key: str, default: Any = None) -> Any:
-            read.append(key)
-            return jobs.get(key, default)
-
-    outbox.jobs = Counting()
-    try:
-        assert outbox.body_unsettled(["u0500", "missing"]) == frozenset({"u0500"})
-    finally:
-        outbox.jobs = jobs
-    # Only the records of the uids asked about, not the 1,000 others.
-    assert len(read) == 2
-
-
 def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     outbox = box(conn)
     outbox.add("u1", "upsert", now=NOW)
@@ -421,112 +335,4 @@ def test_requeue_dead_moves_out_of_dead_by_uid(conn: Any) -> None:
     # Right away, in the same transaction: no dead record is left for u1.
     assert "u1" not in outbox.dead_by_uid
     assert len(outbox.dead) == 0
-    assert outbox.body_unsettled(["u1"]) == frozenset({"u1"})  # a new job waits
-
-
-# -- rows distrusted after a rollback (spec 08-F2) ----------------------------
-
-
-def test_distrusted_rows_are_untrusted_and_acl_changes_become_upserts(
-    conn: Any,
-) -> None:
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW)
-    assert outbox.rows_untrusted()
-    outbox.add("u1", "security_update", now=NOW)
-    commit(conn)
-    (work,) = box(conn).claim(10, now=NOW + 1)
-    # The row may hold older text: the change is written with the text.
-    assert work.kind == "upsert"
-
-
-def test_whole_build_started_after_the_distrust_ends_it(conn: Any) -> None:
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW)
-    assert outbox.request_build(now=NOW + 1)
-    assert outbox.rows_untrusted()
-    outbox.finish_build()
-    assert not outbox.rows_untrusted()
-
-
-def test_failed_build_keeps_the_rows_distrusted(conn: Any) -> None:
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW)
-    outbox.request_build(now=NOW + 1)
-    outbox.fail_build("BackendWriteError")
-    assert outbox.rows_untrusted()
-    # Started again and ended: trusted again.
-    outbox.request_build(now=NOW + 2)
-    outbox.finish_build()
-    assert not outbox.rows_untrusted()
-
-
-def test_build_started_before_the_distrust_does_not_end_it(conn: Any) -> None:
-    outbox = box(conn)
-    outbox.request_build(now=NOW)
-    outbox.distrust_rows(now=NOW + 1)
-    outbox.finish_build()
-    assert outbox.rows_untrusted()
-
-
-def test_outbox_made_before_the_distrust_existed_trusts_its_rows(conn: Any) -> None:
-    outbox = box(conn)
-    # An outbox stored by an earlier version has no such attribute.
-    outbox.__dict__.pop("rows_distrusted_at", None)
-    assert not outbox.rows_untrusted()
-
-
-def test_build_asked_after_the_distrust_ends_it_whatever_the_clocks(
-    conn: Any,
-) -> None:
-    # The build is asked on a host whose clock is behind the rollback's.
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW + 60_000_000)
-    outbox.request_build(now=NOW)
-    outbox.finish_build()
-    assert not outbox.rows_untrusted()
-
-
-def test_build_asked_before_the_distrust_does_not_end_it_whatever_the_clocks(
-    conn: Any,
-) -> None:
-    # The build was asked on a host whose clock is ahead of the rollback's:
-    # its start time is later, but it began before the rows were distrusted.
-    outbox = box(conn)
-    outbox.request_build(now=NOW + 60_000_000)
-    outbox.distrust_rows(now=NOW)
-    outbox.finish_build()
-    assert outbox.rows_untrusted()
-
-
-def test_stopped_build_from_before_the_distrust_does_not_end_it(conn: Any) -> None:
-    # (b) A record made before the distrust, stopped by an error, with a
-    # later start time: ending it does not trust the rows.
-    outbox = box(conn)
-    outbox.request_build(now=NOW + 60_000_000)
-    outbox.fail_build("BackendWriteError")
-    outbox.distrust_rows(now=NOW)
-    outbox.finish_build()
-    assert outbox.rows_untrusted()
-
-
-def test_build_asked_before_a_second_distrust_does_not_end_it(conn: Any) -> None:
-    # (c) The rows were distrusted again after the build was asked for: it
-    # saw the first mark, not the current one.
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW)
-    outbox.request_build(now=NOW + 1)
-    outbox.distrust_rows(now=NOW + 2)
-    outbox.finish_build()
-    assert outbox.rows_untrusted()
-
-
-def test_second_distrust_at_the_same_time_is_still_told_apart(conn: Any) -> None:
-    # Two rollbacks with the same time value (two hosts' clocks): the
-    # build asked between them must not end the second one.
-    outbox = box(conn)
-    outbox.distrust_rows(now=NOW)
-    outbox.request_build(now=NOW + 1)
-    outbox.distrust_rows(now=NOW)
-    outbox.finish_build()
-    assert outbox.rows_untrusted()
+    assert body_unsettled(outbox, ["u1"]) == frozenset({"u1"})  # a new job waits

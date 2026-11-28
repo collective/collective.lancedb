@@ -51,6 +51,48 @@ def test_local_links_resolve(page: Path) -> None:
         assert (page.parent / target.split("#")[0]).exists(), target
 
 
+def test_readme_links_work_on_pypi() -> None:
+    """PyPI shows the README without the repository: its links are
+    absolute, and those into the repository name files that exist."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    blob = project["project"]["urls"]["Source"] + "/blob/main/"
+    links = LINK.findall((ROOT / "README.md").read_text(encoding="utf-8"))
+    assert links
+    for target in links:
+        assert "://" in target, target
+        if target.startswith(blob):
+            assert (ROOT / target[len(blob) :].split("#")[0]).exists(), target
+
+
+#: Where the project lives.
+REPOSITORY = "https://github.com/collective/collective.lancedb"
+
+
+def test_project_urls_point_to_the_repository() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    urls = project["project"]["urls"]
+    assert urls["Source"] == REPOSITORY
+    for name, url in urls.items():
+        assert url == REPOSITORY or url.startswith(REPOSITORY + "/"), name
+    issues = project["tool"]["towncrier"]["issue_format"]
+    assert REPOSITORY + "/issues/" in issues
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for target in LINK.findall(readme):
+        if "github.com" in target:
+            assert target.startswith(REPOSITORY + "/"), target
+
+
+def test_readme_installs_the_release_of_this_version() -> None:
+    """The version the README installs is the one being released: the
+    project's version without a development suffix."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    release = re.sub(r"\.dev\d+$", "", project["project"]["version"])
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    pinned = re.findall(r"collective\.lancedb(?:\[\w+\])?==([\w.]+)", readme)
+    assert pinned
+    assert set(pinned) == {release}
+
+
 def documented_reasons() -> set[str]:
     return table_names(DOCS / "reasons.md")
 
@@ -136,3 +178,54 @@ def test_actions_table_matches_the_offered_actions() -> None:
     assert rows
     documented = {title: confirm == "yes" for title, confirm in rows}
     assert documented == {a.title: a.confirm for a in ACTIONS.values()}
+
+
+def release_version() -> str:
+    """The version being released: a development version names the
+    release it comes before."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    return re.sub(r"\.dev\d+$", "", project["project"]["version"])
+
+
+def user_pages() -> list[Path]:
+    """The pages a site's people read; the measurements are records."""
+    return [page for page in pages() if "compat" not in page.parts]
+
+
+@pytest.mark.parametrize("page", user_pages(), ids=lambda p: p.name)
+def test_pages_name_only_the_release_version(page: Path) -> None:
+    """A version of the package that was never published must not be
+    named, and the install commands name the version being released."""
+    text = page.read_text(encoding="utf-8")
+    named = re.findall(r"\b\d+\.\d+\.\d+(?:a|b|rc)\d+(?:\.dev\d+)?\b", text)
+    assert set(named) <= {release_version()}, named
+    for line in re.findall(r"^pip install .*collective\.lancedb.*$", text, re.M):
+        assert re.search(
+            rf"collective\.lancedb(\[\w+\])?\"?=={release_version()}\b", line
+        ), line
+
+
+@pytest.mark.parametrize("page", user_pages(), ids=lambda p: p.name)
+def test_pages_speak_of_beta_releases(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
+    assert not re.search(r"\balpha (release|version)", text, re.I)
+
+
+INDEX_SECTIONS = [
+    "Getting started",
+    "Configuration and use",
+    "Maintenance",
+    "Measurements",
+]
+
+
+def test_docs_index_puts_measurements_apart() -> None:
+    text = (DOCS / "index.md").read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)
+    assert headings == INDEX_SECTIONS
+    for section in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
+        title = section.splitlines()[0]
+        for target in LINK.findall(section):
+            if "://" in target or target.startswith("#"):
+                continue
+            assert (target.startswith("compat/")) == (title == "Measurements"), target

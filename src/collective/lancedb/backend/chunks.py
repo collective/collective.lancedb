@@ -30,7 +30,15 @@ CHUNK_KEY = ["uid", "chunk_index"]
 #: What a filter update reads of the rows it may change: never the vector.
 CHUNK_STATE_COLUMNS = ["uid", "chunk_index", "generation"]
 #: What a search returns of a row, beside its distance.
-CHUNK_HIT_COLUMNS = ["uid", "generation", "chunk_index", "source_start", "source_end"]
+CHUNK_HIT_COLUMNS = [
+    "uid",
+    "generation",
+    "chunk_index",
+    "source_start",
+    "source_end",
+    "body_version",
+    "body_contract",
+]
 #: What is read of the documents rows to decide a chunk write.
 DOCUMENT_STATE_COLUMNS = ["uid", "site_id", "generation", "is_deleted", "indexed_at"]
 
@@ -75,6 +83,13 @@ def chunk_row(site_id: str, row: ChunkRow) -> Row:
         "allowed_roles_and_users": list(row.filters.allowed_roles_and_users),
         "effective": row.filters.effective,
         "expires": row.filters.expires,
+        "body_version": row.body_version,
+        "body_contract": row.body_contract,
+        "chunk_total": row.chunk_total,
+        # A table without the column drops it (``CHUNK_KEY_FIELD``).
+        "embedding_key": row.embedding_key,
+        "created": row.created,
+        "modified": row.modified,
     }
 
 
@@ -85,10 +100,11 @@ def plan_chunk_sets(
 ) -> ChunkPlan:
     """Decide what replacing these chunk sets writes.
 
-    ``documents`` holds the current documents rows of the sets' uids. A set
-    older than its document row is not written (the body changed after it
-    was embedded; the old chunks stay until the new body is embedded). A
-    document without a row, or with a tombstone, loses its chunks.
+    ``documents`` holds the current documents rows of the sets' uids, which
+    are what counts. A set of another generation than its document row is
+    not written (the body changed after it was embedded; the chunks stay
+    as they are until the body that is there is embedded). A document
+    without a row, or with a tombstone, loses its chunks.
     """
     rows: list[Row] = []
     replaced: list[str] = []
@@ -107,7 +123,10 @@ def plan_chunk_sets(
         if document is None or document["is_deleted"]:
             missing.append(item.uid)
             replaced.append(item.uid)
-        elif str(document["generation"]) > item.generation:
+        elif str(document["generation"]) != item.generation:
+            # The set is not made of the row that is there: of an older one
+            # (the document was written since) or of a newer one (the table
+            # was taken back to older rows).
             stale.append(item.uid)
         else:
             replaced.append(item.uid)
@@ -196,6 +215,8 @@ def vector_page(
                 distance=float(distance),
                 source_start=int(row["source_start"]),
                 source_end=int(row["source_end"]),
+                body_version=_optional_int(row.get("body_version")),
+                body_contract=_optional_int(row.get("body_contract")),
             )
             for distance, row in scored
         ),
@@ -205,3 +226,7 @@ def vector_page(
         hits=tuple(hits[offset : offset + limit]),
         exhausted=len(hits) <= offset + limit,
     )
+
+
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(value)  # type: ignore[call-overload]

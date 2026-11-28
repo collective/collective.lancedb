@@ -15,6 +15,7 @@ import transaction
 from DateTime import DateTime
 from plone.app.testing import SITE_OWNER_NAME
 from plone.app.testing import login
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.predicate import ANY_TIME
@@ -70,7 +71,7 @@ def texts(backend: FakeBackend, portal: Any, *uids: str) -> dict[str, Any]:
     predicate = Predicate(
         site_id=site_id_of(portal), acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
     )
-    found: dict[str, Any] = backend.fetch_texts(table, predicate)
+    found: dict[str, Any] = backend.fetch_texts(table, predicate, current=ANY_ROW)
     return found
 
 
@@ -330,7 +331,7 @@ def test_requests_reach_the_worker_through_the_site(
     assert worker.status().last_duplicate_scan is not None
 
 
-# -- after_commit, drop_unused and the saved settings (spec 02 15, spec 08) ----
+# -- after_commit, drop_unused and the saved settings ----
 
 
 def plone_session(functional: Any, portal: Any) -> Any:
@@ -481,7 +482,7 @@ def test_saved_settings_reach_the_worker(functional: Any, portal: Any) -> None:
     assert (settings.optimize_rows, settings.retention_seconds) == (250, 1200)
 
 
-# -- the mark that a table exists (spec 02 3.6, spec 06a) ---------------------
+# -- the mark that a table exists ---------------------
 
 
 @contextmanager

@@ -9,6 +9,8 @@ from urllib.parse import quote
 import pytest
 import transaction
 from DateTime import DateTime
+from tests.versions import TEST_VERSION
+from tests.versions import stamped
 
 from collective.lancedb.backend.errors import BackendReadError
 from collective.lancedb.backend.errors import BackendUnavailable
@@ -16,6 +18,7 @@ from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
 from collective.lancedb.declare import HEADER
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.snippet.markup import highlight_html
 from collective.lancedb.store import StoreMisconfigured
 from collective.lancedb.text.fulltext import INCOMPLETE
@@ -122,6 +125,9 @@ def test_expired_document(site: Site) -> None:
     doc.setExpirationDate(DateTime() - 1)
     doc.reindexObject()
     transaction.commit()
+    # The reindex gave a new body version: the row is written again.
+    site.write_row("pub2")
+    transaction.commit()
     site.match("pub2")
     assert ids(get(site, "q=kumquat")) == []
     assert ids(get(site, "q=kumquat", anonymous=False)) == ["pub2"]
@@ -207,6 +213,125 @@ def test_unknown_or_control_argument_gives_400(site: Site, extra: str) -> None:
     assert body(browser)["error"]["reason"] == "invalid_request"
 
 
+def test_400_names_the_refused_arguments_not_their_values(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&foo=valueone&bar=valuetwo")
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert (error["type"], error["reason"]) == ("BadRequest", "invalid_request")
+    assert browser.headers["Cache-Control"] == "no-store"
+    message = error["message"]
+    assert "bar, foo" in message
+    assert "valueone" not in json.dumps(body(browser))
+    assert "valuetwo" not in json.dumps(body(browser))
+    assert "use q" not in message
+
+
+def test_400_for_searchabletext_says_use_q(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&SearchableText=valueone")
+    assert status(browser) == 400
+    message = body(browser)["error"]["message"]
+    assert "SearchableText" in message
+    assert "use q" in message
+    assert "valueone" not in json.dumps(body(browser))
+
+
+def test_400_names_at_most_ten_short_names(site: Site) -> None:
+    site.match("pub2")
+    names = [f"{chr(97 + n)}{'x' * 80}" for n in range(12)]
+    browser = get(site, "q=kumquat&" + "&".join(f"{name}=1" for name in names))
+    assert status(browser) == 400
+    message = body(browser)["error"]["message"]
+    listed, left_out = message.split(": ", 1)[1].removesuffix(".").split(" and ")
+    shown = listed.split(", ")
+    # Ten names, each cut with a mark, and how many were left out.
+    assert len(shown) == 10
+    assert left_out == "2 more"
+    assert all(len(name) == 53 and name.endswith("...") for name in shown)
+    assert "x" * 50 not in message
+
+
+def test_use_q_is_said_also_when_searchabletext_is_left_out(site: Site) -> None:
+    site.match("pub2")
+    # Upper case sorts first: SearchableText comes eleventh.
+    names = [f"A{n:02d}" for n in range(10)] + ["SearchableText"]
+    browser = get(site, "q=kumquat&" + "&".join(f"{name}=1" for name in names))
+    message = body(browser)["error"]["message"]
+    assert "SearchableText" not in message.split(": ", 1)[1].split(" and ")[0]
+    assert "use q" in message
+
+
+def test_400_with_odd_names_is_still_json(site: Site) -> None:
+    from urllib.parse import quote
+
+    site.match("pub2")
+    odd = 'a"b<c>\nd'
+    browser = get(site, f"q=kumquat&{quote(odd)}=valueone")
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert odd in error["message"]
+    assert error["reason"] == "invalid_request"
+    assert "valueone" not in json.dumps(body(browser))
+
+
+INVALID = "The search request has an argument that is not accepted"
+
+
+@pytest.mark.parametrize(
+    ("query", "reason"),
+    [
+        ("q=", "q is required"),
+        ("q=kumquat&b_size=valueone", "b_size must be an integer"),
+        ("q=kumquat&b_start=valueone", "b_start must be an integer"),
+        ("q=kumquat&b_size=0", "b_size must be an integer from 1 to 100"),
+        ("q=kumquat&b_start=-1", "b_start must be an integer from 0 to 1000"),
+        ("q=kumquat&mode=valueone", "unknown mode"),
+        ("q=kumquat&path=valueone", "path must start with /"),
+        ("q=kumquat&path.depth=valueone", "path.depth must be an integer"),
+        ("q=kumquat&q=valueone", "q takes one value"),
+        (
+            "q=kumquat&portal_type.query:record=valueone",
+            "filter 'portal_type' takes a string or a list of strings",
+        ),
+        ("q=%21%21%21", "the search text has no word"),
+        (
+            "q=kumquat&effective.query=valueone",
+            "effective.query must be an ISO 8601 date",
+        ),
+        (
+            "q=kumquat&effective.query=0900-01-01",
+            "effective.query is outside the dates that are indexed",
+        ),
+        ("q=kumquat&effective.range=min", "effective.range needs effective.query"),
+        (
+            "q=kumquat&effective.query=2026-01-01&effective.range=valueone",
+            "effective.range takes min, max or min:max",
+        ),
+        (
+            "q=kumquat&effective.query:list=2026-01-01&effective.query:list="
+            "2026-01-02&effective.query:list=2026-01-03",
+            "effective.query takes one or two dates",
+        ),
+    ],
+)
+def test_400_says_why_without_the_value(site: Site, query: str, reason: str) -> None:
+    site.match("pub2")
+    browser = get(site, query)
+    assert status(browser) == 400
+    error = body(browser)["error"]
+    assert (error["type"], error["reason"]) == ("BadRequest", "invalid_request")
+    assert error["message"] == f"{INVALID}: {reason}."
+    assert "valueone" not in json.dumps(body(browser))
+    assert browser.headers["Cache-Control"] == "no-store"
+
+
+def test_accepted_arguments_are_not_refused(site: Site) -> None:
+    site.match("pub2")
+    browser = get(site, "q=kumquat&portal_type=Document&b_size=5&snippet=0")
+    assert status(browser) == 200
+
+
 @pytest.mark.parametrize(
     "query", ["portal_type.not=Folder", "path.query=/plone", "b_size=abc", "q="]
 )
@@ -288,6 +413,10 @@ def test_vector_mode_deeper_than_100_gives_400(
     browser = get(site, f"q=kumquat&mode=vector&{query}")
     assert status(browser) == 400
     assert body(browser)["error"]["reason"] == "invalid_request"
+    assert body(browser)["error"]["message"] == (
+        f"{INVALID}: vector and hybrid search return the first 100 results "
+        "only: b_start + b_size must not exceed 100."
+    )
 
 
 @pytest.mark.parametrize(
@@ -296,7 +425,6 @@ def test_vector_mode_deeper_than_100_gives_400(
         ("chunks_not_built", 503),
         ("model_mismatch", 503),
         ("embedding_unavailable", 503),
-        ("query_too_long", 503),
         ("unsupported_syntax", 400),
     ],
 )
@@ -388,7 +516,10 @@ def test_xss_text_stays_plain(site: Site) -> None:
         None,
         '<script>alert("x")</script> kumquat',
         FilterColumns(site.acl_of("pub2"), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
+    record = stamped(site.portal, record)
     site.backend.apply(
         site.table, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
     )

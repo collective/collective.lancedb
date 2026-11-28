@@ -1,4 +1,4 @@
-"""Vector search from the worker to the REST answer (spec 09-F3).
+"""Vector search from the worker to the REST answer.
 
 A real site, the real LanceDB, the real worker and the real ranking, with
 a fake embedding model: the worker alone takes the site from absent to
@@ -30,7 +30,6 @@ from collective.lancedb.maintenance.status import collect_status
 from collective.lancedb.maintenance.status import plain
 from collective.lancedb.search.service import SearchRequest
 from collective.lancedb.search.service import SearchService
-from collective.lancedb.search.service import SearchUnavailable
 from collective.lancedb.vector import service
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.state import ensure_record
@@ -38,6 +37,7 @@ from collective.lancedb.vector.state import state_of
 
 pytestmark = [
     pytest.mark.plone,
+    pytest.mark.lancedb,
     pytest.mark.filterwarnings(
         "ignore:Use method is_structural_folder:DeprecationWarning"
     ),
@@ -215,20 +215,21 @@ def test_building_without_threads_keeps_its_place(flow: Flow) -> None:
     assert flow.embedded() == INDEXED
 
 
-def test_too_long_query_changes_no_state(flow: Flow) -> None:
-    """T3: the status and the worker's status are the same before and after
-    a query that is too long, and the next edit is embedded as usual."""
+def test_long_query_changes_no_state(flow: Flow) -> None:
+    """T3: a query with more tokens than the model takes is answered, the
+    status and the worker's status are the same before and after it, and
+    the next edit is embedded as usual."""
     until_ready(flow)
     flow.tick()  # settle the last round
     before = plain(collect_status(flow.portal).values["vector"])
     worker_before = plain(flow.world.worker.status())
-    words = " ".join(f"word{number}" for number in range(80))
+    words = "harbor " + " ".join(f"word{number}" for number in range(80))
     code, found = flow.rest(words, "hybrid")
-    assert (code, found["error"]["reason"]) == (503, "query_too_long")
-    # The same refusal in a transaction that is committed: nothing kept.
-    with pytest.raises(SearchUnavailable) as raised:
-        SearchService(flow.portal).search(SearchRequest(text=words, mode="vector"))
-    assert raised.value.reason == "query_too_long"
+    assert code == 200, found
+    assert flow.ids(found)
+    # The same search in a transaction that is committed: nothing kept.
+    answer = SearchService(flow.portal).search(SearchRequest(text=words, mode="vector"))
+    assert answer.items
     transaction.commit()
     assert plain(collect_status(flow.portal).values["vector"]) == before
     assert plain(flow.world.worker.status()) == worker_before
@@ -247,7 +248,7 @@ def test_too_long_query_changes_no_state(flow: Flow) -> None:
 
 
 def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
-    """R1: right after a document's permissions are taken away, before the
+    """Right after a document's permissions are taken away, before the
     worker has updated its vectors (they still carry Anonymous), anonymous
     users do not find it in either vector mode: the catalog's final check
     drops it. Nor after the worker has updated them."""
@@ -293,17 +294,27 @@ def test_document_taken_from_anonymous_users_is_never_shown(flow: Flow) -> None:
         assert "doc07" not in flow.ids(found)
 
 
-def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> None:
-    """08-F2: comparing the vectors with the rows taken back says nothing
-    about the rows' text; the snippets stay hidden until a whole build."""
+def test_document_deleted_after_a_switch_leaves_no_chunks_after_the_build(
+    flow: Flow,
+) -> None:
+    """A document deleted after a switch comes back with the older table
+    on a rollback, and the comparison of the vectors embeds it again. The
+    whole build afterwards deletes its row (it is not in the catalog), and
+    the deletion reaches its chunks as any deletion does."""
+    from collective.lancedb.backend.schema import chunks_table_name
     from collective.lancedb.indexing.outbox import get_outbox
     from collective.lancedb.indexing.state import ensure_writer_state
     from collective.lancedb.maintenance import actions
     from collective.lancedb.maintenance import manifest
     from collective.lancedb.maintenance import rebuild
+    from collective.lancedb.site import site_id_of
+    from plone import api
 
     until_ready(flow)
     portal = flow.portal
+    backend = flow.world.backend
+    site_id = site_id_of(portal)
+    chunks = chunks_table_name(site_id)
     old = manifest.active_table(portal)
     rebuild.start(portal, now=1.0)
     transaction.commit()
@@ -311,26 +322,34 @@ def test_vector_check_after_a_rollback_does_not_trust_the_rows(flow: Flow) -> No
         flow.tick()
         if manifest.active_table(portal) != old:
             break
-    assert manifest.active_table(portal) != old
+    gone = portal["doc07"].UID()
+    kept = portal["doc03"].UID()
+    api.content.delete(obj=portal["doc07"])
+    transaction.commit()
     for _ in range(10):
         flow.tick()
-    rebuild.rollback(
-        portal, flow.world.backend, ensure_writer_state(portal), now=time.time()
-    )
+    rebuild.rollback(portal, backend, ensure_writer_state(portal), now=time.time())
     transaction.commit()
-    flow.tick()
-    assert flow.state().state == "building"  # the vectors are checked again
-    assert until_ready(flow)[-1] == "ready"
-    assert get_outbox(portal).rows_untrusted()
-    code, found = flow.rest("doc03 harbor", "keyword")
-    assert code == 200
-    assert found["items"]
-    assert all(item["snippet"] is None for item in found["items"])
-    # A whole build ends it.
+    until_ready(flow)  # the vectors compared with the rows taken back
+
+    def live() -> set[str]:
+        table = manifest.active_table(portal)
+        backend.refresh(table)
+        return {uid for uid, _ in backend.row_keys(table, site_id)}
+
+    assert gone in live()  # back, with its text
+
     actions.run(portal, "reindex_all", now=time.time())
     transaction.commit()
     for _ in range(80):
         flow.tick()
         if get_outbox(portal).build_progress() is None:
             break
-    assert not get_outbox(portal).rows_untrusted()
+    for _ in range(20):
+        flow.tick()
+    assert gone not in live()
+    backend.refresh(chunks)
+    assert backend.chunk_generations(chunks, [gone]) == {}
+    # The documents the catalog has keep their rows and chunks.
+    assert kept in live()
+    assert kept in backend.chunk_generations(chunks, [kept])

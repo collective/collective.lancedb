@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import shared
 from collective.lancedb.backend.errors import BackendDisabled
@@ -28,6 +29,7 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -47,6 +49,8 @@ def records(prefix: str, count: int, generation: int = 1) -> tuple[DocumentRecor
             None,
             "B",
             FilterColumns(("a",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
         for n in range(count)
     )
@@ -356,7 +360,7 @@ with use_settings(settings):
         record = DocumentRecord(
             "/sites/My-Site", "c1", "0" * 15 + "1", "T", None, "B",
             FilterColumns(("a",), None, None),
-        )
+            body_version=1, body_contract=1)
         batch = WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
         backend.apply(table, batch)
         os.write(writer, json.dumps({"rows": backend.count_rows(table)}).encode())

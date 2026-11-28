@@ -1,4 +1,4 @@
-"""The vector item of the status page (spec 09 9.2)."""
+"""The vector item of the status page."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ VECTOR_WARNINGS = {
     "vectorize_failed",
     "vector_missed",
     "vector_backlog_stalled",
-    "vector_reembedding",
+    "vector_index_due",
 }
 
 
@@ -191,6 +191,7 @@ def test_counts_and_flags_of_the_record(site: Any, host: dict[str, Any]) -> None
     assert shown["pending"] == 2
     assert shown["failed"] == 1
     assert shown["cursor"] is True
+    assert shown["scanning"] is True
     assert shown["missed"] is True
     assert shown["contract_check"] is None
     assert {"vectorize_failed", "vector_missed"} <= vector_warnings(collector)
@@ -255,16 +256,211 @@ def test_search_reason_never_loads_the_model(
     assert seen and all(not kwargs.get("load") for kwargs in seen)
 
 
-def test_distrusted_record_says_every_document_is_embedded_again(
+@pytest.mark.usefixtures("site_search_counts")
+@pytest.mark.parametrize("installed", [True, False])
+def test_counts_of_the_search_pages_ranking_are_shown(
+    site: Any, host: dict[str, Any], installed: bool
+) -> None:
+    from collective.lancedb.vector import service
+
+    ensure_record(site)
+    host["installed"] = installed
+    collector = collect(site)
+    shown = collector.values["vector"]
+    # Before any search: nothing counted, and the items can be read.
+    assert shown["site_search_answered"] == 0
+    assert shown["site_search_fallbacks"] == {}
+    assert not any("site_search" in key for key in collector.unreadable)
+    service.count_site_search(None)
+    service.count_site_search("vector_not_installed")
+    service.count_site_search("vector_not_installed")
+    shown = collect(site).values["vector"]
+    assert shown["site_search_answered"] == 1
+    assert shown["site_search_fallbacks"] == {"vector_not_installed": 2}
+    assert not any("site_search" in w for w in collect(site).warnings)
+
+
+@pytest.fixture
+def no_cache_uses() -> Any:
+    from collective.lancedb.vector.cache import forget_cache_uses
+
+    forget_cache_uses()
+    yield
+    forget_cache_uses()
+
+
+@pytest.mark.usefixtures("no_cache_uses")
+def test_the_cache_is_shown_once_the_writer_looked_for_it(
     site: Any, host: dict[str, Any]
 ) -> None:
+    from collective.lancedb import config
+    from collective.lancedb.vector.cache import cache_use
+
+    ensure_record(site)
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.shared import use_backend
+
+    writer = replace(config.current_settings(), role=config.Role.WRITER)
+    with config.use_settings(writer), use_backend(FakeBackend()):
+        shown = collect(site).values["vector"]["cache"]
+        # The worker has not looked yet.
+        assert shown["state"] is None
+        from collective.lancedb.backend.shared import peek_backend
+
+        backend = peek_backend()
+        assert backend is not None
+        use = cache_use(backend, spec_of(DEFAULT_MODEL))
+        use.state, use.rows, use.used = "active", 7, 3
+        shown = collect(site).values["vector"]["cache"]
+    assert (shown["state"], shown["rows"], shown["used"]) == ("active", 7, 3)
+    # A path is never shown.
+    assert not any("/" in str(value) for value in shown.values())
+
+
+@pytest.mark.usefixtures("no_cache_uses")
+@pytest.mark.parametrize("role", ["reader", "none"])
+def test_a_process_that_does_not_embed_ignores_the_cache(
+    site: Any, host: dict[str, Any], role: str
+) -> None:
+    from collective.lancedb import config
+
+    ensure_record(site)
+    settings = replace(config.current_settings(), role=config.Role(role))
+    with config.use_settings(settings):
+        shown = collect(site).values["vector"]["cache"]
+    assert shown["state"] == "ignored"
+
+
+# -- the approximate index of the vectors ---------------------------------------------
+
+
+@pytest.fixture
+def chunks(monkeypatch: pytest.MonkeyPatch, site: Any) -> Any:
+    """A fake backend with the site's chunks table of three rows; the
+    threshold of the index is two rows."""
+    from collective.lancedb.backend import shared
+    from collective.lancedb.backend import vector_index
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.backend.schema import chunks_table_name
+    from collective.lancedb.backend.schema import documents_table_name
+    from collective.lancedb.site import site_id_of
+
+    backend = FakeBackend()
+    table = chunks_table_name(site_id_of(site))
+    backend.ensure_table(documents_table_name(site_id_of(site)))
+    backend.ensure_chunks_table(table, 2)
+    # Only counted here.
+    backend._tables[table].rows.extend({"uid": "u", "chunk_index": n} for n in range(3))
+    monkeypatch.setattr(shared, "get_backend", lambda root: backend)
+    monkeypatch.setattr(vector_index, "MIN_ROWS", 2)
+    site._p_jar = type("Jar", (), {"root": lambda self: {}})()
+    return backend, table
+
+
+def ready_record(site: Any) -> Any:
+    record = ensure_record(site)
+    record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
+    record.finish_building()
+    return record
+
+
+def test_an_index_is_due_on_a_ready_table_of_enough_rows(
+    site: Any, host: dict[str, Any], chunks: Any
+) -> None:
+    backend, table = chunks
+    ready_record(site)
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert (shown["chunks"], shown["index"], shown["index_due"]) == (3, None, True)
+    assert "vector_index_due" in collector.warnings
+    # Made: shown as the table reports it, and no longer due.
+    backend.build_vector_index(table)
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["index_due"] is False
+    assert "vector_index_due" not in collector.warnings
+    assert shown["index"] == {
+        "index_type": "IvfSq",
+        "distance": "cosine",
+        "segments": 1,
+        "indexed_rows": 3,
+        "unindexed_rows": 0,
+    }
+
+
+def test_an_index_being_made_is_marked_and_not_warned_about(
+    site: Any, host: dict[str, Any], chunks: Any
+) -> None:
+    record = ready_record(site)
+    assert collect(site).values["vector"]["index_building_since"] is None
+    record.mark_index_building(42.0)
+    collector = collect(site)
+    shown = collector.values["vector"]
+    assert shown["index_building_since"] == 42.0
+    # Still due (no index yet), but the action is under way.
+    assert shown["index_due"] is True
+    assert "vector_index_due" not in collector.warnings
+    record.clear_index_building()
+    collector = collect(site)
+    assert collector.values["vector"]["index_building_since"] is None
+    assert "vector_index_due" in collector.warnings
+
+
+def test_no_index_is_due_while_the_vectors_are_built(
+    site: Any, host: dict[str, Any], chunks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend import vector_index
+
     record = ensure_record(site)
     record.start_building(contract_of(spec_of(DEFAULT_MODEL)), epoch=None)
     collector = collect(site)
-    assert collector.values["vector"]["distrusted"] is False
-    assert "vector_reembedding" not in collector.warnings
-    record.distrust()
+    assert collector.values["vector"]["index_due"] is False
+    assert "vector_index_due" not in collector.warnings
+    record.finish_building()
+    monkeypatch.setattr(vector_index, "MIN_ROWS", 4)
+    assert collect(site).values["vector"]["index_due"] is False
+
+
+def test_an_unreadable_index_is_said_and_the_count_still_shown(
+    site: Any, host: dict[str, Any], chunks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.vector_index import VectorIndexUnreadable
+
+    backend, _ = chunks
+    ready_record(site)
+
+    def unreadable(table: Any) -> Any:
+        raise VectorIndexUnreadable("no list")
+
+    monkeypatch.setattr(backend, "vector_index_state", unreadable)
     collector = collect(site)
-    assert collector.values["vector"]["distrusted"] is True
-    # Shown whatever the setting: it is what the record says.
-    assert "vector_reembedding" in collector.warnings
+    assert collector.unreadable == ["vector.index"]
+    assert collector.values["vector"]["chunks"] == 3
+    assert collector.values["vector"]["index_due"] is False
+
+
+def test_documents_cut_now_are_counted_without_their_uids(
+    site: Any, host: dict[str, Any]
+) -> None:
+    record = ready_record(site)
+    record.embedded("uid-secret-cut", truncated=True, body_version=1)
+    record.embedded("uid-secret-whole", truncated=False, body_version=1)
+    collector = collect(site)
+    assert collector.values["vector"]["truncated_docs"] == 1
+    assert "uid-secret" not in json.dumps(status.plain(collector.values))
+
+
+def test_an_old_record_shows_the_count_as_not_known(
+    site: Any, host: dict[str, Any]
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    from collective.lancedb.vector.state import KEY
+    from collective.lancedb.vector.state import TRUNCATED
+
+    ready_record(site)
+    stored = IAnnotations(site)[KEY]
+    del stored[TRUNCATED]
+    # The running total of the version before: not the number cut now.
+    stored["truncated_docs"] = 5
+    assert collect(site).values["vector"]["truncated_docs"] is None

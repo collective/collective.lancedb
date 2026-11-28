@@ -88,6 +88,26 @@ def test_rebuild_cursor_is_not_shown(site: Any) -> None:
         "failed_reason": None,
     }
     assert "a-secret-uid" not in repr(collector.values)
+    # No rebuild ended yet.
+    assert collector.values["rebuild_last"] is None
+
+
+def test_the_last_rebuild_outcome_is_shown_beside_a_cleared_record(
+    site: Any,
+) -> None:
+    from collective.lancedb.maintenance import rebuild
+
+    rebuild._note_last(site, rebuild.SWITCHED, seq=2, now=7.0)
+    collector = status._Collector(site, 9.0)
+    status._manifest_items(collector)
+    # The record is cleared by the switch: rebuild stays null.
+    assert collector.values["rebuild"] is None
+    assert collector.values["rebuild_last"] == {
+        "outcome": "switched",
+        "at": 7.0,
+        "seq": 2,
+        "reason": "",
+    }
 
 
 # -- the note shown while writing is paused ----------------------------------
@@ -107,20 +127,3 @@ def test_no_held_note_when_writing(value: object) -> None:
     from collective.lancedb.maintenance.status import held_note
 
     assert held_note(value) == ""
-
-
-def test_distrusted_rows_ask_for_a_whole_build(site: Any) -> None:
-    """08-F2: after a rollback the page asks the administrator to index
-    every document again, until a whole build has ended."""
-    from collective.lancedb.indexing.outbox import ensure_outbox
-
-    outbox = ensure_outbox(site)
-    collector = status._Collector(site, 0.0)
-    status._zodb_items(collector)
-    assert "rows_distrusted" not in collector.warnings
-    assert collector.values["outbox"]["rows_distrusted"] is False
-    outbox.distrust_rows(now=1)
-    collector = status._Collector(site, 0.0)
-    status._zodb_items(collector)
-    assert "rows_distrusted" in collector.warnings
-    assert collector.values["outbox"]["rows_distrusted"] is True

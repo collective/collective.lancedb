@@ -1,4 +1,4 @@
-"""A stand-in for ``collective.lancedb.vector.vectorize`` (spec 09 6.3).
+"""A stand-in for ``collective.lancedb.vector.vectorize``.
 
 The worker's side of vector search calls these functions of that module:
 ``after_apply``, ``mark_missed``, ``tick``, ``preload_if_enabled`` and
@@ -28,6 +28,8 @@ class StandIn:
         self.applied: list[tuple[Any, Any, Any]] = []
         self.ticks: list[dict[str, Any]] = []
         self.preloads: list[Any] = []
+        #: ``reader`` of each preload: a reader loads without downloading.
+        self.preload_readers: list[bool] = []
         self.report = NOTHING
         self.rebuilds: list[Any] = []
         self.apply_error: BaseException | None = None
@@ -37,6 +39,13 @@ class StandIn:
         self.missed_batches: list[tuple[Any, Any]] = []
         self.rebuild_answer: tuple[bool, str] = (True, "scheduled")
         self.on_tick: Any = None
+        self.rescans: list[Any] = []
+        self.index_builds: list[Any] = []
+        self.index_answer = "created"
+        #: ("mark", site) and ("clear", site), in order.
+        self.index_marks: list[tuple[str, Any]] = []
+        #: When a list, the calls of the steps are appended in order.
+        self.order: list[str] | None = None
 
     def after_apply(self, site: Any, backend: Any, batch: Any, result: Any) -> Any:
         self.applied.append((site, batch, result))
@@ -56,14 +65,42 @@ class StandIn:
 
     def tick(self, site: Any, backend: Any, **kwargs: Any) -> VectorizeReport:
         self.ticks.append({"site": site, **kwargs})
+        if self.order is not None:
+            self.order.append("tick")
         if self.on_tick is not None:
             self.on_tick(site, backend, **kwargs)
         return self.report
 
-    def preload_if_enabled(self, db: Any) -> int:
+    def preload_if_enabled(self, db: Any, *, reader: bool = False) -> int:
         self.preloads.append(db)
+        self.preload_readers.append(reader)
         return 0
+
+    def request_rescan(self, site: Any) -> bool:
+        self.rescans.append(site)
+        return True
+
+    def build_vector_index(
+        self, site: Any, backend: Any, *, lease_ok: Any, keepalive: Any
+    ) -> str:
+        self.index_builds.append(site)
+        if self.order is not None:
+            self.order.append("build_vector_index")
+        # As the real module: the rebuild asked for first holds it back.
+        return "skipped_rebuilding" if self.rebuilds else self.index_answer
+
+    def mark_index_building(self, site: Any, *, now: float) -> None:
+        self.index_marks.append(("mark", site))
+        if self.order is not None:
+            self.order.append("mark_index_building")
+
+    def clear_index_building(self, site: Any) -> None:
+        self.index_marks.append(("clear", site))
+        if self.order is not None:
+            self.order.append("clear_index_building")
 
     def request_rebuild(self, site: Any) -> tuple[bool, str]:
         self.rebuilds.append(site)
+        if self.order is not None:
+            self.order.append("request_rebuild")
         return self.rebuild_answer

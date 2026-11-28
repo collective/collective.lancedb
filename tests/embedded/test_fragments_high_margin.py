@@ -1,4 +1,4 @@
-"""When the status page warns about fragments (spec 08 8.1), on LanceDB.
+"""When the status page warns about fragments, on LanceDB.
 
 Maintenance joins the small fragments only: a table built with one large
 batch keeps that fragment, and a few single writes leave [large, small]
@@ -110,7 +110,7 @@ def test_the_default_trigger_warns_only_after_a_missed_maintenance() -> None:
 def test_a_large_table_keeps_many_fragments_after_working_maintenance(
     backend: EmbeddedBackend,
 ) -> None:
-    """The contrast Codex asked for (08-F3): a table with many large
+    """The contrast an outside review asked for: a table with many large
     fragments keeps them after a maintenance that works. Fixed at twice
     optimize_writes, the threshold would warn about it."""
     writes = WRITES

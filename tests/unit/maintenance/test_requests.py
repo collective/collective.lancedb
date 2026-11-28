@@ -105,6 +105,28 @@ def test_waiting_request_comes_before_the_last_result() -> None:
             "Last: done (2026-11-18 12:00:00 UTC).",
         ),
         (
+            "vector_rebuild",
+            True,
+            requests.SCHEDULED,
+            "Last: received; the vectors are built when vector.state is ready and"
+            " vector.pending is 0 (look at vector.failed too)"
+            " (2026-11-18 12:00:00 UTC).",
+        ),
+        (
+            "vector_rebuild",
+            True,
+            requests.DONE,
+            "Last: the chunks table was emptied; the vectors are built when"
+            " vector.state is ready and vector.pending is 0 (look at"
+            " vector.failed too) (2026-11-18 12:00:00 UTC).",
+        ),
+        (
+            "vector_rebuild",
+            False,
+            "embedding_unavailable",
+            "Last: failed, embedding_unavailable (2026-11-18 12:00:00 UTC).",
+        ),
+        (
             "drop_unused",
             False,
             requests.INTERRUPTED,
@@ -136,8 +158,13 @@ def test_describe_last_result_in_words(
     from collective.lancedb.maintenance import actions
 
     shown = {"pending": {}, "results": {action: _result(action, ok, detail)}}
-    outcome_in = actions.ACTIONS[action].outcome_in
-    assert requests.describe(action, shown, outcome_in=outcome_in) == expected
+    found = actions.ACTIONS[action]
+    assert (
+        requests.describe(
+            action, shown, outcome_in=found.outcome_in, words=found.result_words
+        )
+        == expected
+    )
 
 
 def test_scheduled_without_outcome_items_says_received_only() -> None:

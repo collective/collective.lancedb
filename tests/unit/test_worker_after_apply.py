@@ -1,4 +1,4 @@
-"""The worker's ``after_apply`` hook (spec 02 section 15, Phase 4).
+"""The worker's ``after_apply`` hook.
 
 The hook runs in the tick's transaction right after a successful
 ``apply``, before the work is completed. Its own failures do not stop the
@@ -144,8 +144,8 @@ def test_failure_of_after_apply_failed_aborts_the_tick(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Nothing took over what the batch owed: the work is not completed,
-    # and the next tick writes it again and calls the hook again (spec 02
-    # r1.36 15 (c)). Seen in last_error and the log.
+    # and the next tick writes it again and calls the hook again.
+    # Seen in last_error and the log.
     from tests.unit.test_worker import Session
 
     def broken(session: Any, backend: Any, batch: Any, result: Any) -> None:

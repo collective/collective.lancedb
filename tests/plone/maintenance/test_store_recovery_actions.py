@@ -1,4 +1,4 @@
-"""The status page's actions that bind the store again (spec 02 7.1 (5)),
+"""The status page's actions that bind the store again,
 through a real HTTP POST: the request aborts, begins and commits on its
 own, under the publisher.
 

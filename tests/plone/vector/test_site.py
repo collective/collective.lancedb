@@ -375,13 +375,33 @@ def test_preload_asks_only_for_sites_that_can_embed(site: Site) -> None:
     assert site.model.preloads == 1
 
 
+def test_a_reader_preloads_only_for_a_hybrid_search_page_without_download(
+    site: Site,
+) -> None:
+    site.setting("vector_enabled", True)
+    # The search page is keyword: a reader holds no model for it.
+    assert vectorize.preload_site(site.portal, reader=True) is False
+    assert site.asked == []
+    # A writer loads it all the same: it embeds the documents.
+    assert vectorize.preload_site(site.portal) is True
+    assert site.asked == [(DEFAULT_MODEL, True)]
+    site.setting("site_search_mode", "hybrid")
+    assert vectorize.preload_site(site.portal, reader=True) is True
+    assert site.asked[-1] == (DEFAULT_MODEL, False)
+    site.setting("vector_enabled", False)
+    assert vectorize.preload_site(site.portal, reader=True) is False
+
+
 def test_preload_if_enabled_goes_through_the_sites(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str] = []
 
-    def preload(portal: Any) -> bool:
+    readers: list[bool] = []
+
+    def preload(portal: Any, *, reader: bool = False) -> bool:
         seen.append(site_id_of(portal))
+        readers.append(reader)
         return True
 
     monkeypatch.setattr(vectorize, "preload_site", preload)
@@ -389,7 +409,9 @@ def test_preload_if_enabled_goes_through_the_sites(
     # In a connection of its own, as the worker's thread calls it.
     assert vectorize.preload_if_enabled(db) == 1
     assert seen == [site.site_id]
-    monkeypatch.setattr(vectorize, "preload_site", lambda portal: False)
+    assert vectorize.preload_if_enabled(db, reader=True) == 1
+    assert readers == [False, True]
+    monkeypatch.setattr(vectorize, "preload_site", lambda portal, **kw: False)
     assert vectorize.preload_if_enabled(db) == 0
 
 
@@ -418,9 +440,10 @@ def test_mark_missed_starts_a_rescan_with_the_next_tick(site: Site) -> None:
     assert [site.backend.refresh(table) for table in tables] == versions
     report = site.tick()
     assert report.state_changed
-    # The error alone does not say which bodies were written: no chunk is
-    # taken as up to date, every document is embedded again.
-    assert (report.done, report.skipped) == (2, 0)
+    # The error alone does not say which bodies were written: the chunks
+    # are compared with the documents, and the one whose row changed is
+    # embedded again; the other is up to date.
+    assert (report.done, report.skipped) == (1, 1)
     assert "the newer body" in site.model.calls[-1][1]
     assert not state.missed
     assert state.state == "ready"

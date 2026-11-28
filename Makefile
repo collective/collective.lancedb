@@ -21,9 +21,9 @@ PYTHON_6.1 := 3.12
 PYTHON_6.0 := 3.11
 LOCKED_SERIES := 6.2
 # Every combination that CI runs and that is claimed as supported, as
-# <series>/<python>. The first Python of a series is its default above;
-# Python 3.14 is supported with Plone 6.2 only. A test checks that the CI
-# matrix lists exactly these.
+# <series>/<python> (6.1 and 6.0 when CI is started by hand). The first
+# Python of a series is its default above; Python 3.14 is supported with
+# Plone 6.2 only. A test checks that the CI jobs list exactly these.
 SUPPORTED_COMBINATIONS := 6.2/3.13 6.2/3.14 6.1/3.12 6.0/3.11
 
 # Select with PLONE_SERIES=6.1, or with an explicit PLONE_VERSION=6.1.5.
@@ -166,9 +166,14 @@ typecheck: sync ## Run mypy
 	@$(BIN)/mypy
 
 .PHONY: test
-test: sync ## Run all tests
+# Tests marked isolated leave much native memory behind (a large vector
+# index is trained): they run in a pytest process of their own, so that
+# the memory of one process stays that of the other tests. The second run
+# fails when it collects nothing (exit status 5).
+test: sync ## Run all tests (those marked isolated in a process of their own)
 	@$(BIN)/python scripts/check_env.py $(PLONE_VERSION) $(CHECK_ENV_REQUIRE)
-	@$(BIN)/pytest
+	@$(BIN)/pytest -m 'not isolated'
+	@$(BIN)/pytest -m isolated
 
 .PHONY: test-fast
 test-fast: sync ## Run all tests except the slow ones (for local work; make ci runs all)
@@ -190,13 +195,17 @@ check-forbidden: ## Check for content that must not be published (WORDS=<file> [
 # --- Distribution -------------------------------------------------------------
 
 TWINE_VERSION := 6.1.0
+# The compiler of the translations, as zope.i18n uses it (uv.lock's version).
+PYTHON_GETTEXT_VERSION := 5.0
+GETTEXT_RUN = $(UV) run --quiet --isolated --no-project --with python-gettext==$(PYTHON_GETTEXT_VERSION) python
 
 .PHONY: dist
 dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and check them
 	@test -z "$$(git status --porcelain)" || { echo "the tree has changes: build from a clean checkout" >&2; exit 2; }
 	@test ! -e dist || { echo "dist/ exists: run make clean first" >&2; exit 2; }
+	@$(GETTEXT_RUN) scripts/compile_mo.py
 	@$(UV) build --quiet --sdist --wheel --out-dir dist .
-	@python3 scripts/check_dist.py dist/*.tar.gz dist/*.whl
+	@$(GETTEXT_RUN) scripts/check_dist.py dist/*.tar.gz dist/*.whl
 	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
 
 .PHONY: smoke-wheel
@@ -302,3 +311,4 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 .PHONY: clean
 clean: ## Remove environments, build output and caches
 	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info requirements.txt constraints-mxdev.txt requirements-mxdev.txt
+	@find src -name '*.mo' -path '*/LC_MESSAGES/*' -delete

@@ -53,7 +53,12 @@ RESTRICTED: dict[str, set[str]] = {
         # The worker's session saves the caller's security manager, runs as
         # the system user and restores it; it builds no search tokens.
         "collective.lancedb.indexing.plone",
+        # Whether the user may view a document, before its snippet is made.
+        "collective.lancedb.security.view",
     },
+    # A brain's object without the security checks: resolved in one place,
+    # checked there with the user's security manager, never handed out.
+    "_unrestrictedGetObject": {"collective.lancedb.security.view"},
     # Skipping the publication dates, and Plone's rule for who may, in one
     # place; the date index is queried there too.
     "show_inactive": {"collective.lancedb.security.restricted"},
@@ -75,19 +80,21 @@ RESTRICTED: dict[str, set[str]] = {
     "to_lance": _MAINTENANCE,
     # Searches reach LanceDB through the gate that checks the index's state.
     "open_for_search": {"collective.lancedb.site", "collective.lancedb.catalog.gate"},
-    # The chunks table's read handle (spec 09 11.2): vector search only.
+    # The chunks table's read handle: vector search only.
     "refresh_extra_table": {
         "collective.lancedb.site",
         "collective.lancedb.vector.service",
     },
-    # The process's backend: the worker, the search entrance, and the two
-    # maintenance modules that read the table's state or check a table.
+    # The process's backend: the worker, the search entrance, the two
+    # maintenance modules that read the table's state or check a table, and
+    # the vector cache steps that write while holding the writer lease.
     "get_backend": {
         "collective.lancedb.backend.shared",
         "collective.lancedb.indexing.worker",
         "collective.lancedb.site",
         "collective.lancedb.maintenance.status",
         "collective.lancedb.maintenance.actions",
+        "collective.lancedb.vector.cache_tools",
     },
     # Objects are found by uid in one place, which checks the uid it got.
     "uuidToPhysicalPath": {"collective.lancedb.indexing.plone"},
@@ -100,7 +107,8 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.search.service",
     },
     # The writer's read of whole rows (text included) is for copying a table
-    # in a rebuild and for embedding the bodies; searches read text through
+    # in a rebuild and for embedding the bodies (by the worker, or by the
+    # cache build from a copy of a directory); searches read text through
     # fetch_texts.
     "read_records": {
         "collective.lancedb.backend.interfaces",
@@ -109,12 +117,21 @@ RESTRICTED: dict[str, set[str]] = {
         "collective.lancedb.backend.fake",
         "collective.lancedb.maintenance.rebuild",
         "collective.lancedb.vector.vectorize",
+        "collective.lancedb.vector.cache_tools",
     },
-    # Keeping no old version is only for a table nobody reads yet.
+    # The GPU is for the cache build outside Plone; a site's processes embed
+    # on the CPU.
+    "gpu": {
+        "collective.lancedb.embedding.provider",
+        "collective.lancedb.vector.cache_tools",
+    },
+    # Keeping no old version is only for a table nobody reads yet (a table
+    # being rebuilt, the output of a cache build).
     "allow_zero_retention": {
         "collective.lancedb.backend.records",
         "collective.lancedb.backend.maintenance",
         "collective.lancedb.maintenance.rebuild",
+        "collective.lancedb.vector.cache_tools",
     },
     # The table numbers change in the maintenance package only.
     **{
@@ -156,6 +173,8 @@ IMPORTS: dict[str, set[str]] = {
         "collective.lancedb.backend.readonly",
         "collective.lancedb.backend.maintenance",
         "collective.lancedb.backend.fts",
+        # The kind of the approximate index of the vectors, in one module.
+        "collective.lancedb.backend.vector_index",
     },
     "lance": _MAINTENANCE,
 }
@@ -216,7 +235,7 @@ RESTRICTED["build_table"] = _MAINTENANCE_PACKAGE
 RESTRICTED["previous_table"] = _MAINTENANCE_PACKAGE | {
     # PloneSession.previous_table() returns manifest.previous_table(site);
     # the worker calls it once, to check that a reset never drops the
-    # previous table (spec 02 15). Neither reads, writes or drops it.
+    # previous table. Neither reads, writes or drops it.
     "collective.lancedb.indexing.plone",
     "collective.lancedb.indexing.worker",
 }
@@ -367,7 +386,9 @@ def test_show_inactive_is_used_by_one_function() -> None:
             for name, _ in used_names(function)
         )
     }
-    assert users == {"restricted_search"}
+    # requery passes it to keep the dates of a query the restricted catalog
+    # already prepared, never to skip them.
+    assert users == {"restricted_search", "requery"}
 
 
 def test_the_gate_sees_a_name_in_a_string() -> None:

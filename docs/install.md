@@ -3,23 +3,40 @@
 ## Requirements
 
 - Plone and Python: one of the combinations listed in the
-  [README](../README.md). Only those run in CI.
+  [README](../README.md). Only those run in CI, on Linux; other systems
+  were not tested.
 - lancedb and pylance are installed as dependencies, in a pair that was
   checked together (see [compat/version-spike.md](compat/version-spike.md)).
   Do not upgrade one of them alone.
 - Vector and hybrid search need the extra `[vector]`, on Plone 6.2 only:
   see [vector.md](vector.md).
-- A local directory for the LanceDB tables, on the host of the process that
-  writes (see [zeo.md](zeo.md)). Network file systems and object stores are
-  not supported.
+- A directory for the LanceDB tables: on a local disk of the host of the
+  process that writes, or on a network file system with exactly one writer
+  process (see [zeo.md](zeo.md)). Object stores are not supported.
 
 ## Install the package
 
-This is a pre-release: name the version.
+This is a beta release: name the version. With pip, install it with the
+constraints of your Plone version, as other add-ons:
 
 ```
-pip install collective.lancedb==1.0.0a1
+pip install collective.lancedb==1.0.0b3 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
+
+In a project that installs with mxdev (as made by cookieplone), add
+`collective.lancedb==1.0.0b3` to the dependencies of the backend package
+and install as usual. The add-on's ZCML is loaded by `z3c.autoinclude`:
+no `zcml` line is needed.
+
+lancedb and pylance are not in Plone's constraints; pip takes the versions
+this package allows.
+
+In a container (the Plone backend image, for example), put the LanceDB
+directory on a volume and name it with `COLLECTIVE_LANCEDB_URI`: a
+directory inside the container is lost when the container is made again,
+and the writer then stops with `store_marker_missing` (see
+[zeo.md](zeo.md)). [configuration.md](configuration.md#setting-the-environment-variables)
+shows how to pass the variables.
 
 Restart the Zope processes, then activate **collective.lancedb** in Site
 Setup, Add-ons (or apply the profile `collective.lancedb:default`).
@@ -61,14 +78,23 @@ Watch the progress on the status page, `@@lancedb-status` at the site root
 from `not_built` to `building` and then `ready`, and `outbox.build` shows
 how many objects were processed.
 
-## Upgrades of the profile
+## Check that it works
 
-Before the first public release (1.0.0a1), the profile has no upgrade
-steps: a development site installed with an earlier state of the package
-is reinstalled or has its profile applied again. After the first release,
-every change of the profile raises its version and comes with an upgrade
-step.
+After the first build, on the status page of the writer process:
 
-During the alpha releases, a new version may need the tables to be built
-again. `CHANGES.md` says so when it does, and the status page shows
-`rebuild_needed` or `schema_mismatch`.
+1. `build_state` is `ready`.
+2. `worker` runs and holds the lease (`lease` names this process).
+3. The list of warnings is empty.
+4. `outbox.pending` goes down to 0 after saving a document.
+5. A search for a word of that document, on the search page, finds it.
+
+When a search answers nothing because full-text search is unavailable
+(not because no document matches), the page shows a short notice below
+the content and the response carries the header
+`X-Collective-Lancedb-Unavailable`: [reasons.md](reasons.md) says what
+each reason means. Vector search has its own steps
+([vector.md](vector.md#quick-start)).
+
+## Upgrading
+
+See [Upgrading the add-on](operations.md#upgrading-the-add-on).

@@ -10,6 +10,8 @@ from typing import Any
 import lancedb
 import pyarrow as pa
 import pytest
+from tests.versions import ANY_ROW
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.embedded import is_file_vanished
@@ -25,6 +27,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.rows import document_row
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -42,6 +45,8 @@ def record(uid: str, generation: int, title: str = "T") -> DocumentRecord:
         None,
         "B",
         FilterColumns(("a",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
 
 
@@ -71,7 +76,7 @@ def test_handle_is_refreshed_before_write(backend: EmbeddedBackend, uri: Path) -
     backend.refresh(TABLE)
     assert backend.row_states(TABLE, ["u1"])["u1"].copies == 1
     by_uid = Predicate(site_id=SITE, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",))
-    assert backend.fetch_texts(TABLE, by_uid)["u1"].title == "Newer"
+    assert backend.fetch_texts(TABLE, by_uid, current=ANY_ROW)["u1"].title == "Newer"
 
 
 def test_reads_keep_the_open_version_until_refresh(
@@ -310,4 +315,26 @@ def test_read_records_without_body_selects_no_text_column(tmp_path: Path) -> Non
     whole = backend.read_records(TABLE, SITE, limit=10)
     assert whole[0].title == "T"
     assert any(set(TEXT_COLUMNS) <= set(columns or ()) for columns in selected)
+    backend.close()
+
+
+def test_index_segments_with_an_index_without_statistics_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.schema import documents_table_name
+
+    backend = EmbeddedBackend(tmp_path / "lancedb")
+    table = documents_table_name("/sites/Plone")
+    backend.ensure_table(table)
+    handle = backend._handle(table)
+    real = handle.index_stats
+    lost = handle.list_indices()[1].name
+
+    def stats(name: str) -> Any:
+        return None if name == lost else real(name)
+
+    monkeypatch.setattr(handle, "index_stats", stats)
+    # No partial answer: the other indexes are not given without it.
+    with pytest.raises(BackendReadError):
+        backend.index_segments(table)
     backend.close()

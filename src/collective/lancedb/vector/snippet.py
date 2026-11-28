@@ -21,9 +21,10 @@ def span_snippet(
     """The body from ``start`` to ``end``, at most ``max_chars`` long.
 
     None when the span is not wholly inside the body that was read: the
-    body changed after it was embedded, or the chunk lies behind the
-    length the service reads. Nothing is shown in part, and never text
-    from another place of the body than the chunk's.
+    chunk lies behind the length the service reads. (The chunks a search
+    uses carry the body version of the text that is read, so a span is of
+    that text.) Nothing is shown in part, and never text from another
+    place of the body than the chunk's.
     """
     body = text.body
     if max_chars < 1 or not 0 <= start < end <= len(body):

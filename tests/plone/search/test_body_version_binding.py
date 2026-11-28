@@ -1,4 +1,4 @@
-"""A snippet never shows a text version the reader could not read (07-F1).
+"""A snippet never shows a text version the reader could not read.
 
 The sequence: a private document is indexed with a secret in its text; the
 text is changed and its write fails (dead); a new reader is granted access.
@@ -24,6 +24,8 @@ from plone.app.textfield.value import RichTextValue
 from plone.indexer.decorator import indexer
 from plone.testing.zope import Browser
 from Products.ZCatalog.interfaces import IZCatalog
+from tests.versions import TEST_VERSION
+from tests.versions import body_unsettled
 from zope.component import getGlobalSiteManager
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -40,11 +42,12 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
-from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.plone import PloneSiteSource
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from plone import api
@@ -140,7 +143,11 @@ class World:
             ANY_TIME,
             uids=(self.uid,),
         )
-        found: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
+        transaction.begin()
+        # The rows a search may use for the user: the site's own versions.
+        found: dict[str, Any] = self.backend.fetch_texts(
+            self.table, predicate, current=current_versions(self.portal)
+        )
         return found
 
     def search(self, user: str, text: str = "zebra") -> dict[str, Any]:
@@ -157,7 +164,7 @@ class World:
 
     def unsettled(self) -> frozenset[str]:
         transaction.begin()
-        return get_outbox(self.portal).body_unsettled([self.uid])
+        return body_unsettled(get_outbox(self.portal), [self.uid])
 
     def edit_text(self, html: str) -> None:
         transaction.begin()
@@ -260,6 +267,19 @@ def item_of(world: World, found: dict[str, Any]) -> dict[str, Any] | None:
     return items[0] if items else None
 
 
+def reconcile(world: World) -> None:
+    """Run the worker until a reconciliation pass has gone over the site."""
+    import dataclasses
+
+    worker = world.worker()
+    worker.worker_settings = dataclasses.replace(
+        worker.worker_settings, reconcile_interval=0.0
+    )
+    for _ in range(5):
+        worker.tick()
+    world.drain()
+
+
 def no_secret(world: World, found: dict[str, Any]) -> None:
     assert SECRET not in json.dumps(found)
     item = item_of(world, found)
@@ -302,7 +322,9 @@ def test_read_side_refuses_display_while_body_is_unsettled(world: World) -> None
     )
     world.fetch_calls.clear()
     found = world.search(NEW)
-    assert item_of(world, found), "the document is found through the widened row"
+    # The widened row holds an older body than the current version: no
+    # search uses it, so the document is not found at all.
+    assert item_of(world, found) is None
     no_secret(world, found)
     assert all(world.uid not in (p.uids or ()) for p in world.fetch_calls)
 
@@ -349,7 +371,9 @@ def test_normal_latest_body_has_a_snippet(world: World) -> None:
 def test_previous_reader_gets_no_snippet_while_unsettled(world: World) -> None:
     dead_after_edit(world)
     found = world.search(OLD)
-    assert item_of(world, found) is not None
+    # Until its body write succeeds, the edited document is out of the
+    # search for every reader: its row holds an older body.
+    assert item_of(world, found) is None
     no_secret(world, found)
 
 
@@ -369,6 +393,8 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
         "",
         f"zebra report The {SECRET} plans",
         FilterColumns((f"user:{OLD}", "Manager"), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     world.backend.delete_rows(world.table, [world.uid])
     world.backend.apply(
@@ -387,34 +413,19 @@ def test_grant_during_reingest_does_not_widen_old_rows(world: World) -> None:
     world.set_batch_limit(1)
     world.worker().tick()
     transaction.begin()
-    assert get_outbox(world.portal).rows_untrusted()
-    # Write side (W2): the new reader's token never reaches the old text.
+    # The restored row holds an older body version than the document's: no
+    # search uses it, whatever ACL it was given.
     for row in world.rows_for(NEW).values():
         assert SECRET not in row.body
-    # Read side (R2): no snippet while the build runs.
     no_secret(world, world.search(OLD))
+    no_secret(world, world.search(NEW))
     world.set_batch_limit(50)
     world.drain()
+    # A row the build could not replace (the grant's generation is newer)
+    # still holds the older body: a reconciliation pass writes it again.
+    reconcile(world)
     transaction.begin()
-    assert not get_outbox(world.portal).rows_untrusted()
     found = world.search(NEW)
     item = item_of(world, found)
     assert item is not None and item["snippet"] is not None
     assert SECRET not in json.dumps(found)
-
-
-def test_unreadable_outbox_disables_display(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world.grant(NEW)
-    world.drain()
-
-    def broken(self: Any, uids: Any) -> Any:
-        raise RuntimeError("cannot read")
-
-    monkeypatch.setattr(Outbox, "body_unsettled", broken)
-    found = world.search(NEW, "plans")
-    assert item_of(world, found) is not None
-    no_secret(world, found)
-    # Nothing is shown for any document when the check cannot be made.
-    assert all(item["snippet"] is None for item in found["items"])

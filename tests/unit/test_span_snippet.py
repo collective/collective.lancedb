@@ -56,7 +56,7 @@ def test_span_shows_no_text_of_the_title_or_description() -> None:
 
 
 def test_span_beyond_body_is_unavailable() -> None:
-    # The body changed after it was embedded: the position is not in it.
+    # The position is not inside the body that was read.
     text = text_of("a short body")
     assert span_snippet(text, 5, 13, max_chars=160) is None
     assert span_snippet(text, 12, 20, max_chars=160) is None

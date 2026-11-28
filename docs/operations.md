@@ -7,18 +7,20 @@
 also linked from the settings, Site Setup, **LanceDB search**. Opening the
 page only reads.
 
-It lists, for the process that served the page:
+It lists, for the process that served the page (behind a load balancer,
+open it on the port of each process to see that process):
 
 | Item | What it shows |
 |---|---|
-| `worker` | This process's role and, in a writer, its worker: whether it runs and holds the lease, why it does not write (`blocked_reason`), the check of the LanceDB directory (`store`), the lancedb and pylance versions (`compat`), counters of conflicts, slow writes and skipped jobs, the last duplicate scan. `writer_id` holds the host name. |
+| `worker` | This process's role and, in a writer, its worker: whether it runs and holds the lease, why it does not write (`blocked_reason`), the check of the LanceDB directory (`store`, with the file system type under `filesystem`), the lancedb and pylance versions (`compat`), counters of conflicts, slow writes and skipped jobs, the last duplicate scan. `conflicts` counts the ticks whose commit met an edit (in the queue), and also the commits that publish a version after maintenance and those of the duplicate scan; `sweep_conflicts`, `reconcile_conflicts` (the [periodic reconciliation](#periodic-reconciliation), which reads the same range again next time) and `after_commit_conflicts` count those of their own steps. `writer_id` holds the host name. |
 | `lease` | Who holds the lease, and until when. |
-| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. |
+| `outbox` | Jobs waiting (`pending`), jobs that failed for good (`dead`), the oldest waiting job, and the progress of a build (`build`). The counts include unpublished content. `required_body_contract` is the site's extraction contract (see [Upgrading the add-on](#upgrading-the-add-on)). `reconcile` is the periodic reconciliation: where the pass under way stands, and the figures of the last pass (`documents` looked at, `queued` for writing again, `cut_ranges` written again whole, and `rows_beyond_catalog` and `versions_beyond_catalog`: the net difference between the live rows, or the versions, and the catalog's documents. Orphaned rows add to it and missing rows take from it, so they can cancel out: 0 does not prove that nothing is out of place). |
 | `index_type`, `build_state` | The type of `SearchableText`, and the build marker (`not_built`, `building`, `ready`, `failed`). |
 | `freshness`, `published` | The table version this process reads, and the one the writer published. |
 | `tables`, `rows`, `unindexed_rows` | The table names in use and not in use (see [The site's tables](#the-sites-tables)), rows (including deleted documents kept as markers), rows not yet in the full-text indexes. |
+| `index_segments` | For each index of the documents table in use, its number of segments. An optimization usually adds a segment for the rows it indexes, and merges an index that has more than 8; LanceDB can also change the count while it writes. The segments of the vector index of the chunks table are in `vector.index` ([vector.md](vector.md)). |
 | `manifest` | The versions of the code that built the table, and which ones differ from the running code. |
-| `writes_held`, `rebuild`, `requests` | Why writing is paused, the state of a rebuild, maintenance actions asked for and their results. |
+| `writes_held`, `rebuild`, `rebuild_last`, `requests` | Why writing is paused, the state of a rebuild, how the last rebuild ended, maintenance actions asked for and their results. |
 | `settings` | The registry settings and the lowest retention readers need. |
 | `reason_counts` | How many times this process reported each reason (see [reasons.md](reasons.md)). |
 | `vector` | Vector search: the setting, whether this process can embed and why not (`embed_blocker`), the state of the vectors, documents waiting or set aside (counts only), rows of the chunks table of vector search, and the model loaded in this process. See [vector.md](vector.md). |
@@ -26,6 +28,37 @@ It lists, for the process that served the page:
 An item that cannot be read is listed under **Could not be read**; the rest
 of the page is still shown. The page never shows uids, document text or
 user names.
+
+### What to watch
+
+The items to look at first, and what to do. `reason_counts`,
+`vector.site_search_fallbacks` and the counts of `vector.cache` (all
+since the process started) are running totals: a count above zero is not a fault by itself; read how it
+grows together with the present state. The other items show the present
+state.
+
+Each line starts with what it asks of you: **Wait** (it goes on by
+itself), **Fix** (a setting or the environment, then it goes on),
+**Retry** (press the retry once the cause is fixed) or **Rebuild** (press
+the action that makes the table again).
+
+| Look at | When | Then |
+|---|---|---|
+| `warnings` | Any warning | See [Warnings](#warnings); each says what to do. `writer_blocked` and `request_not_taken` mean writing does not go on; `outbox_dead` means the jobs of some documents stopped. |
+| `outbox.pending` | It keeps growing while `request_not_taken` or `writer_blocked` is shown | **Fix**: no writer takes the work; see those warnings. New saves alone keep it above zero. |
+| `outbox.dead` | Above zero | **Retry**: press **Retry failed jobs** once the cause is fixed (see failed jobs under [Maintenance actions](#maintenance-actions)). Until then, a document whose row holds an older text than the document is out of the search. |
+| A document is missing from search results | Found by nothing, or not by its current text | It is out of the search until its text is written again: see [How a document comes back](search-behaviour.md#how-a-document-comes-back) for what writes it again and what to press. |
+| `unindexed_rows`, `index_segments` | They stay high after optimizations | **Retry**: press **Optimize the table**; see `segments_high` and `fragments_high`. |
+| `reason_counts` | A reason grows | See [reasons.md](reasons.md) for what it means. |
+| `vector.embed_blocker`, `vector.engine_state` | `embed_blocker` not empty while vector search is on, or `engine_state` `failed` | **Fix**: this process does not embed (the extra, the thread count, the model directory; `engine_failure` says why). The documents wait and go on once it is fixed. |
+| `vector.state`, `vector.pending` | `building` | **Wait**: every document is being embedded (the first build, or **Build the vectors again**). It is done when `state` is `ready` **and** `pending` is 0; `pending` can be 0 while it still builds, since it counts saved documents only. Documents can be left over even then: when `failed` is above zero, fix the cause (`vector.last_error`) and press **Retry failed embeddings**; every document went in only when `failed` is 0 too. |
+| `vector.contract_check` | `model_mismatch` | **Rebuild**: the vectors are of another model; press **Build the vectors again**. |
+| `vector.search_reason` | Not empty while vector search is on | Vector and hybrid searches do not answer in this process; the reason says why ([vector.md](vector.md)). |
+| `vector.site_search_fallbacks` | A reason grows | The search page answers by keywords for that reason ([vector.md](vector.md)). Right after a reader starts, `embedding_unavailable` grows while it loads the model: **Wait**. |
+| `vector.pending`, `vector.failed` | `failed` above zero, or `pending` not going down while no document is saved | **Retry**: documents are set aside or wait; see `vector.last_error`, fix the cause, then press **Retry failed embeddings**. |
+| `vector.cache.state` | `null`, `absent`, `checking` or `refused` | `null`: **Wait** until the writer has loaded the model. `absent`: normal on a site without a cache, nothing to do; if a cache was imported, **Fix**: check that the table is there (`tables.vector_caches`), that its fingerprint hash is the model's, and that the writer was started again after the import. `checking`: **Wait**, the sample is checked while embedding. Every text the cache holds is still embedded by the model meanwhile and counted in `vector.cache.checked`, not only the 16 of the sample: the state moves to `active` at the end of the round in which the sample passed, so `checked` is usually more than 16, about the chunks of the first round's documents. Only chunks whose text the cache holds count toward the sample of 16 (at most two per document); a chunk whose text is not in the cache does not count. The cache is looked up by the text of each chunk, so chunks with the same text as another document's are found and count; after an edit, the chunks whose text did not change take the document's own vectors and do not count. On a running site where few documents are written again, the state may stay `checking` until the next whole reindex or rebuild: that is not a failure, and nothing is lost, since the texts are embedded by the model as they would be without a cache. A writer started again begins `checking` afresh ([vector.md](vector.md#the-vector-cache)). `refused`: **Fix**, see `vector.cache.reason` ([vector.md](vector.md#the-vector-cache)). Until it is fixed the cache answers nothing: a reindex meanwhile embeds every text through the model, so fix it before a large reindex. |
+| `vector.index_due` | `true` (warning `vector_index_due`) | **Rebuild**: press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). While it is made, `vector.index_building_since` says since when: **Wait**. |
+| `vector.truncated_docs` | Above zero | That many documents are cut at 256 chunks now: the rest of their text is not embedded. List them with `truncated_documents` ([vector.md](vector.md#documents-cut-at-the-chunk-limit)) and shorten or split them if they must be found by their later text. It can be behind until the next pass over every document after a lost transaction ([vector.md](vector.md#documents-cut-at-the-chunk-limit)). `null` on a site whose vectors were built before this count was kept: it is counted from the next **Build the vectors again**. |
 
 ## Warnings
 
@@ -42,9 +75,9 @@ user names.
 | `pair_out_of_range` | A version is outside the supported range; this process does not write. The process also logs it once at start-up (an error). |
 | `pair_differs_from_writer` | This process has another lancedb and pylance pair than the writer recorded when it bound the directory (`pair` shows both): hosts with different versions open the same tables. Searches go on. The first search of the process also logs it once. Install the same versions on every host. |
 | `writer_blocked` | The worker of this process does not write (`worker.blocked_reason`, or this site in `worker.site_blocked`). For `reset_target_is_previous`, press **Build the index again from empty** once more (see [Building the index again from empty](#building-the-index-again-from-empty)). |
-| `keepalive_exceeded` | A long maintenance step held the lease longer than allowed. |
+| `keepalive_exceeded` | A long step (maintenance, a duplicate scan, an action run after the tick) held the lease longer than allowed (30 minutes): this process stopped extending the lease and may no longer hold it. The tick stops there and writes nothing more; the next tick takes the lease again, checks every site as after a start, runs the maintenance again and publishes its version, and reads a duplicate scan again. A count that keeps growing means a table whose maintenance or scan takes longer than 30 minutes every time: its version is then not published after maintenance, or its scan does not end. |
 | `retention_below_reader_bound` | `collective.lancedb.retention_seconds` is below what readers need. |
-| `segments_high` | A full-text index has many segments; an optimization merges them. Not shown in this version: the segment counts cannot be read yet. |
+| `segments_high` | An index of the documents table has more than 50 segments (`index_segments`): optimizations do not run, or do not finish. Look at the last result next to **Optimize the table**, and press it. |
 | `fragments_high` | A table (the documents table, or the chunks table of vector search) has more fragments (`tables.fragments`) than its optimization usually leaves plus two rounds of the writes that start one. A guide, not a proof: an optimization may have been missed or may not finish. Look at the last result next to **Optimize the table**, and press it. |
 | `reader_stale` | This process reads an older version of the table than the writer published, for longer than the grace. Waiting a little longer (`catching_up`) is not a warning. |
 | `duplicates_found` | The last duplicate scan found uids with more than one row. |
@@ -53,30 +86,58 @@ user names.
 | `composite_index_hides_acl` | A composite catalog index includes `allowedRolesAndUsers` and takes that key out of the query before the full-text index sees it. Results are still checked by the catalog, so nothing is shown that should not be, but LanceDB returns more candidates. Remove `allowedRolesAndUsers` from the composite index. |
 | `index_not_replaced` | The add-on is installed but `SearchableText` is not its index. |
 | `role_none` | This process has the role `none`. |
-| `rows_distrusted` | After **Go back to the previous table**, the table's rows may hold older text than the documents: snippets are not shown, and permission changes are written together with the text. **Index every document again**, to the end, to show snippets again (see [Going back to the previous table](#going-back-to-the-previous-table)). |
+| `contract_behind` | The site requires a newer extraction contract than the code of this process: an upgrade step raised it. Workers of this code leave the site alone, and searches by this code show no row extracted by the older contract. Run the current code in every process. The warning shows only in processes of the older code: when work piles up and the page shows no warning, check which process holds the writer's lease and which code it runs. |
 | `vector_not_installed` | Vector search is turned on, but this process lacks the extra `[vector]` (see [vector.md](vector.md)). |
 | `embedding_threads_not_set` | Vector search is turned on, but `COLLECTIVE_LANCEDB_EMBEDDING_THREADS` is not set in this process: it neither embeds nor answers vector searches. |
 | `model_mismatch` | The vectors in the table were made with another model than the one configured; vector searches answer `model_mismatch` until the vectors are built again. |
 | `embedding_unavailable` | Vector search is turned on, but this process could not load the model (`vector.engine_failure` says why). |
 | `model_cache_not_set` | Vector search is turned on, but `FASTEMBED_CACHE_PATH` is not set: the model would land in a temporary directory. |
 | `vectorize_failed` | Some documents could not be embedded and were set aside (`vector.failed`). |
-| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed), or all embedded again (see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
+| `vector_missed` | A pass over every document is to start: the vectors are compared with the documents again (after the documents table went back to older rows, or a write to the vectors failed; see [vector.md](vector.md#when-keeping-the-vectors-in-line-fails)). |
 | `vector_backlog_stalled` | Documents wait to be embedded (`vector.pending`), but this process cannot embed: vector search is off, or the extra or the thread count is missing. |
-| `vector_reembedding` | Some documents written could not be noted for embedding (a failure while noting them): every document is being embedded again (`vector.distrusted`). It ends by itself when that pass is over. |
+| `vector_index_due` | The table has enough chunks and no approximate index (`vector.index_due`): press **Build the vector index** when few documents are being saved ([vector.md](vector.md#the-approximate-index-of-the-vectors)). Not shown while it is being made. |
 
-## After upgrading the add-on
+## Upgrading the add-on
 
-Open the status page and look at the warnings `rebuild_needed`,
-`schema_mismatch` and `writes_held`, and at `manifest.kind`:
+1. Read `CHANGES.md` for the new version: it says when the tables must be
+   built again, and any step of its own.
+2. Back up the ZODB and the LanceDB directory as a pair (see
+   [Backups](#backups)).
+3. Install the new version, by its number (with the extra `[vector]`
+   where it is used), in every process: those that only search before
+   the writer, or all of them at once.
+4. Restart the processes, open a page of the writer, and run the upgrade
+   step in Site Setup, Add-ons, when the add-on is listed with one.
+5. Open the status page of the writer. Look at the warnings
+   `rebuild_needed`, `schema_mismatch` and `writes_held`, and at
+   `manifest.kind`:
 
 | `manifest.kind` | Searches | Writing | What to do |
 |---|---|---|---|
 | `none` | go on | goes on | Nothing. |
-| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` lists `extractor` alone), **Index every document again** is enough. |
+| `index` (`rebuild_needed`) | go on | goes on | **Rebuild the index into a new table**. When only the text extraction differs (`manifest.stale` has `extractor` as its only key, with the recorded and the current version), **Index every document again** is enough. |
 | `columns` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Rebuild the index into a new table**. |
 | `schema` (`schema_mismatch`) | no results (`manifest_mismatch`) | paused | **Build the index again from empty**. |
 
-`CHANGES.md` says which versions need the table to be built again.
+Going back to an earlier version is not the upgrade undone: once the
+writer of the newer version has written to the tables, restore the
+backup of step 2 to run the earlier one.
+
+Some upgrades change what the extracted text may hold (a field no longer
+indexed, a stricter masking): the text extracted by the older code must
+not be used any more. Such an upgrade raises the extraction contract, in
+an upgrade step. Deploy it in this order:
+
+1. Install the new code in **every** process (writers and readers).
+2. Run the upgrade step and commit it. From then on, searches use no row
+   extracted under the older contract, and the worker writes the
+   documents again; until it has, they are out of the search.
+3. Let users back in.
+
+The site's contract is never lowered. After step 2, a process still
+running the older code writes nothing for the site, uses only rows of the
+newer contract, and shows the warning `contract_behind`. Going back to
+the older code before step 2 brings the older rows back into the search.
 
 ## Maintenance actions
 
@@ -90,7 +151,7 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Optimize the table** | Asks the worker to optimize the site's tables now: the documents table and, with vector search, its chunks table. | no |
 | **Look for duplicated rows** | Asks the worker to scan the table for duplicated uids. | no |
 | **Delete tables no longer used** | Asks the worker to delete this site's numbered tables that are neither the current one, the previous one kept for going back, nor one being built. | yes |
-| **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. | yes |
+| **Index every document again** | Queues every document; the table and the build marker stay. Does nothing while a build runs. With vector search on, the end of the build also has the vectors compared with the documents again (see [vector.md](vector.md#when-the-documents-table-changes)). | yes |
 | **Build the index again from empty** | Starts a new, empty table under a new number and builds it. Searches answer `not_built` until it is done. The old tables stay until **Delete tables no longer used**. Use it when the columns changed or the table is damaged. | yes |
 | **Mark the index ready** | Declares the index ready by hand (refused while a table is built from empty). | yes |
 | **Retry failed jobs** | Queues the failed jobs again, up to 1,000 at a time. | no |
@@ -101,7 +162,8 @@ that the worker runs are only asked for: it takes them on its next round.
 | **Bind a new store** | Gives the LanceDB directory a new, empty store when it no longer matches the site's record: every site's index is built again (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Adopt the directory** | Records the directory as the store, keeping its tables, when they are the right ones (see [zeo.md](zeo.md)). In the writer process only. | yes |
 | **Retry failed embeddings** | Makes the documents that could not be embedded wait to be embedded again (see [vector.md](vector.md)). | no |
-| **Build the vectors again** | Asks the worker to empty the chunks table of vector search and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. | yes |
+| **Build the vectors again** | Asks the worker to empty the chunks table of vector search and embed every document again with the configured model (see [vector.md](vector.md)). Vector and hybrid searches answer `chunks_not_built` until it is done. The line next to it says when it is over: `vector.state` is `ready` and `vector.pending` is 0, with `vector.failed` at 0 too. Its results (received, then the table emptied) are not the end of the work. | yes |
+| **Build the vector index** | Asks the worker to make the approximate index of the vectors of the chunks table, or to make it again (see [vector.md](vector.md)). Nothing is made below 30,000 chunks (`below_threshold`), nor while the vectors are built again (`skipped_rebuilding`). The worker writes nothing else while it runs: press it when few documents are edited. | yes |
 
 Next to each button, the page shows a request the worker has not taken
 yet, or the last result, in words; see
@@ -113,6 +175,14 @@ An action that needs the site's records of its tables is refused when
 they are missing ("apply the profile of collective.lancedb again": the
 profile makes the missing records) or cannot be read (the warning
 `manifest_broken`).
+
+Failed jobs (`outbox.dead`) matter while they wait. While the text of a
+document has failed, its row holds an older text than the document: no
+search uses it, so the document is out of the search. **Retry failed
+jobs** queues each document's text again (a job that keeps failing comes
+back as failed). The periodic reconciliation leaves documents with a
+failed job alone, so that a text that cannot be extracted is not tried
+again and again.
 
 The worker optimizes the table by itself after
 `collective.lancedb.optimize_rows` written rows, after 150 writes, or when
@@ -145,6 +215,7 @@ table. The status page lists the tables under `tables`:
 | `previous` | The table that was current before the last switch, kept for **Go back to the previous table**. Empty when there is none. |
 | `build` | The table a rebuild is copying into. Empty when no rebuild is recorded. |
 | `unused` | This site's other tables on disk. Nothing reads or writes them; **Delete tables no longer used** removes them. |
+| `vector_caches` | The [vector cache](vector.md#the-vector-cache) tables of the directory, shared by its sites. **Delete tables no longer used** leaves them; they are removed with `drop`. |
 | `rollback_until` | The time of the last switch or rollback plus seven days. Shown for information only: nothing happens when it passes, and going back is still possible afterwards. |
 
 Tables are numbered. The first table has the name
@@ -240,9 +311,10 @@ Deleted documents are not copied: the current table keeps a marker row for
 each of them, the new table does not. `rows` can therefore be lower after
 the switch.
 
-A worker that loses its lease or is stopped during a step does not fail
-the rebuild: the next round holding the lease does the step again, from
-the last row recorded. Several processes may take turns.
+A worker that loses its lease, is stopped or dies during a step does not
+fail the rebuild: the rebuild is recorded in the ZODB, and the next round
+holding the lease does the step again, from the last row recorded.
+Several processes may take turns.
 
 ### The switch
 
@@ -259,6 +331,27 @@ the readers. After the commit:
 
 A table kept as previous before this switch is no longer kept: it moves
 to `unused`. Only one table is kept for going back.
+
+### Reading how it went
+
+The line next to **Rebuild the index into a new table** (the index is
+copied into table ...) says that the rebuild was recorded, not how it
+ended. `rebuild` shows a rebuild while it is recorded (running or
+failed); the switch and a discard clear it, so it is `null` then. How
+the last one ended stays in `rebuild_last`, which keeps one only:
+`outcome` (`switched`, `failed` or `discarded`), `at`, `seq` (its table
+number) and, after a failure, `reason`. It is history: what happened at
+`at`. Going back to the previous table, building the index again from
+empty or deleting unused tables change the tables afterwards without
+changing it, so read `tables` for the tables as they are now.
+
+| `rebuild` | `rebuild_last` | It means |
+|---|---|---|
+| Shown, `failed_reason` empty | The one before, or `null` | It runs (writing is paused, `writes_held` is `rebuild`). |
+| Shown, `failed_reason` set, warning `rebuild_failed` | `failed` | It failed: see [When a rebuild fails](#when-a-rebuild-fails); start again from **Discard the rebuild**. |
+| `null` | `switched` | The last rebuild switched to the table numbered `seq`. Whether that table is still current and the table before it is kept for **Go back to the previous table** shows in `tables.active` and `tables.previous`. |
+| `null` | `discarded` | The last rebuild was discarded; its table was left unused then (`tables.unused`, until **Delete tables no longer used** removes it). |
+| `null` | `null` | No rebuild ended since this version was installed. |
 
 ### When a rebuild fails
 
@@ -306,37 +399,63 @@ It is refused:
 | the index is being built: go back once the build is done | A build of the whole index runs (**Index every document again** or **Build the index again from empty**). |
 | the tables cannot be read (...) | This process could not open the LanceDB directory. |
 
-**The table taken back did not receive the edits made since the
-switch.** Run **Index every document again** afterwards, to the end; it is
-not done by itself.
+**The table taken back did not receive the changes made since the
+switch.**
 
-Until that build has ended, the rows are not trusted (the warning
-`rows_distrusted`):
+A document edited since the switch is out of the search until its row is
+written again: the row in the table taken back holds an older text, and
+no search uses it, whatever permission change it was given later. The
+periodic reconciliation writes such documents again by itself, a range of
+the catalog at a time, starting at most an hour after its last pass.
 
-- no snippet is shown, in any search mode, to anybody;
-- a permission change is written together with the document's current
-  text, so that a user given access later never reaches the older text
-  of the row.
+A document whose permissions alone changed since the switch is not
+written again by the reconciliation: its row keeps the older roles. No
+older text and no one who may not see it is shown, but a user given
+access since the switch does not find it until it is indexed again.
 
-A build that stops with an error, and the vectors being compared again,
-do not end it; only a whole build started after going back does. Going
-forward again with the same button starts it again.
+**Index every document again**, run to the end, mends both at once, and
+also deletes the rows of documents deleted since the switch (the catalog
+no longer has them, and the final authorization never shows them). It is
+not required for safety; press it right after going back to be back to
+the current state soon. A document edited since the switch is not found
+until its row is written again and the readers have it; the build is one
+of the ways it is written again (see below).
 
-What stays possible meanwhile: searches still find documents by the words
-of the older text of their rows, for users whose access was already in
-those rows and whom the catalog allows now, without a snippet. A user who
-gained access without the document being indexed again (joining a group,
-for example) can tell from the results whether a word was in the older
-text.
+A document edited since the switch stays out of the search until its
+row is written again and the readers have the new version: its older
+text is never shown, and it is not found. What writes it is the whole
+build when its cursor reaches the document, a job already waiting for
+it, or a job the reconciliation queued for it (the reconciliation only
+queues the job, and it does not run while a whole build runs without an
+error). Documents the build reaches early come back early, later ones
+later, and waiting jobs or failures change the order. The build's time
+is neither the wait of each document nor a bound on it; it grows with
+the documents of the site, not with the number edited.
+
+To estimate the build's time, read `outbox.build.done` twice some
+minutes apart while it runs. It counts the documents the cursor passed,
+not those written: the documents per second between the two readings,
+divided into the documents of the site, are a rough time only while
+nothing fails or stops. When `done` does not grow, there is no estimate.
+Meanwhile:
+
+- `outbox.build` shows the build while it runs (`done`, `failed`,
+  `error`) and is empty once it ended; look at `outbox.dead` too;
+- with vector search on, each document the build writes goes through
+  the vector queue again as it is written (`vector.pending`, see
+  [vector.md](vector.md#when-the-documents-table-changes)); when the
+  build ended, look at what is left in `vector.pending` and
+  `vector.failed`. Vector and hybrid searches answer from the chunks
+  already there meanwhile, through the same checks as every result.
 
 The table taken back was built with the settings of the code that ran
 before the switch: after going back, `manifest.kind` may show `index` or
 `columns` again.
 
 Going back also tells the readers that the table went back to older rows:
-they open it again. With vector search on, vector and hybrid searches
-answer `chunks_not_built` until the vectors are compared with the
-documents again; run **Index every document again** only after that (see
+they open it again. With vector search on, the vectors are compared with
+the documents again while vector and hybrid searches go on answering;
+run **Index every document again** only after that (see
 [vector.md](vector.md#when-the-documents-table-changes)).
 
 ## Deleting old tables
@@ -444,6 +563,14 @@ near 1.5 GiB over the same run. These are the resident sizes of that
 process in that run, not a promise for a site with other documents,
 models or searches.
 
+Under a memory limit (a container or a cgroup), the writer's usage as the
+limit counts it can climb near the limit: it includes file pages, among
+them those of the Lance files the process maps, much of which the kernel
+can take back when it needs the memory. A reading close to the limit is
+not a fault by itself. Watch the anonymous memory (`anon` in the cgroup's
+`memory.stat`) for growth, and the cgroup's `memory.events` (`high`,
+`max`, `oom`) for the limit being hit.
+
 ### Fragments
 
 Each write of new documents adds a small piece (a fragment) to a table;
@@ -500,6 +627,21 @@ directory **together**, taken as a pair. Back up both; the ZODB holds the
 queue, the build marker and the record of the tables, the directory holds
 the tables.
 
+To take the pair:
+
+1. Stop the writer processes (readers may go on), or take one snapshot of
+   the file systems of both at the same moment. A copy made file by file
+   while the writer writes can miss parts of a table.
+2. Back up the ZODB, in your storage's own way (from that snapshot, if
+   you took one).
+3. Copy the LanceDB directory (from the same snapshot, if you took one,
+   not from the live directory).
+4. Start the writer again.
+
+Restore both, from the same pair, before starting the writer. Do not run
+a restored copy against the directory of the running site (see
+[zeo.md](zeo.md#where-the-writer-runs)).
+
 The tables could always be built again from the site's content, but a
 writer refuses a directory that does not match the one recorded in the
 ZODB (see [zeo.md](zeo.md)). Restoring the ZODB alone, or losing the
@@ -507,6 +649,16 @@ directory, therefore needs the directory to be bound again: the status
 page's action **Bind a new store** (every index is built again) or, when
 the directory's tables are the right ones, **Adopt the directory** (see
 [zeo.md](zeo.md) for which one and when).
+
+## Periodic reconciliation
+
+The worker compares, by itself, the rows of the table with the catalog and
+with the documents' body versions: a range of 200 catalog entries per
+tick, one pass after another, an hour apart. A document whose row is
+missing or carries another body version is queued to be written again;
+documents with work waiting or a failed job are left alone. A pass over
+100,000 documents takes about 500 ticks. It needs no action; the figures
+of the last pass are on the status page (`outbox.reconcile`).
 
 ## Duplicated rows
 

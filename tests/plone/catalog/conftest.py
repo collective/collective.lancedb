@@ -11,6 +11,8 @@ from tempfile import gettempdir
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
+from tests.versions import stamped
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.catalog import build_store
@@ -19,6 +21,7 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
@@ -125,7 +128,11 @@ class Lance:
             None,
             "body",
             FilterColumns(acl, None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
+        # The version the site holds for the document, as the worker writes.
+        record = stamped(self.portal, record)
         self.entrance.backend.apply(
             active_table(self.portal),
             WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC)),
@@ -162,3 +169,31 @@ def lance(
     entrance.backend.ensure_table(active_table(portal))
     with collected() as declared:
         yield Lance(portal, catalog, entrance, declared)
+
+
+@pytest.fixture
+def hybrid_login(lance: Lance) -> Iterator[None]:
+    """Log in as the manager again after a test that logged out."""
+    from plone.app.testing import TEST_USER_ID
+    from plone.app.testing import TEST_USER_NAME
+    from plone.app.testing import login
+    from plone.app.testing import setRoles
+
+    yield
+    login(lance.portal, TEST_USER_NAME)
+    setRoles(lance.portal, TEST_USER_ID, ["Manager"])
+
+
+@pytest.fixture
+def world(lance: Lance, monkeypatch: pytest.MonkeyPatch, hybrid_login: None) -> Any:
+    """Four documents (see ``hybrid_world.BODIES``), embedded, two found by
+    the words."""
+    from .hybrid_world import BODIES
+    from .hybrid_world import World
+
+    found = World(lance, monkeypatch)
+    found.add(BODIES)
+    found.embed()
+    found.match("kw", "mid")
+    lance.declared.clear()
+    return found

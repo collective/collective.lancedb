@@ -20,6 +20,7 @@ from typing import Literal
 VERIFIED_PAIRS: tuple[tuple[str, str], ...] = (
     # (lancedb, pylance)
     ("0.41.0", "14.0.2"),
+    ("0.41.0", "14.0.3"),
 )
 
 

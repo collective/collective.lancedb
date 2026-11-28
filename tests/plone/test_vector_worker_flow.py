@@ -3,8 +3,8 @@
 The worker ticks the site through the Plone session: after_apply notes what
 was written, after_commit embeds with a fake model. Shown here: a table
 switch keeps the chunks, a rollback has them checked against the table
-taken back (spec 09 6.6), and the after_apply contract of spec 02
-section 15 (02-F2) with real chunk writes.
+taken back, and the after_apply contract
+with real chunk writes.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from tests.plone.test_rebuild_worker import edit
 from tests.plone.test_rebuild_worker import rig  # noqa: F401
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.config import use_settings
@@ -34,6 +35,7 @@ from collective.lancedb.site import site_id_of
 from collective.lancedb.vector import vectorize
 from collective.lancedb.vector.state import ensure_record
 from collective.lancedb.vector.state import state_of
+from plone import api
 
 pytestmark = [
     pytest.mark.plone,
@@ -209,10 +211,42 @@ def test_chunk_failure_in_after_apply_keeps_keyword_writes(
     state = vector.state()
     assert state.after_apply_failures == 1
     assert state.last_error == "BackendError"
-    # The comparison it asked for already ran in the same worker tick
-    # (after_commit): the chunks match the documents again.
+    # The comparison it asked for started in the same worker tick
+    # (after_commit) and removed the chunks that the failure left; it is
+    # over once a tick finds no such chunks any more.
     assert not state.missed
-    assert state.state == "ready"
+    assert vector.chunk_generation(uid) is None
+    vector.until_ready()
+    assert vector.chunk_generation(uid) is None
+
+
+def test_rollback_removes_chunks_of_a_document_the_restored_table_lacks(
+    rig: Rig,  # noqa: F811
+    vector: Vector,
+) -> None:
+    rig.start()
+    rig.until_switched()
+    # Made after the switch: the previous table has no row for it.
+    api.content.create(container=rig.portal, type="Document", id="late", title="Late")
+    transaction.commit()
+    uid = uid_of(rig, "late")
+    vector.until_ready()
+    assert vector.chunk_generation(uid) == vector.document_generation(uid)
+    kept = uid_of(rig, "doc0")
+    transaction.begin()
+    with use_settings(rig.settings):
+        rebuild.rollback(
+            rig.portal, rig.backend, ensure_writer_state(rig.portal), now=time.time()
+        )
+    transaction.commit()
+    table = manifest.active_table(rig.portal)
+    assert uid not in rig.backend.row_states(table, [uid])
+    assert vector.chunk_generation(uid) is not None
+    # The comparison that follows finds the chunks without a row and
+    # removes them; the other documents keep theirs.
+    vector.until_ready()
+    assert vector.chunk_generation(uid) is None
+    assert vector.chunk_generation(kept) == vector.document_generation(kept)
 
 
 def test_conflict_error_from_after_apply_aborts_the_tick(
@@ -288,11 +322,10 @@ def test_real_conflict_on_the_vector_record_aborts_the_tick_and_is_redone(
 
 
 @pytest.mark.lancedb
-def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
+def test_vector_search_answers_while_the_rescan_runs(
     world: World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from collective.lancedb import reasons
     from collective.lancedb.vector import service
 
     model = FakeEmbeddingProvider(
@@ -333,14 +366,17 @@ def test_vector_search_waits_while_the_rescan_runs_and_keyword_answers(
     monkeypatch.setattr(vectorize, "CURSOR_SCAN", 1)
     world.worker.tick()
     transaction.begin()
-    assert state_of(world.portal).state == "building"
-    assert service.search_unavailable_reason(world.portal) == reasons.CHUNKS_NOT_BUILT
+    # The comparison does not take the table away.
+    state = state_of(world.portal)
+    assert (state.state, state.scanning) == ("ready", True)
+    assert service.search_unavailable_reason(world.portal) is None
     assert world.search("charlie") == ["charlie"]  # keyword search answers
     for _ in range(40):
         if not world.worker.tick():
             break
     transaction.begin()
-    assert state_of(world.portal).state == "ready"
+    state = state_of(world.portal)
+    assert (state.state, state.scanning) == ("ready", False)
     assert service.search_unavailable_reason(world.portal) is None
 
 
@@ -379,7 +415,7 @@ def test_failed_after_apply_keeps_the_body_owed_past_an_acl_update(
     when: str,
     how: str,
 ) -> None:
-    # 09-F4, as Codex's probe ran it: the hook fails for body B (before or
+    # As a review's probe ran it: the hook fails for body B (before or
     # after it noted the document as pending), the worker undoes its writes
     # and goes on; an ACL-only update follows while embedding is blocked.
     # Once embedding is possible again, B must be embedded: the ACL update
@@ -477,7 +513,7 @@ def test_chunks_table_is_maintained_without_another_chunk_write(
 ) -> None:
     # The chunks table is the site's like its documents table: its time
     # trigger, an administrator's optimize and a restart with many
-    # fragments reach it, also with no new write to it (spec 03 r1.11 5.1).
+    # fragments reach it, also with no new write to it.
     from collective.lancedb.indexing.plone import PloneSession
     from collective.lancedb.indexing.plone import PloneSiteSource
     from collective.lancedb.indexing.upkeep import UpkeepSettings
@@ -528,3 +564,54 @@ def test_chunks_table_is_maintained_without_another_chunk_write(
         transaction.commit()
     rig.tick(4)
     assert vector.chunks in maintained
+
+
+@pytest.fixture
+def real_rig(functional: Any, tmp_path: Any) -> Any:
+    """The rig on a LanceDB directory: what the merges of the chunks table
+    really do shows only there."""
+    found = Rig(functional, tmp_path)
+    (tmp_path / "lance").mkdir()
+    found.backend = EmbeddedBackend(tmp_path / "lance")  # type: ignore[assignment]
+    for number in range(3):
+        api.content.create(
+            container=found.portal, type="Document", id=f"doc{number}", title="T"
+        )
+    transaction.commit()
+    found.settle()
+    yield found
+    found.backend.close()
+
+
+def test_rollback_gives_the_chunks_of_the_restored_rows_on_lancedb(
+    real_rig: Rig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = real_rig  # noqa: F811
+    vector = Vector(rig, monkeypatch)
+    vector.switch_on()
+    vector.until_ready()
+    uid = uid_of(rig, "doc1")
+    before_switch = vector.document_generation(uid)
+    assert vector.chunk_generation(uid) == before_switch
+    rig.start()
+    rig.until_switched()
+    edit(rig, "doc1", "Edited after the switch")
+    vector.until_ready()
+    edited = vector.chunk_generation(uid)
+    assert edited == vector.document_generation(uid) != before_switch
+    transaction.begin()
+    with use_settings(rig.settings):
+        rebuild.rollback(
+            rig.portal, rig.backend, ensure_writer_state(rig.portal), now=time.time()
+        )
+    transaction.commit()
+    assert vector.document_generation(uid) == before_switch
+    # The rows taken back are older than the chunks of the edit. The
+    # comparison embeds the document again, and its chunks are those of the
+    # row that is there now, not the newer ones left from the edit.
+    vector.until_ready()
+    assert vector.chunk_generation(uid) == before_switch
+    for number in (0, 2):
+        other = uid_of(rig, f"doc{number}")
+        assert vector.chunk_generation(other) == vector.document_generation(other)

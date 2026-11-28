@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import shared
 from collective.lancedb.backend.errors import BackendDisabled
@@ -13,6 +14,7 @@ from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.site import active_table
 from collective.lancedb.site import open_for_search
 from collective.lancedb.site import site_id_of
@@ -56,6 +58,8 @@ def test_open_for_search_returns_backend_table_and_freshness(
                     None,
                     "B",
                     FilterColumns(("a",), None, None),
+                    body_version=TEST_VERSION,
+                    body_contract=BODY_CONTRACT,
                 ),
             ),
             indexed_at=datetime.now(UTC),
@@ -170,7 +174,7 @@ def test_active_table_without_manifest_is_the_first_table(integration: Any) -> N
     from collective.lancedb.maintenance.manifest import MANIFEST_KEY
 
     portal = integration["portal"]
-    IAnnotations(portal).pop(MANIFEST_KEY, None)  # a site from before spec 08
+    IAnnotations(portal).pop(MANIFEST_KEY, None)  # a site from before the manifest
     assert active_table(portal) == documents_table_name(site_id_of(portal))
     assert active_table(portal) == documents_table_name(site_id_of(portal), 1)
 

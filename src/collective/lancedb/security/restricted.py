@@ -13,6 +13,8 @@ dates.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from collections.abc import Sequence
 from typing import Any
 
 from BTrees.IIBTree import IISet
@@ -79,3 +81,36 @@ def _active(catalog: Any, brains: list[Any]) -> list[Any]:
     applied = index._apply_index({DATE_INDEX: DateTime()}, IISet(known))
     active = set(applied[0]) if applied is not None else set()
     return [brain for brain in brains if brain.getRID() in active]
+
+
+#: What a catalog query holds besides its conditions: the full-text query
+#: being answered, and how the answer is sorted and cut.
+REQUERY_DROPPED = (
+    "SearchableText",
+    "sort_on",
+    "sort_order",
+    "sort_limit",
+    "b_start",
+    "b_size",
+)
+
+
+def requery(catalog: Any, query: Mapping[str, Any], uids: Sequence[str]) -> list[Any]:
+    """The brains of ``uids`` that the restricted catalog returns for the
+    conditions of ``query``, a query the restricted catalog has already
+    prepared (it holds the user's ACL and, unless the user may see inactive
+    content, the publication dates of its own time).
+
+    The full-text query is left out, so the full-text index is not asked
+    again. ``show_inactive`` keeps Plone from setting the dates anew: the
+    dates of ``query`` stay, and the catalog sets the ACL of the current
+    user again. ``query`` itself is not changed. Errors are raised.
+    """
+    conditions = {
+        key: value for key, value in query.items() if key not in REQUERY_DROPPED
+    }
+    conditions["UID"] = list(uids)
+    conditions[SHOW_INACTIVE] = True
+    # Keyword arguments only: Plone writes the ACL into them, and a value
+    # given in a positional query would be merged with those by ZCatalog.
+    return list(catalog.searchResults(**conditions))

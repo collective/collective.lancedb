@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from types import MappingProxyType
 from typing import Any
 from typing import Literal
@@ -46,6 +47,15 @@ class Action:
     #: For an action the worker only schedules: the status items that show
     #: whether it succeeded.
     outcome_in: str = ""
+    #: The action's own words for the details of its results.
+    result_words: Mapping[str, str] = field(default_factory=dict)
+
+
+#: When Build the vectors again is over, as the status page shows it.
+REBUILT_WHEN = (
+    "the vectors are built when vector.state is ready and vector.pending "
+    "is 0 (look at vector.failed too)"
+)
 
 
 def _outbox(site: Any) -> Any:
@@ -144,7 +154,7 @@ def _rebuild_discard(site: Any, now: float) -> str:
     from collective.lancedb.maintenance import rebuild
 
     try:
-        rebuild.discard(site)
+        rebuild.discard(site, now=now)
     except rebuild.RebuildRefused as exc:
         raise _refused(exc) from None
     return "the rebuild is discarded; its table is no longer used"
@@ -181,7 +191,7 @@ def _vector_retry_failed(site: Any, now: float) -> str:
     return f"{count} documents set aside will be embedded again"
 
 
-#: What to do when binding the store again is refused (spec 02 7.1 (5)).
+#: What to do when binding the store again is refused.
 _STORE_REFUSALS = {
     "not_writer": "run it in a process with the role writer",
     "no_worker": ("this process has no indexing worker: run it in the writer process"),
@@ -311,7 +321,27 @@ ACTIONS: Mapping[str, Action] = MappingProxyType(
                     "Every document is embedded again: vector and hybrid"
                     " searches answer chunks_not_built until it is done."
                 ),
-                outcome_in="vector.state and vector.reset_pending",
+                outcome_in="vector.state, vector.pending and vector.failed",
+                # Neither step's result is the end of the work: the first
+                # records the request, the second empties the table.
+                result_words={
+                    requests.SCHEDULED: "received; " + REBUILT_WHEN,
+                    requests.DONE: "the chunks table was emptied; " + REBUILT_WHEN,
+                },
+            ),
+            Action(
+                "vector_index",
+                "Build the vector index",
+                True,
+                "worker",
+                _ask("vector_index"),
+                note=(
+                    "Makes the approximate index of the vectors (a chunks"
+                    " table of 30,000 rows or more), or makes it again. The"
+                    " worker writes nothing else meanwhile: press it when few"
+                    " documents are edited."
+                ),
+                outcome_in="vector.index",
             ),
             Action(
                 "vector_retry_failed",

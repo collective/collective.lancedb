@@ -16,6 +16,9 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import ANY_ROW
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.backend.interfaces import LanceBackend
@@ -27,6 +30,7 @@ from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.rows import document_row
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 #: Not a fixed point of the table-name sanitizing (see backend.schema).
 SITE = "/sites/My-Site"
@@ -78,7 +82,12 @@ class Harness:
             description=description,
             body=body,
             filters=FilterColumns(acl, effective, expires),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
+
+    #: Takes the records' version as current for every uid.
+    current = EVERY_UID
 
     def tombstone(self, uid: str, generation: int = 1) -> Tombstone:
         return Tombstone(self.site_id, uid, gen(generation))
@@ -116,7 +125,9 @@ class Harness:
         predicate = Predicate(
             site_id=self.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=uids
         )
-        texts: dict[str, Any] = self.backend.fetch_texts(self.table, predicate)
+        texts: dict[str, Any] = self.backend.fetch_texts(
+            self.table, predicate, current=ANY_ROW
+        )
         return texts
 
     def fail_once_at(self, point: str) -> None:

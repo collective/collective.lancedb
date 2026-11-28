@@ -148,7 +148,7 @@ def worker_of(world: World, **kwargs: Any) -> IndexWorker:  # noqa: F811
     return world.worker(worker_settings=SHORT, **kwargs)
 
 
-# -- ensure_table (spec 02, 03-F1) ------------------------------------------------
+# -- ensure_table ------------------------------------------------
 
 
 def test_no_apply_after_lease_lost_during_ensure_table(
@@ -210,7 +210,7 @@ def test_apply_runs_after_ensure_table_when_lease_was_extended(
     assert worker.status().keepalive_exceeded == 0
 
 
-# -- maintenance (spec 03 5.1, 03-F1) ---------------------------------------------
+# -- maintenance ---------------------------------------------
 
 
 def due_now(world: World, slow: SlowBackend) -> tuple[IndexWorker, TableName]:  # noqa: F811
@@ -246,23 +246,37 @@ def test_lost_lease_stops_remaining_steps(
     assert not worker.status().holds_lease
 
 
-def test_exceeded_stops_remaining_steps_and_publishes_done_steps(
-    world: World,  # noqa: F811
-    slow: SlowBackend,
-) -> None:
-    worker, table = due_now(world, slow)
+def stuck_once(world: World, slow: SlowBackend) -> None:  # noqa: F811
+    """The first maintenance step outlives the keepalive's limit."""
 
     def stuck() -> None:
+        slow.during_step = None
         world.clock.now += SHORT.keepalive_max_seconds + 1
         wait_exceeded()
 
     slow.during_step = stuck
+
+
+def test_exceeded_stops_remaining_steps_and_publishes_nothing(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    # Once the lease is no longer extended, this process may not hold it:
+    # nothing is published, and the rest of the tick waits.
+    worker, table = due_now(world, slow)
+    world.save("/b", "u9")
+    stuck_once(world, slow)
     worker.tick()
     assert slow.steps_asked == 2
     assert worker.status().keepalive_exceeded == 1
-    # The index step ran: its version is published.
-    assert world.read("/a")["state"].published().version == slow.version(table)
-    assert world.backend.unindexed_rows(table) == 0
+    # The tick's write is published; nothing of maintenance is.
+    before = slow.version_before_maintain
+    assert world.read("/a")["state"].published().version == before
+    assert slow.version(table) != before  # the index step did run
+    assert worker.upkeep.due(table, now=world.clock())
+    assert world.rows("/b", "u9") == {}
+    # The lease is not taken for held: the next tick takes it again.
+    assert not worker.status().holds_lease
 
 
 def test_all_steps_run_while_lease_is_extended(
@@ -283,7 +297,7 @@ def test_all_steps_run_while_lease_is_extended(
     assert worker.status().holds_lease
 
 
-# -- the duplicate scan after a takeover (spec 02) ----------------------------------
+# -- the duplicate scan after a takeover ----------------------------------
 
 
 def test_duplicate_scan_runs_inside_keepalive(
@@ -422,7 +436,7 @@ def test_failed_duplicate_scan_is_not_retried_and_other_sites_are_scanned(
     assert slow.scans == 2
 
 
-# -- one table per tick (spec 03, 5.1) --------------------------------------------
+# -- one table per tick --------------------------------------------
 
 
 class CountingBackend(FakeBackend):
@@ -547,3 +561,441 @@ def test_maintenance_runs_only_with_lease(
     worker.tick()
     assert counting.maintained == []
     assert worker.upkeep.due(documents_table_name("/a"), now=world.clock())
+
+
+# -- a table whose maintenance keeps being interrupted ------------------------------
+
+
+class InterruptingBackend(CountingBackend):
+    """Every maintenance of the given tables stops before its first step,
+    as when a large table outlasts the lease's keepalive every time."""
+
+    def __init__(self, stuck: set[TableName]) -> None:
+        super().__init__()
+        self.stuck = stuck
+
+    def maintain(self, table: TableName, policy: Any, *, should_continue: Any = None):  # type: ignore[no-untyped-def]
+        if table in self.stuck:
+            should_continue = lambda: False  # noqa: E731
+        return super().maintain(table, policy, should_continue=should_continue)
+
+
+def due_everywhere(world: World, backend: CountingBackend) -> IndexWorker:  # noqa: F811
+    world.backend = backend
+    upkeep = UpkeepSchedule(UpkeepSettings(optimize_rows=1000, optimize_max_age=60))
+    worker = world.worker(upkeep=upkeep)
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker.tick()  # creates both tables; nothing is due yet
+    world.clock.now += 61  # both tables are due now
+    return worker
+
+
+def test_an_interrupted_table_does_not_keep_the_slot_from_the_next_site(
+    world: World,  # noqa: F811
+) -> None:
+    # The tables that are due take the one slot in turn;
+    # an interrupted table stays due but goes behind the others.
+    stuck = documents_table_name("/a")
+    backend = InterruptingBackend({stuck})
+    worker = due_everywhere(world, backend)
+    for _ in range(3):
+        worker.tick()
+    assert documents_table_name("/b") in backend.maintained
+    # The interrupted table is still tried again, not dropped.
+    assert backend.maintained.count(stuck) >= 2
+
+
+def test_two_interrupted_tables_do_not_starve_a_third(
+    world: World,  # noqa: F811
+) -> None:
+    from collective.lancedb.backend.schema import chunks_table_name
+
+    chunks = chunks_table_name("/a")
+    stuck = {documents_table_name("/a"), chunks}
+    backend = InterruptingBackend(stuck)
+    backend.ensure_chunks_table(chunks, 4)
+    with world.edit() as sites:
+        sites["/a"]["derived"] = (chunks,)
+    worker = due_everywhere(world, backend)
+    worker.upkeep.request(chunks)  # due until a maintenance finishes
+    # Three tables are due: each is tried within three ticks of the others.
+    for _ in range(4):
+        worker.tick()
+    assert documents_table_name("/b") in backend.maintained
+    assert chunks in backend.maintained
+
+
+def test_an_early_site_due_every_tick_does_not_starve_a_later_site(
+    world: World,  # noqa: F811
+) -> None:
+    # A review's trace: an early site keeps its documents and chunks tables
+    # due in every tick (each maintenance finishes, the next writes make
+    # it due again); a later site's table is due too.
+    from collective.lancedb.backend.schema import chunks_table_name
+
+    chunks = chunks_table_name("/a")
+    backend = CountingBackend()
+    backend.ensure_chunks_table(chunks, 4)
+    with world.edit() as sites:
+        sites["/a"]["derived"] = (chunks,)
+    worker = due_everywhere(world, backend)
+    later = documents_table_name("/b")
+    for _ in range(3):
+        worker.upkeep.request(documents_table_name("/a"))
+        worker.upkeep.request(chunks)
+        worker.tick()
+    assert later in backend.maintained
+
+
+def test_a_waiting_table_no_longer_due_does_not_hold_back_the_next(
+    world: World,  # noqa: F811
+) -> None:
+    # /a waited for the slot, then was maintained some other way and is no
+    # longer due: /b, seen after it in the same tick, need not leave the
+    # slot to it.
+    from collective.lancedb.backend.records import MaintenancePolicy
+
+    backend = CountingBackend()
+    worker = due_everywhere(world, backend)
+    first, later = documents_table_name("/a"), documents_table_name("/b")
+    worker.tick()  # /a takes the slot, /b waits
+    worker.upkeep.request(first)
+    worker.tick()  # /b, never tried, takes it; /a waits
+    report = backend.maintain(first, MaintenancePolicy(retention_seconds=900))
+    worker.upkeep.done(first, report, now=world.clock())
+    worker.upkeep.request(later)
+    backend.maintained.clear()
+    worker.tick()
+    assert backend.maintained == [later]
+
+
+# -- after a keepalive that gave up: the next tick, under the lease ------------
+
+
+@pytest.fixture
+def recoveries(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The sites checked as after taking the lease."""
+    from collective.lancedb.indexing import recovery
+
+    seen: list[str] = []
+    original = recovery.on_acquire
+
+    def on_acquire(session: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(session.site_id)
+        return original(session, *args, **kwargs)
+
+    monkeypatch.setattr(recovery, "on_acquire", on_acquire)
+    return seen
+
+
+def test_maintenance_runs_again_and_publishes_in_the_next_tick(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    recoveries: list[str],
+) -> None:
+    worker, table = due_now(world, slow)
+    stuck_once(world, slow)
+    worker.tick()
+    recoveries.clear()
+    world.clock.now += 1
+    worker.tick()
+    # Taken again as after a start: every site checked before it is written.
+    assert recoveries == ["/a", "/b"]
+    assert world.read("/a")["state"].published().version == slow.version(table)
+    assert not worker.upkeep.due(table, now=world.clock())
+    assert worker.status().holds_lease
+
+
+def test_nothing_is_written_while_another_writer_holds_the_lease(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    worker, _ = due_now(world, slow)
+    stuck_once(world, slow)
+    worker.tick()
+    published = world.read("/a")["state"].published().version
+    # Meanwhile the lease ran out and another process took it.
+    take_lease(world)
+    world.save("/a", "u3")
+    applied = slow.applied
+    world.clock.now += 1
+    worker.tick()
+    assert slow.applied == applied
+    assert world.read("/a")["state"].published().version == published
+    assert not worker.status().holds_lease
+
+
+def test_an_exceeded_duplicate_scan_requeues_nothing_and_runs_again(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+
+    def stuck() -> None:
+        if slow.scans == 1:
+            world.clock.now += SHORT.keepalive_max_seconds + 1
+            wait_exceeded()
+
+    slow.during_scan = stuck
+    worker.tick()
+    assert slow.scans == 1
+    assert worker.status().keepalive_exceeded == 1
+    # Not recorded: the scan did not commit.
+    assert worker.status().last_duplicate_scan is None
+    world.clock.now += 1
+    worker.tick()
+    assert slow.scans == 3  # /a and /b, read again under the lease
+    assert worker.status().last_duplicate_scan is not None
+
+
+def test_a_tick_stopped_after_its_commit_scans_nothing(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    recoveries: list[str],
+) -> None:
+    from collective.lancedb.indexing.worker import AfterCommitResult
+
+    world.save("/a", "u1")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+    gave_up = [False]
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> Any:
+        if session.site_id == "/a" and not gave_up[0]:
+            gave_up[0] = True
+            with kwargs["keepalive"]() as keep:
+                keep._exceeded.set()
+        return AfterCommitResult()
+
+    world.sites.after = after
+    worker.tick()
+    # The tick stopped after the site's work: its scan waits.
+    assert slow.scans == 0
+    recoveries.clear()
+    world.clock.now += 1
+    worker.tick()
+    # Taken again as after a start: checked before written, then scanned.
+    assert recoveries == ["/a", "/b"]
+    assert slow.scans == 1  # /a; /b has no table yet
+
+
+def test_a_table_made_while_the_keepalive_gave_up_is_checked_again(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    recoveries: list[str],
+) -> None:
+    world.save("/a", "u1")
+    worker = worker_of(world)
+
+    def stuck() -> None:
+        slow.during_ensure = None
+        world.clock.now += SHORT.keepalive_max_seconds + 1
+        wait_exceeded()
+
+    slow.during_ensure = stuck
+    worker.tick()
+    assert worker.status().keepalive_exceeded == 1
+    recoveries.clear()
+    world.clock.now += 1
+    worker.tick()
+    assert "/a" in recoveries
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+# -- a step that fails after its keepalive gave up ------------------------------
+
+
+def exceed_then_fail(world: World, error: str) -> Callable[[], None]:  # noqa: F811
+    def run() -> None:
+        world.clock.now += SHORT.keepalive_max_seconds + 1
+        wait_exceeded()
+        raise RuntimeError(error)
+
+    return run
+
+
+def test_maintenance_that_fails_after_giving_up_publishes_nothing(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    recoveries: list[str],
+) -> None:
+    worker, table = due_now(world, slow)
+    world.save("/b", "u9")
+    once = exceed_then_fail(world, "after the limit")
+
+    def step() -> None:
+        slow.during_step = None
+        once()
+
+    slow.during_step = step
+    worker.tick()
+    assert worker.status().keepalive_exceeded == 1
+    assert world.read("/a")["state"].published().version == slow.version_before_maintain
+    assert world.rows("/b", "u9") == {}
+    assert not worker.status().holds_lease
+    recoveries.clear()
+    world.clock.now += 1
+    worker.tick()
+    assert recoveries == ["/a", "/b"]
+    assert world.read("/a")["state"].published().version == slow.version(table)
+
+
+def test_a_table_made_that_fails_after_giving_up_stops_the_tick(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u2")
+    worker = worker_of(world)
+    once = exceed_then_fail(world, "after the limit")
+
+    def ensure() -> None:
+        slow.during_ensure = None
+        once()
+
+    slow.during_ensure = ensure
+    worker.tick()
+    assert worker.status().keepalive_exceeded == 1
+    assert world.rows("/b", "u2") == {}
+    assert not worker.status().holds_lease
+
+
+def duplicated(slow: SlowBackend, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scan finds u1 duplicated in every site that has a table."""
+    from collective.lancedb.backend.records import DuplicateReport
+
+    def find(table: TableName, *, limit: int) -> Any:
+        slow.scans += 1
+        if slow.during_scan is not None:
+            slow.during_scan()
+        return DuplicateReport(uids=("u1",), truncated=False, scanned_rows=2)
+
+    monkeypatch.setattr(slow, "find_duplicate_uids", find)
+
+
+def requeued(world: World, site: str) -> int:  # noqa: F811
+    return int(world.read(site)["outbox"].stats().pending)
+
+
+def test_a_scan_that_fails_after_giving_up_keeps_the_site_for_later(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u1")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+    duplicated(slow, monkeypatch)
+    failing = exceed_then_fail(world, "a read error after the limit")
+
+    def scan() -> None:
+        if slow.scans == 1:
+            failing()
+
+    slow.during_scan = scan
+    worker.tick()
+    # Neither site's duplicates were requeued: /a failed after giving up,
+    # and /b was not scanned in that tick.
+    assert slow.scans == 1
+    assert requeued(world, "/a") == requeued(world, "/b") == 0
+    assert worker.status().keepalive_exceeded == 1
+    world.clock.now += 1
+    worker.tick()
+    # Both, under the lease taken again.
+    assert slow.scans == 3
+    assert requeued(world, "/a") == requeued(world, "/b") == 1
+
+
+def test_a_scan_that_only_fails_is_not_tried_again(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.save("/a", "u1")
+    world.save("/b", "u1")
+    worker = worker_of(world)
+    scan_after_takeover(world, worker)
+    duplicated(slow, monkeypatch)
+
+    def scan() -> None:
+        if slow.scans == 1:
+            raise RuntimeError("a read error")
+
+    slow.during_scan = scan
+    worker.tick()
+    assert slow.scans == 2  # /a failed, /b went on
+    assert requeued(world, "/b") == 1 and requeued(world, "/a") == 0
+    assert worker.status().holds_lease
+
+
+# -- two actions in one after_commit -----------------------------------------------
+
+
+def two_actions(world: World, ran: list[str], *, give_up: bool) -> Any:  # noqa: F811
+    from collective.lancedb.indexing.worker import AfterCommitResult
+
+    def after(session: Any, backend: Any, state: Any, **kwargs: Any) -> Any:
+        if session.site_id != "/a" or ran:
+            return AfterCommitResult()
+        for name in ("first", "second", "third"):
+            # The first two check the lease and then keep it alive, as
+            # drop_unused and vector_index do; the third keeps it alive
+            # without asking first, as embedding does.
+            if name != "third" and not kwargs["lease_ok"]():
+                ran.append(f"{name}:not_run")
+                continue
+            with kwargs["keepalive"]() as keep:
+                if not keep.may_continue():
+                    ran.append(f"{name}:stopped")
+                    continue
+                ran.append(name)
+                if give_up and name == "first":
+                    world.clock.now += SHORT.keepalive_max_seconds + 1
+                    wait_exceeded()
+        return AfterCommitResult(did=True)
+
+    return after
+
+
+def test_an_action_after_one_that_gave_up_does_not_start(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+    recoveries: list[str],
+) -> None:
+    world.save("/a", "u1")
+    worker = worker_of(world)
+    worker.tick()
+    ran: list[str] = []
+    world.sites.after = two_actions(world, ran, give_up=True)
+    world.save("/a", "u2")
+    acquired = len([k for k in KEEPS])
+    worker.tick()
+    assert ran == ["first", "second:not_run", "third:stopped"]
+    # No keepalive was opened after the first: the lease was not extended
+    # again in this tick.
+    assert len(KEEPS) == acquired + 1
+    assert not worker.status().holds_lease
+    recoveries.clear()
+    world.clock.now += 1
+    worker.tick()
+    assert "/a" in recoveries
+
+
+def test_two_actions_both_run_while_the_lease_is_kept(
+    world: World,  # noqa: F811
+    slow: SlowBackend,
+) -> None:
+    world.save("/a", "u1")
+    worker = worker_of(world)
+    worker.tick()
+    ran: list[str] = []
+    world.sites.after = two_actions(world, ran, give_up=False)
+    world.save("/a", "u2")
+    worker.tick()
+    assert ran == ["first", "second", "third"]
+    assert worker.status().holds_lease

@@ -12,6 +12,11 @@ from typing import Any
 
 import pytest
 
+#: "Enter the words to search for." in Japanese.
+ENTER_JA = (
+    "\u691c\u7d22\u8a9e\u3092\u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044\u3002"
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -146,3 +151,83 @@ def test_main_prints_sha256_and_fails_on_a_problem(
     out = capsys.readouterr().out
     assert f"sha256 {check_dist.sha256(s)}  s.tar.gz" in out
     assert "problem(s)" in out
+
+
+# -- translations ---------------------------------------------------------------
+
+PO = "collective/lancedb/locales/ja/LC_MESSAGES/collective.lancedb.po"
+MO = PO[: -len(".po")] + ".mo"
+PO_TEXT = (
+    'msgid ""\nmsgstr ""\n"Content-Type: text/plain; charset=UTF-8\\n"\n\n'
+    f'msgid "search_enter_words"\nmsgstr "{ENTER_JA}"\n'
+)
+
+
+def mo_bytes(po_text: str) -> bytes:
+    return check_dist.compile_po(po_text.encode("utf-8"), "collective.lancedb")
+
+
+def archives_with(tmp_path: Path, files: dict[str, bytes]) -> tuple[Path, Path]:
+    s = tmp_path / "s.tar.gz"
+    with tarfile.open(s, "w:gz") as archive:
+        for name in [*DATA, PO]:
+            data = b"x"
+            info = tarfile.TarInfo(f"collective_lancedb-1/src/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"collective_lancedb-1/src/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    w = tmp_path / "w.whl"
+    with zipfile.ZipFile(w, "w") as archive:
+        for name in [*DATA, PO]:
+            archive.writestr(name, "x")
+        for name, data in files.items():
+            archive.writestr(name, data)
+        archive.writestr("collective_lancedb-1.dist-info/METADATA", METADATA)
+    return s, w
+
+
+def expected(po_text: str = PO_TEXT) -> dict[str, dict[str, str]]:
+    return {MO: check_dist.catalog_of(mo_bytes(po_text))}
+
+
+def test_translations_built_from_the_po_pass(tmp_path: Path) -> None:
+    s, w = archives_with(tmp_path, {MO: mo_bytes(PO_TEXT)})
+    assert check_dist.check(s, w, [*DATA, PO], expected()) == []
+
+
+def test_a_missing_mo_is_found(tmp_path: Path) -> None:
+    s, w = archives_with(tmp_path, {})
+    assert check_dist.check(s, w, [*DATA, PO], expected()) == [
+        f"sdist lacks src/{MO}",
+        f"wheel lacks {MO}",
+    ]
+
+
+def test_a_stale_translation_is_found(tmp_path: Path) -> None:
+    # Only a msgstr changed in the .po; the .mo was not built again.
+    old = mo_bytes(PO_TEXT.replace(ENTER_JA, "old"))
+    s, w = archives_with(tmp_path, {MO: old})
+    assert check_dist.check(s, w, [*DATA, PO], expected()) == [
+        f"sdist has a stale src/{MO}",
+        f"wheel has a stale {MO}",
+    ]
+
+
+def test_a_new_message_missing_from_the_mo_is_found(tmp_path: Path) -> None:
+    newer = (
+        PO_TEXT + '\nmsgid "search_results_count_hybrid"\nmsgstr "${number} \u4ef6"\n'
+    )
+    s, w = archives_with(tmp_path, {MO: mo_bytes(PO_TEXT)})
+    assert check_dist.check(s, w, [*DATA, PO], expected(newer)) == [
+        f"sdist has a stale src/{MO}",
+        f"wheel has a stale {MO}",
+    ]
+
+
+def test_translations_expected_from_the_tracked_po_files() -> None:
+    found = check_dist.expected_translations()
+    assert MO in found
+    assert found[MO]["search_enter_words"] == ENTER_JA

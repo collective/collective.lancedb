@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import body_unsettled
 from ZODB.POSException import ConflictError
 
 from collective.lancedb.indexing import outbox as outbox_module
@@ -113,7 +114,8 @@ def test_install_creates_structure_before_first_write() -> None:
 
 
 def test_first_key_delete_conflicts_with_a_concurrent_add(file_db: Any) -> None:
-    """The BTrees property form d works around (recorded, not required)."""
+    """The BTrees property the queue works around by leaving the removal of
+    keys to the sweep (recorded, not required)."""
     from BTrees.OOBTree import OOBTree
 
     setup = open_conn(file_db)
@@ -270,9 +272,7 @@ def test_tick_writes_no_queue_tree(file_db: Any, action: str) -> None:
     elif action == "dead":
         outbox.retry(work, now=NOW, error="OSError", max_attempts=1)
     else:
-        (taken,) = [
-            w for w in outbox.claim(200, now=NOW, after_takeover=True) if w.uid == "u1"
-        ]
+        (taken,) = [w for w in outbox.claim(200, now=NOW) if w.uid == "u1"]
         outbox.complete(taken)
     assert written_trees(connection) == set()
     connection.manager.abort()
@@ -308,7 +308,7 @@ def _restart(db: Any) -> None:
     "operation", ["body_success", "requeue", "replaced", "cursor_write"]
 )
 def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) -> None:
-    """02-F3: a dead job whose keys were swept first, then made done by
+    """A dead job whose keys were swept first, then made done by
     another operation, is still removed by a round after a restart."""
     prefilled(file_db, 0)
     seed(file_db, "u1")
@@ -345,12 +345,12 @@ def test_dead_record_is_reclaimed_after_restart(file_db: Any, operation: str) ->
     assert outbox.count_states()["done"] == 0
     if operation == "requeue":
         assert outbox.count_states()["pending"] == 1
-        assert outbox.body_unsettled(["u1"]) == {"u1"}
+        assert body_unsettled(outbox, ["u1"]) == {"u1"}
     elif operation == "replaced":
         assert outbox.count_states()["dead"] == 1
-        assert outbox.body_unsettled(["u1"]) == {"u1"}
+        assert body_unsettled(outbox, ["u1"]) == {"u1"}
     else:
-        assert outbox.body_unsettled(["u1"]) == frozenset()
+        assert body_unsettled(outbox, ["u1"]) == frozenset()
     check.close()
 
 

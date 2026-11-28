@@ -11,9 +11,11 @@ from plone.app.testing import setRoles
 from plone.base.utils import get_installer
 from zope.schema.interfaces import TooSmall
 
+from collective.lancedb import reasons
 from collective.lancedb.interfaces import ILanceDBSettings
 from collective.lancedb.interfaces import retention_minimum
 from collective.lancedb.interfaces import retention_reader_bound
+from collective.lancedb.vector.service import search_unavailable_reason
 
 from .conftest import Site
 
@@ -75,3 +77,53 @@ def test_uninstall_removes_controlpanel_and_records(integration: Any) -> None:
     assert "collective-lancedb" not in ids
     assert f"{PREFIX}.retention_seconds" not in portal.portal_registry.records
     assert f"{PREFIX}.optimize_rows" not in portal.portal_registry.records
+
+
+def test_search_page_ranking_is_a_setting(site: Site) -> None:
+    registry = site.portal.portal_registry
+    settings = registry.forInterface(ILanceDBSettings, prefix=PREFIX)
+    assert settings.site_search_mode == "keyword"
+    browser = site.browser("siteadmin")
+    browser.open(f"{site.url}/@@lancedb-controlpanel")
+    assert "form.widgets.site_search_mode" in browser.contents
+    # Only with the hybrid ranking asked for: whether it is available.
+    assert "lancedb-site-search-state" not in browser.contents
+    settings.site_search_mode = "hybrid"
+    transaction.commit()
+    browser.open(f"{site.url}/@@lancedb-controlpanel")
+    # Vector search is off by default, or not installed in this
+    # environment: the line names the reason this process has.
+    reason = search_unavailable_reason(site.portal)
+    assert reason in reasons.NOT_OFFERED
+    assert (
+        f"Hybrid ranking of the search page: not available ({reason})"
+        in browser.contents
+    )
+
+
+def test_upgrade_adds_the_search_page_setting(site: Site) -> None:
+    registry = site.portal.portal_registry
+    key = f"{PREFIX}.site_search_mode"
+    del registry.records[key]
+    setup = site.portal.portal_setup
+    setup.setLastVersionForProfile("collective.lancedb:default", "1000")
+    from Products.GenericSetup.upgrade import listUpgradeSteps
+
+    steps = listUpgradeSteps(setup, "collective.lancedb:default", "1000")
+    assert steps
+    setup.upgradeProfile("collective.lancedb:default")
+    assert registry.records[key].value == "keyword"
+    assert setup.getLastVersionForProfile("collective.lancedb:default") == ("1002",)
+
+
+def test_upgrade_keeps_the_other_settings(site: Site) -> None:
+    registry = site.portal.portal_registry
+    registry[f"{PREFIX}.vector_enabled"] = True
+    registry[f"{PREFIX}.optimize_rows"] = 2000
+    del registry.records[f"{PREFIX}.site_search_mode"]
+    setup = site.portal.portal_setup
+    setup.setLastVersionForProfile("collective.lancedb:default", "1000")
+    setup.upgradeProfile("collective.lancedb:default")
+    assert registry[f"{PREFIX}.vector_enabled"] is True
+    assert registry[f"{PREFIX}.optimize_rows"] == 2000
+    assert registry[f"{PREFIX}.site_search_mode"] == "keyword"

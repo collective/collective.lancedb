@@ -16,6 +16,7 @@ PURE = [
     "embedding/interfaces.py",
     "embedding/models.py",
     "vector/availability.py",
+    "vector/cache.py",
     "vector/chunker.py",
     "vector/hybrid.py",
     "vector/search.py",

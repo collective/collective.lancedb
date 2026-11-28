@@ -54,9 +54,9 @@ class EmbeddingDimensionMismatch(RuntimeError):
 
 
 class EmbeddingInputTooLong(RuntimeError):
-    """A text has more tokens than the model takes.
+    """A passage has more tokens than the model takes.
 
-    The model would drop the end of the text without saying so.
+    The model would drop the end of the passage without saying so.
     """
 
 
@@ -190,6 +190,8 @@ VECTOR_NOT_INSTALLED = reasons.VECTOR_NOT_INSTALLED
 EMBEDDING_UNAVAILABLE = reasons.EMBEDDING_UNAVAILABLE
 
 _CPU_PROVIDERS = ["CPUExecutionProvider"]
+#: Only for the cache build (``collective.lancedb.vector.cache_tools``).
+CUDA_PROVIDER = "CUDAExecutionProvider"
 _POOLING = {"mean": "MEAN"}
 
 
@@ -238,10 +240,12 @@ class _Engine:
     counter: Any = None
     max_tokens: int = 0
     revision: str | None = None
+    #: The execution provider the model's session runs on.
+    execution: str | None = None
     loading: bool = False
 
 
-_engines: dict[tuple[str, int], _Engine] = {}
+_engines: dict[tuple[str, int, bool], _Engine] = {}
 _providers: dict[tuple[str, int, bool], FastEmbedProvider] = {}
 _cache_lock = threading.Lock()
 #: Registering a model changes a list of the library that the whole process
@@ -258,14 +262,22 @@ class FastEmbedProvider:
     files; a search never does.
     """
 
-    def __init__(self, spec: ModelSpec, *, threads: int, allow_download: bool) -> None:
+    def __init__(
+        self,
+        spec: ModelSpec,
+        *,
+        threads: int,
+        allow_download: bool,
+        gpu: bool = False,
+    ) -> None:
         if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
             raise ValueError("threads must be an integer of 1 or more")
         self._spec = spec
         self._threads = threads
         self._allow_download = allow_download
+        self._gpu = gpu
         with _cache_lock:
-            self._engine = _engines.setdefault((spec.model_id, threads), _Engine())
+            self._engine = _engines.setdefault((spec.model_id, threads, gpu), _Engine())
         #: When this provider's last attempt to load failed, and why. Kept
         #: per provider: a failed local load does not hold back the worker's
         #: download, nor the other way round.
@@ -302,6 +314,10 @@ class FastEmbedProvider:
     def revision(self) -> str | None:
         """The name of the model snapshot that was loaded, when known."""
         return self._engine.revision
+
+    def execution(self) -> str | None:
+        """The execution provider the loaded model runs on, when known."""
+        return self._engine.execution
 
     # -- loading ----------------------------------------------------------------
 
@@ -360,7 +376,13 @@ class FastEmbedProvider:
             if engine.model is None:
                 engine.loading = True
                 try:
-                    _load(engine, self._spec, self._threads, self._allow_download)
+                    _load(
+                        engine,
+                        self._spec,
+                        self._threads,
+                        self._allow_download,
+                        gpu=self._gpu,
+                    )
                 except EmbeddingUnavailable as exc:
                     self._failed(exc.reason, exc.detail)
                     raise
@@ -405,18 +427,23 @@ class FastEmbedProvider:
     # -- embedding (EmbeddingProvider) --------------------------------------------
 
     def embed_passages(self, texts: Sequence[str]) -> list[Vector]:
-        return self._embed([self._spec.passage_prefix + text for text in texts])
-
-    def embed_query(self, text: str) -> Vector:
-        return self._embed([self._spec.query_prefix + text])[0]
-
-    def _embed(self, inputs: list[str]) -> list[Vector]:
+        inputs = [self._spec.passage_prefix + text for text in texts]
         engine = self._loaded()
         for text in inputs:
-            # The model would cut a longer text and embed what is left.
+            # Passages are chunked to fit; a longer one would lose its end
+            # unnoticed.
             check_token_count(
                 len(engine.counter.encode(text).ids), limit=engine.max_tokens
             )
+        return self._embed(engine, inputs)
+
+    def embed_query(self, text: str) -> Vector:
+        # Not counted: the model's tokenizer cuts a longer query to the
+        # model's limit, and the search is answered with what it keeps.
+        engine = self._loaded()
+        return self._embed(engine, [self._spec.query_prefix + text])[0]
+
+    def _embed(self, engine: _Engine, inputs: list[str]) -> list[Vector]:
         vectors: list[Vector] = []
         for start in range(0, len(inputs), BATCH_SIZE):
             batch = inputs[start : start + BATCH_SIZE]
@@ -452,7 +479,14 @@ def shared_provider(model_id: str, *, allow_download: bool) -> FastEmbedProvider
     return provider
 
 
-def _load(engine: _Engine, spec: ModelSpec, threads: int, allow_download: bool) -> None:
+def _load(
+    engine: _Engine,
+    spec: ModelSpec,
+    threads: int,
+    allow_download: bool,
+    *,
+    gpu: bool = False,
+) -> None:
     try:
         from fastembed import TextEmbedding
     except ImportError as exc:
@@ -461,15 +495,36 @@ def _load(engine: _Engine, spec: ModelSpec, threads: int, allow_download: bool) 
         ) from exc
     _register(spec)
     # The CPU provider is named: with a GPU build of ONNX Runtime installed
-    # the library would otherwise pick the GPU on its own. The cache
-    # directory is not named: the library then reads it from its own
-    # environment variable.
-    model = TextEmbedding(
-        model_name=spec.model_id,
-        threads=threads,
-        providers=list(_CPU_PROVIDERS),
-        local_files_only=not allow_download,
-    )
+    # the library would otherwise pick the GPU on its own. Only the cache
+    # build, outside Plone, asks for the GPU. The cache directory is not
+    # named: the library then reads it from its own environment variable.
+    providers = list(_CPU_PROVIDERS)
+    if gpu:
+        _find_cuda_libraries()
+        providers = [CUDA_PROVIDER]
+    try:
+        model = TextEmbedding(
+            model_name=spec.model_id,
+            threads=threads,
+            providers=providers,
+            local_files_only=not allow_download,
+        )
+    except ValueError as exc:
+        if not gpu:
+            raise
+        # A build of ONNX Runtime without the GPU refuses the provider.
+        raise EmbeddingUnavailable(
+            EMBEDDING_UNAVAILABLE, f"the GPU provider is not available ({exc})"
+        ) from exc
+    taken = session_providers(model)
+    if gpu and (not taken or taken[0] != CUDA_PROVIDER):
+        # The library only warns when it falls back to the CPU: a build
+        # meant for the GPU would run on the CPU unnoticed.
+        raise EmbeddingUnavailable(
+            EMBEDDING_UNAVAILABLE,
+            f"the model did not get the GPU (providers: {taken or 'unknown'})",
+        )
+    engine.execution = taken[0] if taken else None
     inner = getattr(model, "model", None)
     tokenizer = getattr(inner, "tokenizer", None)
     if tokenizer is None:
@@ -485,6 +540,49 @@ def _load(engine: _Engine, spec: ModelSpec, threads: int, allow_download: bool) 
     engine.revision = _revision_of(getattr(inner, "_model_dir", None))
     # Last: other threads take a set model as "loaded".
     engine.model = model
+
+
+def session_providers(model: Any) -> list[str] | None:
+    """The execution providers of the model's ONNX Runtime session, in the
+    order it uses them; None when the session cannot be reached."""
+    session = getattr(getattr(model, "model", None), "model", None)
+    get = getattr(session, "get_providers", None)
+    if not callable(get):
+        return None
+    try:
+        found = get()
+    except Exception:
+        return None
+    if not isinstance(found, list | tuple) or not all(
+        isinstance(n, str) for n in found
+    ):
+        return None
+    return list(found)
+
+
+def runtime_version() -> str | None:
+    """The version of the ONNX Runtime that is imported. With the GPU build
+    installed over the CPU build, both distributions are listed, and only
+    one is used."""
+    try:
+        import onnxruntime
+    except ImportError:
+        return None
+    version = getattr(onnxruntime, "__version__", None)
+    return version if isinstance(version, str) else None
+
+
+def _find_cuda_libraries() -> None:
+    """Load the CUDA libraries that pip installs with ONNX Runtime's GPU
+    build (the extras ``cuda`` and ``cudnn``); without this they are not
+    found."""
+    try:
+        import onnxruntime
+    except ImportError:
+        return
+    preload = getattr(onnxruntime, "preload_dlls", None)
+    if callable(preload):
+        preload()
 
 
 def truncation_limit(tokenizer: Any) -> int | None:

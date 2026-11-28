@@ -1,4 +1,4 @@
-"""Maintenance of a real table (spec 03 5.2)."""
+"""Maintenance of a real table."""
 
 from __future__ import annotations
 
@@ -10,9 +10,12 @@ import pytest
 from tests.embedded.test_embedded import TABLE
 from tests.embedded.test_embedded import record
 from tests.embedded.test_embedded import write
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.records import MaintenancePolicy
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -74,6 +77,8 @@ def test_search_results_unchanged_by_maintenance(backend: EmbeddedBackend) -> No
             None,
             body,
             FilterColumns(("a",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     # Several versions: first writes, rewrites, and deletes.
@@ -99,7 +104,7 @@ def test_search_results_unchanged_by_maintenance(backend: EmbeddedBackend) -> No
         for query in queries:
             node = parse_catalog_text(query).node
             assert node is not None
-            result = backend.match_uids(TABLE, everyone, node)
+            result = backend.match_uids(TABLE, everyone, node, current=EVERY_UID)
             assert result.complete, result
             found[query] = sorted(result.ranks)
         return found

@@ -34,7 +34,7 @@ def portal(integration: Any) -> Any:
     setSite(previous)
 
 
-def test_install_creates_three_mappings(portal: Any) -> None:
+def test_install_creates_the_mappings(portal: Any) -> None:
     annotations = IAnnotations(portal)
     for key in manifest.KEYS:
         assert type(annotations[key]) is PersistentMapping

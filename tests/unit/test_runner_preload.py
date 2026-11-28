@@ -1,5 +1,4 @@
-"""The embedding model is loaded in the background once the worker started
-(spec 02 section 15, Phase 4; spec 09 4.3)."""
+"""The embedding model is loaded in the background once the worker started."""
 
 from __future__ import annotations
 
@@ -57,7 +56,7 @@ def test_preload_does_not_hold_up_the_start(
     release = threading.Event()
     entered = threading.Event()
 
-    def slow(db: Any) -> None:
+    def slow(db: Any, **kw: Any) -> None:
         entered.set()
         release.wait(5)
 
@@ -72,8 +71,26 @@ def test_preload_does_not_hold_up_the_start(
     wait_for_preload()
 
 
-def test_no_preload_for_a_reader(vectorize: StandIn) -> None:
-    start(Role.READER)
+def test_a_writer_preloads_as_a_writer(vectorize: StandIn) -> None:
+    start()
+    wait_for_preload()
+    assert vectorize.preload_readers == [False]
+
+
+def test_a_reader_preloads_once_as_a_reader(vectorize: StandIn) -> None:
+    # A reader's first hybrid search must not load the model itself; the
+    # reader loads it without downloading (a request never downloads).
+    start(Role.READER, requests=3)
+    wait_for_preload()
+    assert StubWorker.started == 0
+    assert vectorize.preloads == [Event.database]
+    assert vectorize.preload_readers == [True]
+
+
+def test_no_preload_for_a_process_that_neither_searches_nor_writes(
+    vectorize: StandIn,
+) -> None:
+    start(Role.NONE)
     wait_for_preload()
     assert vectorize.preloads == []
 
@@ -92,7 +109,7 @@ def test_preload_failure_is_logged_and_the_worker_stays(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def broken(db: Any) -> None:
+    def broken(db: Any, **kw: Any) -> None:
         raise RuntimeError("cannot load")
 
     monkeypatch.setattr(vectorize, "preload_if_enabled", broken)

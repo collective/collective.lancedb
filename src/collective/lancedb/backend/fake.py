@@ -18,12 +18,17 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 
 import pyarrow as pa
 
+from collective.lancedb.backend import vector_index
+from collective.lancedb.backend.cache import cache_width
+from collective.lancedb.backend.cache import distinct_rows
+from collective.lancedb.backend.cache import require_cache_keys
 from collective.lancedb.backend.chunks import cosine_distance
 from collective.lancedb.backend.chunks import generations_by_uid
 from collective.lancedb.backend.chunks import plan_chunk_sets
@@ -35,17 +40,22 @@ from collective.lancedb.backend.chunks import vector_page
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
+from collective.lancedb.backend.errors import WriteStopped
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import chunk_predicate_matches
 from collective.lancedb.backend.predicate import predicate_matches
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import CacheWrite
+from collective.lancedb.backend.records import ChunkKeyPage
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import DuplicateReport
 from collective.lancedb.backend.records import FilterUpdate
+from collective.lancedb.backend.records import KeyPage
 from collective.lancedb.backend.records import MaintenancePolicy
 from collective.lancedb.backend.records import MaintenanceReport
 from collective.lancedb.backend.records import RowState
@@ -55,17 +65,29 @@ from collective.lancedb.backend.records import VectorPage
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.records import validate_batch
 from collective.lancedb.backend.rows import Row
+from collective.lancedb.backend.rows import check_key_limit
 from collective.lancedb.backend.rows import check_read_records
+from collective.lancedb.backend.rows import chunk_key
 from collective.lancedb.backend.rows import document_record
 from collective.lancedb.backend.rows import document_text
 from collective.lancedb.backend.rows import live_newest
 from collective.lancedb.backend.rows import newest
 from collective.lancedb.backend.rows import plan_batch
 from collective.lancedb.backend.rows import require_uids
+from collective.lancedb.backend.rows import row_key
 from collective.lancedb.backend.rows import row_state
 from collective.lancedb.backend.rows import selected_uids
+from collective.lancedb.backend.schema import CACHE_METADATA_KEY
+from collective.lancedb.backend.schema import CHUNK_KEY_FIELD
+from collective.lancedb.backend.schema import INDEX_PLAN
+from collective.lancedb.backend.schema import cache_schema
+from collective.lancedb.backend.schema import chunk_table_shape
 from collective.lancedb.backend.schema import chunks_schema
+from collective.lancedb.backend.schema import document_table_shape
+from collective.lancedb.backend.schema import missing_fields
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.backend.vector_index import VectorIndexState
+from collective.lancedb.security.current import CurrentVersions
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Not
@@ -73,6 +95,22 @@ from collective.lancedb.text.ast import Phrase
 from collective.lancedb.text.ast import Term
 from collective.lancedb.text.ast import TextQuery
 from collective.lancedb.text.fulltext import FullTextResult
+
+_chunk_table_shape = chunk_table_shape
+
+
+def _in_schema(row: Row, schema: pa.Schema) -> Row:
+    """The row with the columns the table has only, as LanceDB writes it."""
+    names = set(schema.names)
+    return {key: value for key, value in row.items() if key in names}
+
+
+def _add_missing(state: _Table, current: pa.Schema) -> None:
+    added = missing_fields(state.schema, current)
+    for added_field in added:
+        state.schema = state.schema.append(added_field)
+    state.rows = [{**row, **dict.fromkeys(added.names)} for row in state.rows]
+    state.version += 1
 
 
 @dataclass
@@ -83,6 +121,14 @@ class _Table:
     unindexed: int = 0
     #: As LanceDB: each write of rows adds one, compaction makes one.
     fragments: int = 0
+    #: Index name -> segments, as LanceDB names them: an optimization adds
+    #: one to every index when rows wait, and merges an index above the
+    #: policy's limit.
+    segments: dict[str, int] = field(
+        default_factory=lambda: {f"{spec.column}_idx": 1 for spec in INDEX_PLAN}
+    )
+    #: What a build of the vector index reported (chunks tables only).
+    vector_index: VectorIndexState | None = None
 
     def by_uid(self, uids: Sequence[str]) -> dict[str, list[Row]]:
         wanted = set(uids)
@@ -151,8 +197,30 @@ class FakeBackend:
             existing = self._tables.get(table)
             if existing is None:
                 self._tables[table] = _Table(schema=table_schema())
-            elif not existing.schema.equals(table_schema()):
+            elif document_table_shape(existing.schema) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
+
+    def document_table_shape(self, table: TableName) -> TableShape:
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                return "missing"
+            return document_table_shape(existing.schema)
+
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        self._writable()
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the dates of {table} were not added")
+        with self._lock:
+            state = self._table(table)
+            if document_table_shape(state.schema) == "older":
+                _add_missing(state, table_schema())
+            return document_table_shape(state.schema)
 
     def list_tables(self) -> list[TableName]:
         return sorted(self._tables)
@@ -172,7 +240,9 @@ class FakeBackend:
             uids = [item.uid for item in batch.items()]
             plan = plan_batch(batch, state.by_uid(uids))
             if plan.repaired:
-                state.rows.extend(dict(row) for row in plan.repaired)
+                state.rows.extend(
+                    _in_schema(row, state.schema) for row in plan.repaired
+                )
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.repaired)
@@ -183,6 +253,8 @@ class FakeBackend:
                     if not (
                         row["uid"] in plan.cutoffs
                         and row["indexed_at"] < plan.cutoffs[row["uid"]]
+                        and str(row["generation"])
+                        <= plan.repaired_generations[row["uid"]]
                     )
                 ]
                 state.version += 1
@@ -190,7 +262,7 @@ class FakeBackend:
             if plan.rows:
                 written = {row["uid"] for row in plan.rows}
                 state.rows = [row for row in state.rows if row["uid"] not in written]
-                state.rows.extend(dict(row) for row in plan.rows)
+                state.rows.extend(_in_schema(row, state.schema) for row in plan.rows)
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.rows)
@@ -230,11 +302,15 @@ class FakeBackend:
         predicate: Predicate,
         node: TextQuery,
         *,
+        current: CurrentVersions,
         deadline: float | None = None,
+        with_scores: bool = False,
     ) -> FullTextResult:
         """The scripted uids, in their order, that match ``predicate``.
+        No scores: the fake does not rank (``with_scores`` is ignored).
 
-        The words of ``node`` are not looked at.
+        The words of ``node`` are not looked at. A uid matches only through
+        a row that ``current`` accepts.
         """
         if not isinstance(node, Term | Phrase | Not | All | AnyOf):
             raise ValueError("node must be a text query")
@@ -246,7 +322,10 @@ class FakeBackend:
         if script.reason is not None:
             return FullTextResult(complete=False, reason=script.reason)
         matching = {
-            row["uid"] for row in state.rows if predicate_matches(predicate, row)
+            row["uid"]
+            for row in state.rows
+            if predicate_matches(predicate, row)
+            and current.accepts(row["uid"], row["body_version"], row["body_contract"])
         }
         ordered = [uid for uid in dict.fromkeys(script.uids) if uid in matching]
         return FullTextResult(
@@ -266,6 +345,9 @@ class FakeBackend:
 
     def unindexed_rows(self, table: TableName) -> int:
         return self._table(table).unindexed
+
+    def index_segments(self, table: TableName) -> dict[str, int]:
+        return dict(self._table(table).segments)
 
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
         state = self._table(table)
@@ -303,13 +385,20 @@ class FakeBackend:
         return [(uid, str(live[uid]["generation"])) for uid in sorted(live)]
 
     def fetch_texts(
-        self, table: TableName, predicate: Predicate, *, body_limit: int | None = None
+        self,
+        table: TableName,
+        predicate: Predicate,
+        *,
+        current: CurrentVersions,
+        body_limit: int | None = None,
     ) -> dict[str, DocumentText]:
         require_uids(predicate, body_limit)
         state = self._table(table)
         matching: dict[str, list[Row]] = {}
         for row in state.rows:
-            if predicate_matches(predicate, row):
+            if predicate_matches(predicate, row) and current.accepts(
+                row["uid"], row["body_version"], row["body_contract"]
+            ):
                 matching.setdefault(row["uid"], []).append(row)
         return {
             uid: document_text(newest(rows), body_limit)
@@ -332,9 +421,54 @@ class FakeBackend:
             if existing is None:
                 self._tables[table] = _Table(schema=schema)
                 return True
-            if not existing.schema.equals(schema):
+            if _chunk_table_shape(existing.schema, dimension) == "other":
                 raise SchemaMismatch(f"table {table} has other columns")
             return False
+
+    def chunk_table_shape(self, table: TableName, dimension: int) -> TableShape:
+        require_dimension(dimension)
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                return "missing"
+            return _chunk_table_shape(existing.schema, dimension)
+
+    def add_chunk_columns(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        self._writable()
+        require_dimension(dimension)
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the column of {table} was not added")
+        with self._lock:
+            state = self._table(table)
+            if _chunk_table_shape(state.schema, dimension) == "older":
+                _add_missing(state, chunks_schema(dimension))
+            return _chunk_table_shape(state.schema, dimension)
+
+    def chunk_vectors(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> dict[str, dict[str, list[float]]]:
+        check_key_limit(limit)
+        name = CHUNK_KEY_FIELD.name
+        with self._lock:
+            state, _ = self._chunks(table)
+            if name not in state.schema.names:
+                return {}
+            wanted = set(uids)
+            rows = [
+                row
+                for row in state.rows
+                if row["uid"] in wanted and row.get(name) is not None
+            ][:limit]
+        found: dict[str, dict[str, list[float]]] = {}
+        for row in rows:
+            found.setdefault(row["uid"], {})[row[name]] = list(row["vector"])
+        return found
 
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
         self._writable()
@@ -360,14 +494,34 @@ class FakeBackend:
             if plan.replaced:
                 replaced = set(plan.replaced)
                 kept = {(row["uid"], row["chunk_index"]) for row in plan.rows}
+                bounds = {item.uid: item.generation for item in items}
+                # Chunks newer than the set (left from a table that was
+                # taken back) are removed as a whole before the set is
+                # written; of the others, those the set no longer has.
+                ahead = {
+                    row["uid"]
+                    for row in state.rows
+                    if row["uid"] in replaced
+                    and row["uid"] not in plan.skipped_missing
+                    and row["generation"] > bounds[row["uid"]]
+                }
                 removed = sum(
                     1
                     for row in state.rows
                     if row["uid"] in replaced
-                    and (row["uid"], row["chunk_index"]) not in kept
+                    and (
+                        row["uid"] in ahead
+                        or (row["uid"], row["chunk_index"]) not in kept
+                    )
                 )
                 state.rows = [row for row in state.rows if row["uid"] not in replaced]
-                state.rows.extend(plan.rows)
+                # Columns the table does not have are dropped, as LanceDB
+                # drops them.
+                names = set(state.schema.names)
+                state.rows.extend(
+                    {key: value for key, value in row.items() if key in names}
+                    for row in plan.rows
+                )
                 state.version += 1
                 state.fragments += 1
                 state.unindexed += len(plan.rows)
@@ -407,6 +561,58 @@ class FakeBackend:
                 state.fragments += 1
             return len(changes)
 
+    def scan_document_keys(
+        self, table: TableName, site_id: str, *, after_uid: str | None, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        rows = sorted(
+            (
+                row
+                for row in self._table(table).rows
+                if row["site_id"] == site_id
+                and (after_uid is None or row["uid"] > after_uid)
+            ),
+            key=lambda row: row["uid"],
+        )
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def document_keys(
+        self, table: TableName, site_id: str, uids: Sequence[str], *, limit: int
+    ) -> KeyPage:
+        check_key_limit(limit)
+        wanted = set(uids)
+        rows = [
+            row
+            for row in self._table(table).rows
+            if row["site_id"] == site_id and row["uid"] in wanted
+        ]
+        return KeyPage(
+            rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
+    def count_live_rows(self, table: TableName, site_id: str) -> int:
+        return sum(
+            1
+            for row in self._table(table).rows
+            if row["site_id"] == site_id and not row["is_deleted"]
+        )
+
+    def chunk_keys(
+        self, table: TableName, uids: Sequence[str], *, limit: int
+    ) -> ChunkKeyPage:
+        check_key_limit(limit)
+        state, _ = self._chunks(table)
+        wanted = set(uids)
+        rows = sorted(
+            (row for row in state.rows if row["uid"] in wanted),
+            key=lambda row: (row["uid"], row["chunk_index"]),
+        )
+        return ChunkKeyPage(
+            rows=tuple(chunk_key(row) for row in rows[:limit]), cut=len(rows) > limit
+        )
+
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]
     ) -> dict[str, str]:
@@ -414,9 +620,51 @@ class FakeBackend:
         wanted = set(uids)
         return generations_by_uid(row for row in state.rows if row["uid"] in wanted)
 
+    def chunk_uids_between(
+        self,
+        table: TableName,
+        *,
+        after_uid: str | None,
+        through_uid: str | None,
+        without: Sequence[str],
+        limit: int,
+    ) -> list[str]:
+        state, _ = self._chunks(table)
+        known = set(without)
+        rows = [
+            row
+            for row in state.rows
+            if (not after_uid or row["uid"] > after_uid)
+            and (through_uid is None or row["uid"] <= through_uid)
+            and row["uid"] not in known
+        ]
+        return sorted({str(row["uid"]) for row in rows[:limit]})
+
     def count_chunks(self, table: TableName) -> int:
         state, _ = self._chunks(table)
         return len(state.rows)
+
+    def vector_index_state(self, table: TableName) -> VectorIndexState | None:
+        # The fake has no index: its search compares every row. What a
+        # build would report is kept for the status page's tests.
+        state, _ = self._chunks(table)
+        return state.vector_index
+
+    def build_vector_index(self, table: TableName) -> str:
+        self._writable()
+        with self._lock:
+            state, _ = self._chunks(table)
+            if state.vector_index is None and len(state.rows) < vector_index.MIN_ROWS:
+                return vector_index.BELOW_THRESHOLD
+            made = state.vector_index is None
+            state.vector_index = VectorIndexState(
+                index_type=vector_index.INDEX_TYPE,
+                distance=vector_index.DISTANCE,
+                segments=1,
+                indexed_rows=len(state.rows),
+                unindexed_rows=0,
+            )
+            return vector_index.CREATED if made else vector_index.RETRAINED
 
     def search_vector(
         self,
@@ -438,6 +686,80 @@ class FakeBackend:
             limit=limit,
             offset=offset,
         )
+
+    def first_site_id(self, table: TableName) -> str | None:
+        rows = self._table(table).rows
+        return str(rows[0]["site_id"]) if rows else None
+
+    # -- vector cache ---------------------------------------------------------
+
+    def _cache(self, table: TableName) -> tuple[_Table, int]:
+        state = self._table(table)
+        if "text_sha256" not in state.schema.names:
+            raise SchemaMismatch(f"table {table} is not a cache table")
+        return state, int(state.schema.field("vector").type.list_size)
+
+    def ensure_cache_table(
+        self, table: TableName, dimension: int, metadata: bytes
+    ) -> bool:
+        self._writable()
+        schema = cache_schema(require_dimension(dimension), metadata)
+        with self._lock:
+            existing = self._tables.get(table)
+            if existing is None:
+                self._tables[table] = _Table(schema=schema)
+                return True
+            if not existing.schema.equals(schema, check_metadata=True):
+                raise SchemaMismatch(f"table {table} has other columns or vectors")
+            return False
+
+    def cache_dimension(self, table: TableName) -> int | None:
+        return cache_width(self._table(table).schema)
+
+    def cache_metadata(self, table: TableName) -> bytes | None:
+        value = (self._table(table).schema.metadata or {}).get(CACHE_METADATA_KEY)
+        return None if value is None else bytes(value)
+
+    def lookup_cache(
+        self, table: TableName, keys: Sequence[str]
+    ) -> dict[str, list[float]]:
+        wanted = set(require_cache_keys(keys))
+        state, _ = self._cache(table)
+        return {
+            row["text_sha256"]: list(row["vector"])
+            for row in state.rows
+            if row["text_sha256"] in wanted
+        }
+
+    def add_cache_rows(
+        self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]
+    ) -> CacheWrite:
+        self._writable()
+        with self._lock:
+            state, dimension = self._cache(table)
+            kept, duplicates = distinct_rows(rows, dimension)
+            present = {row["text_sha256"] for row in state.rows}
+            new = [(key, vector) for key, vector in kept if key not in present]
+            if new:
+                state.rows.extend(
+                    {"text_sha256": key, "vector": vector} for key, vector in new
+                )
+                state.version += 1
+                state.fragments += 1
+                state.unindexed += len(new)
+        return CacheWrite(
+            inserted=len(new), present=len(kept) - len(new), duplicates=duplicates
+        )
+
+    def cache_batches(
+        self, table: TableName, *, batch_size: int
+    ) -> Iterator[list[tuple[str, list[float]]]]:
+        if batch_size < 1:
+            raise ValueError("batch_size must be 1 or more")
+        state, _ = self._cache(table)
+        rows = [(row["text_sha256"], list(row["vector"])) for row in state.rows]
+        for start in range(0, len(rows), batch_size):
+            yield rows[start : start + batch_size]
 
     # -- versions -------------------------------------------------------------
 
@@ -474,6 +796,16 @@ class FakeBackend:
                 if name == "index" and ran:
                     state.unindexed = 0
                     state.version += 1
+                    for index in state.segments:
+                        state.segments[index] += 1
+                if name == "merge":
+                    for index, count in state.segments.items():
+                        if count > policy.merge_segments_above:
+                            ran = True
+                            merged = min(count, policy.merge_segments)
+                            state.segments[index] = count - merged + 1
+                    if ran:
+                        state.version += 1
                 if (
                     name == "compact"
                     and state.fragments > policy.compact_fragments_above

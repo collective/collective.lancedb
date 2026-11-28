@@ -13,13 +13,12 @@ layer.
 - Replaced: only the `SearchableText` index. The text index leaves the ZODB.
 - Not replaced: authorization, paths, types and sorting stay in ZCatalog.
   Results are always checked again through the restricted catalog search.
-- Planned: keyword search with multilingual tokenizers, optional vector and
-  hybrid search (extra `[vector]`), ZEO deployments with one writer.
+- Included: keyword search with multilingual tokenizers, optional vector and
+  hybrid search (extra `[vector]`, Plone 6.2 only), ZEO deployments with one
+  writer.
 - Out of scope: image search, automatic tagging, fuzzy search, GPU
-  embedding, object storage, replacing ZCatalog as a whole.
-
-The project is at the scaffolding stage: the package installs, but has no
-search features yet.
+  embedding inside Plone processes (the offline vector cache build may use
+  a GPU), object storage, replacing ZCatalog as a whole.
 
 ## Commands
 
@@ -28,7 +27,7 @@ All commands go through `make`; run `make help` for the list.
 | Command | What it does |
 |---|---|
 | `make install` | Create the environment (downloads the pinned uv into `.tools/` first) |
-| `make test` | Run all tests (checks first that the right environment is active) |
+| `make test` | Run all tests (checks first that the right environment is active); tests marked `isolated` run in a pytest process of their own |
 | `make test-fast` | Run all tests except those marked slow (local work; `make ci` runs all) |
 | `make test-model` | Run the tests that load the real embedding model (not in `make ci`; downloads the model). Run it before raising `fastembed` and before a release |
 | `make lint` | Check formatting and lint, without rewriting files |
@@ -38,6 +37,8 @@ All commands go through `make`; run `make help` for the list.
 | `make lock-check` | Check that `uv.lock` matches `pyproject.toml` |
 | `make cooldown-check` | Check that the 10-day rule comes from this repository alone |
 | `make ci` | lint, lock-check, typecheck and test for one combination |
+| `make dist` | Build the sdist and wheel of a clean checkout into `dist/` and check them |
+| `make smoke-wheel WHEEL=<file>` | Install a wheel into an empty environment and run a site on it (`EXTRAS=vector` for the extra) |
 | `make ci-container` | `ci` and `cooldown-check` in the CI image, from scratch |
 | `make check-forbidden WORDS=<file> [ALLOW=<file>]` | Check for content that must not be published |
 | `make clean` | Remove environments, build output and caches |
@@ -56,9 +57,11 @@ Python version of the combination.
 | 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
 
 Only combinations that run in CI are claimed as supported (classifiers,
-README). The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch and the
-default Python of each series are named in the `Makefile`; a test checks
-that the CI matrix lists the same combinations.
+README). Pushes and pull requests run Plone 6.2; Plone 6.1 and 6.0 run when
+CI is started by hand (Actions, CI, "Run workflow"). `make ci-container`
+runs all four. The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch
+and the default Python of each series are named in the `Makefile`; a test
+checks that the CI jobs list the same combinations.
 
 ## Dependencies
 
@@ -66,8 +69,9 @@ that the CI matrix lists the same combinations.
   `uv pip`.
 - People change locked versions with `make lock` only. Dependabot pull
   requests are the other way in; accept them when `make lock-check` and the
-  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; the weekly
-  CI run finds changes there (compare resolved locks with `make series-diff`).
+  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; a CI run
+  started by hand finds changes there (compare resolved locks with
+  `make series-diff`).
 - `lancedb` and `pylance` are upgraded together, by hand, from the list of
   verified pairs.
 - Releases younger than 10 days are not used (`exclude-newer = "10 days"` in
@@ -76,8 +80,6 @@ that the CI matrix lists the same combinations.
   `.github/workflows/ci.yml`; a test checks that both match. Dependabot does
   not update it: look up the new digest of `buildpack-deps:trixie`, change
   both places, and run `make ci-container`.
-- The weekly CI run happens on the default branch only, and GitHub pauses it
-  after 60 days without repository activity.
 
 ## Git workflow
 
@@ -113,7 +115,12 @@ matched text: keep it out of CI logs, pull requests and commit messages.
 
 - Quality gates are tests (`tests/quality/`): forbidden names in `src/`
   (`unrestrictedSearchResults`, `delete_unverified`), names reserved for one
-  module, and the CI configuration matching the `Makefile`.
+  module, the modules that must not import Plone or an embedding library,
+  every read of rows for a search checking the current body versions, the
+  documentation matching the code, the dependency ranges matching the
+  verified pairs, and the CI configuration matching the `Makefile`.
 - Before a change, write the test that fails for the reason the change
   addresses; after adding a test, check that breaking the code makes it fail.
-- Comments state the reason for the code, not its history.
+- Comments state the reason for the code, not its history. They do not
+  cite design notes, reviews or tickets kept outside this repository: a
+  comment must be readable on its own.

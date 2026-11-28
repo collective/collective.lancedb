@@ -112,7 +112,6 @@ def test_released_lease_only_compares_versions(setup: dict[str, Any]) -> None:
     state = site(setup)
     assert state["outbox"].build_progress() is None
     assert state["state"].epoch == 0
-    assert state["state"].takeover_at() is None
 
 
 def test_missing_table_blocks_writes_to_it(setup: dict[str, Any]) -> None:
@@ -136,8 +135,9 @@ def test_takeover_of_an_expired_lease(setup: dict[str, Any]) -> None:
     claimed = []
     setup["sites"].hook = lambda work: claimed.append(work.kind)
     second.tick()
-    assert site(setup)["state"].takeover_at() == T0 + 120
-    assert claimed == ["upsert"]  # rule W3: written with the text
+    # An ACL change stays one: rows the previous holder left with an older
+    # body are used by no search.
+    assert claimed == ["security_update"]
     assert site(setup)["outbox"].build_progress() is None  # no rebuild
 
 
@@ -182,7 +182,9 @@ def test_no_write_to_site_until_recovery_commits(
         report = checks(session, *args, **kwargs)
         if conflicts:
             conflicts.pop()
-            # Another transaction changes what the checks wrote.
+            # The checks write to the state (as after a rollback) ...
+            session.state.bump_epoch()
+            # ... and another transaction changes what they wrote.
             manager = transaction.TransactionManager()
             connection = setup["db"].open(transaction_manager=manager)
             connection.root()["sites"]["/a"]["state"].bump_epoch()
@@ -198,7 +200,6 @@ def test_no_write_to_site_until_recovery_commits(
     assert site(setup)["outbox"].count_states()["pending"] == 1
     second.tick()  # the checks commit, then the site is written
     assert "u2" in setup["backend"].row_states(TABLE, ["u2"])
-    assert site(setup)["state"].takeover_at() == T0 + 120
 
 
 def test_published_version_of_another_table_is_not_compared(

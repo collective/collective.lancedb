@@ -18,11 +18,13 @@ from datetime import timedelta
 from typing import Any
 
 from collective.lancedb.backend.predicate import Predicate
+from collective.lancedb.backend.records import ChunkKey
 from collective.lancedb.backend.records import DocumentRecord
 from collective.lancedb.backend.records import DocumentText
 from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Outcome
+from collective.lancedb.backend.records import RowKey
 from collective.lancedb.backend.records import RowState
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
@@ -52,6 +54,11 @@ def _filters(filters: FilterColumns) -> Row:
 
 
 def document_row(record: DocumentRecord, indexed_at: datetime) -> Row:
+    # A new row always carries the version of its body and the contract it
+    # was extracted by; a row without them would be written
+    # but used by no search.
+    if record.body_version is None or record.body_contract is None:
+        raise ValueError("a document is written with its body version and contract")
     return _with_derived(
         {
             "site_id": record.site_id,
@@ -63,6 +70,11 @@ def document_row(record: DocumentRecord, indexed_at: datetime) -> Row:
             **_filters(record.filters),
             "is_deleted": False,
             "indexed_at": indexed_at,
+            "body_version": record.body_version,
+            "body_contract": record.body_contract,
+            # A table without the columns drops them (``DATE_FIELDS``).
+            "created": record.created,
+            "modified": record.modified,
         }
     )
 
@@ -81,6 +93,10 @@ def tombstone_row(tombstone: Tombstone, indexed_at: datetime) -> Row:
             "expires": None,
             "is_deleted": True,
             "indexed_at": indexed_at,
+            "body_version": None,
+            "body_contract": None,
+            "created": None,
+            "modified": None,
         }
     )
 
@@ -115,6 +131,11 @@ class BatchPlan:
     @property
     def repair(self) -> tuple[str, ...]:
         return tuple(self.cutoffs)
+
+    @property
+    def repaired_generations(self) -> dict[str, str]:
+        """Duplicated uid -> generation of its repaired row."""
+        return {str(row["uid"]): str(row["generation"]) for row in self.repaired}
 
     @property
     def rows_written(self) -> int:
@@ -228,7 +249,16 @@ def document_record(row: Row, *, with_body: bool = True) -> DocumentRecord:
             _aware(row["effective"]),
             _aware(row["expires"]),
         ),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
+        # Absent from a row of a table made before the dates.
+        created=_aware(row.get("created")),
+        modified=_aware(row.get("modified")),
     )
+
+
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(value)  # type: ignore[call-overload]
 
 
 def check_read_records(limit: int) -> None:
@@ -291,3 +321,41 @@ def require_uids(predicate: Predicate, body_limit: int | None) -> None:
         raise ValueError("fetch_texts needs the uids to read")
     if body_limit is not None and body_limit < 0:
         raise ValueError("body_limit must not be negative")
+
+
+def check_key_limit(limit: int) -> None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be an integer of 1 or more")
+
+
+def row_key(row: Row) -> RowKey:
+    return RowKey(
+        uid=str(row["uid"]),
+        generation=str(row["generation"]),
+        is_deleted=bool(row["is_deleted"]),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
+    )
+
+
+def chunk_key(row: Row) -> ChunkKey:
+    return ChunkKey(
+        uid=str(row["uid"]),
+        chunk_index=int(row["chunk_index"]),
+        generation=str(row["generation"]),
+        body_version=_optional_int(row.get("body_version")),
+        body_contract=_optional_int(row.get("body_contract")),
+        chunk_total=_optional_int(row.get("chunk_total")),
+    )
+
+
+#: The columns the key reads take.
+ROW_KEY_COLUMNS = ["uid", "generation", "is_deleted", "body_version", "body_contract"]
+CHUNK_KEY_COLUMNS = [
+    "uid",
+    "chunk_index",
+    "generation",
+    "body_version",
+    "body_contract",
+    "chunk_total",
+]

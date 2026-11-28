@@ -127,6 +127,13 @@ def test_depth_over_100_is_invalid_request() -> None:
             fetch_depth(offset, limit)
         # The message names the limit, for the response.
         assert "100" in str(caught.value)
+        assert str(caught.value).endswith("offset + limit must not exceed 100")
+
+
+def test_depth_refusal_uses_the_names_given() -> None:
+    with pytest.raises(DepthExceeded) as caught:
+        fetch_depth(100, 1, names=("b_start", "b_size"))
+    assert str(caught.value).endswith("b_start + b_size must not exceed 100")
 
 
 def test_ranked_hits_stop_at_depth() -> None:

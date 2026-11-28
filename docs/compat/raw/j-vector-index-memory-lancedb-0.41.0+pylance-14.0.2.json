@@ -1,0 +1,27 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.18"
+  },
+  "lance": "14.0.2",
+  "probe": "j-vector-index-memory",
+  "steps": [
+    {
+      "build_s": 2.2,
+      "dimension": 384,
+      "index_process_peak_minus_open_mb": 859,
+      "index_process_peak_rss_mb": 1027,
+      "index_process_rss_after_open_mb": 168,
+      "peak_rss_mb": 730,
+      "rows": 300000,
+      "step": "memory"
+    }
+  ]
+}

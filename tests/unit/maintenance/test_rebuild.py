@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.errors import TableMissing
 from collective.lancedb.backend.fake import FakeBackend
@@ -30,6 +31,7 @@ from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
 from collective.lancedb.indexing.state import WriterState
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.maintenance import manifest
 from collective.lancedb.maintenance import rebuild
 from collective.lancedb.site import site_id_of
@@ -76,6 +78,8 @@ class Rig:
             description=None,
             body=f"body of {uid}",
             filters=FilterColumns(("Anonymous",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     def write(self, table: Any, *items: Any) -> None:
@@ -159,7 +163,7 @@ def test_start_after_failure_raises_until_discarded(rig: Rig) -> None:
     IAnnotations(rig.site)[manifest.REBUILD_KEY]["failed_reason"] = "x"
     with pytest.raises(rebuild.RebuildInProgress):
         rebuild.start(rig.site, now=NOW)
-    rebuild.discard(rig.site)
+    rebuild.discard(rig.site, now=NOW)
     assert rebuild.start(rig.site, now=NOW) == 3
 
 
@@ -554,7 +558,7 @@ def test_discard_forgets_the_rebuild(rig: Rig) -> None:
     rebuild.start(rig.site, now=NOW)
     rig.advance()
     rig.advance()
-    rebuild.discard(rig.site)
+    rebuild.discard(rig.site, now=NOW)
     assert manifest.writes_held(rig.site) is None
     assert manifest.build_table(rig.site) is None
     assert rig.table(2) in manifest.unused_tables(rig.site, rig.backend)
@@ -563,7 +567,7 @@ def test_discard_forgets_the_rebuild(rig: Rig) -> None:
 
 def test_discard_without_rebuild_is_refused(rig: Rig) -> None:
     with pytest.raises(rebuild.RebuildRefused):
-        rebuild.discard(rig.site)
+        rebuild.discard(rig.site, now=NOW)
 
 
 def test_nothing_to_do_without_rebuild(rig: Rig) -> None:
@@ -589,7 +593,7 @@ def test_rollback_swaps_back_and_publishes(rig: Rig) -> None:
 
 def test_rollback_bumps_epoch_once(rig: Rig) -> None:
     # The table taken back lacks the edits since the switch: the chunks of
-    # vector search are checked against it again (spec 09 OQ-09-11, plan 1).
+    # vector search are checked against it again.
     # A switch keeps the epoch (test_switch_publishes_new_table_version).
     rebuild.start(rig.site, now=NOW)
     rig.run()
@@ -709,25 +713,7 @@ def test_failed_rebuild_does_not_progress(
     assert not rig.advance().progressed
 
 
-# -- rows distrusted after a rollback (spec 08-F2) -----------------------------
-
-
-def test_rollback_distrusts_the_rows_in_the_same_transaction(rig: Rig) -> None:
-    from collective.lancedb.indexing.outbox import get_outbox
-
-    rebuild.start(rig.site, now=NOW)
-    rig.run()
-    outbox = get_outbox(rig.site)
-    assert outbox is not None
-    assert not outbox.rows_untrusted()
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
-    assert outbox.rows_untrusted()
-    # Going forward again takes back a table without the edits either.
-    outbox.request_build(now=int((NOW + 11) * 1_000_000))
-    outbox.finish_build()
-    assert not outbox.rows_untrusted()
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
-    assert outbox.rows_untrusted()
+# -- going back while a build runs ---------------------------------------------
 
 
 def test_rollback_refused_while_a_build_runs(rig: Rig) -> None:
@@ -748,11 +734,9 @@ def test_rollback_refused_while_a_build_runs(rig: Rig) -> None:
     assert manifest.read(rig.site) == before
     assert rig.state.published() == published
     assert rig.state.epoch == epoch
-    assert not outbox.rows_untrusted()
     # A build stopped by an error is not running: the rollback goes on.
     outbox.fail_build("BackendWriteError")
-    rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20)
-    assert outbox.rows_untrusted()
+    assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 20) == 1
 
 
 def test_rollback_without_an_outbox_is_refused_as_missing_records(
@@ -769,3 +753,99 @@ def test_rollback_without_an_outbox_is_refused_as_missing_records(
     with pytest.raises(manifest.ManifestMissing):
         rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10)
     assert manifest.read(rig.site) == before
+
+
+def test_rollback_goes_on_after_a_failed_build(rig: Rig) -> None:
+    """A build stopped by an error is not running: going back is allowed."""
+    from collective.lancedb.indexing.outbox import get_outbox
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    outbox = get_outbox(rig.site)
+    assert outbox is not None
+    outbox.request_build(now=int(NOW * 1_000_000))
+    outbox.fail_build("BackendReadError")
+    assert outbox.build_progress() is not None
+    assert rebuild.rollback(rig.site, rig.backend, rig.state, now=NOW + 10) == 1
+    assert manifest.read(rig.site).active == 1
+
+
+# -- the last outcome --------------------------------------------------------
+
+
+def test_a_switch_leaves_its_outcome_after_the_record_is_cleared(rig: Rig) -> None:
+    assert rebuild.last_outcome(rig.site) is None
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().switched
+    assert rig.stored() == {}
+    assert rebuild.last_outcome(rig.site) == {
+        "outcome": rebuild.SWITCHED,
+        "at": NOW,
+        "seq": 2,
+        "reason": "",
+    }
+
+
+def test_a_failure_leaves_its_outcome_and_reason(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rig.backend, "unindexed_rows", lambda table: 1)
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().failed_reason == rebuild.UNINDEXED_ROWS
+    found = rebuild.last_outcome(rig.site)
+    assert found is not None
+    assert (found["outcome"], found["seq"], found["reason"]) == (
+        rebuild.FAILED,
+        2,
+        rebuild.UNINDEXED_ROWS,
+    )
+    # Advancing a failed rebuild writes no other outcome.
+    rig.advance(now=NOW + 60)
+    assert rebuild.last_outcome(rig.site) == found
+
+
+def test_a_discard_replaces_the_last_outcome(rig: Rig) -> None:
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    rebuild.start(rig.site, now=NOW)
+    rig.advance()
+    rebuild.discard(rig.site, now=NOW + 5)
+    assert rebuild.last_outcome(rig.site) == {
+        "outcome": rebuild.DISCARDED,
+        "at": NOW + 5,
+        "seq": 3,
+        "reason": "",
+    }
+
+
+def test_a_running_rebuild_keeps_the_outcome_of_the_one_before(rig: Rig) -> None:
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    before = rebuild.last_outcome(rig.site)
+    rebuild.start(rig.site, now=NOW + 10)
+    progress = rig.advance(now=NOW + 10)
+    assert not progress.switched and not progress.failed_reason
+    assert rebuild.last_outcome(rig.site) == before
+
+
+def test_uninstalling_removes_the_last_outcome(rig: Rig) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    rebuild.start(rig.site, now=NOW)
+    rig.run()
+    assert manifest.REBUILD_LAST_KEY in IAnnotations(rig.site)
+    manifest.remove_mappings(rig.site)
+    assert manifest.REBUILD_LAST_KEY not in IAnnotations(rig.site)
+
+
+def test_a_site_installed_before_the_last_outcome_gets_it_at_the_next_end(
+    rig: Rig,
+) -> None:
+    from zope.annotation.interfaces import IAnnotations
+
+    del IAnnotations(rig.site)[manifest.REBUILD_LAST_KEY]
+    assert rebuild.last_outcome(rig.site) is None
+    rebuild.start(rig.site, now=NOW)
+    assert rig.run().switched
+    found = rebuild.last_outcome(rig.site)
+    assert found is not None and found["outcome"] == rebuild.SWITCHED

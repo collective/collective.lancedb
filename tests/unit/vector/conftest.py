@@ -26,6 +26,7 @@ from collective.lancedb.backend.schema import chunks_table_name
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.embedding.contract import EmbeddingContract
 from collective.lancedb.embedding.fake import FakeEmbeddingProvider
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.state import new_record
 from collective.lancedb.vector.vectorize import TickContext
@@ -125,6 +126,11 @@ class World:
         self.embed_sizes: list[int] = []
         #: Run right after the n-th call to the model (from 1).
         self.after_call: dict[int, Any] = {}
+        #: The vector cache the tick looks up; None: no cache.
+        self.cache: Any = None
+        #: The model's description, as a site gives it: the tick then keys
+        #: the chunks and uses a document's own vectors again.
+        self.cache_spec: Any = None
 
     # -- time and the lease -----------------------------------------------------
 
@@ -160,8 +166,18 @@ class World:
         # One word, so one token, whatever characters the uid has.
         word = "".join(character for character in uid if character.isalnum())
         text = body_of(chunks, f"{word}g{generation}") if body is None else body
+        # The body version follows the generation: each written body has
+        # its own version, as an edit gives one.
         return DocumentRecord(
-            SITE, uid, gen(generation), "t", None, text, FilterColumns(acl, None, None)
+            SITE,
+            uid,
+            gen(generation),
+            "t",
+            None,
+            text,
+            FilterColumns(acl, None, None),
+            body_version=generation,
+            body_contract=BODY_CONTRACT,
         )
 
     def acl(self, uid: str, generation: int, *acl: str) -> FilterUpdate:
@@ -197,6 +213,8 @@ class World:
             contract=self.contract,
             epoch=self.epoch,
             provider=self.model,
+            cache=self.cache,
+            cache_spec=self.cache_spec,
         )
 
     def tick(self) -> VectorizeReport:

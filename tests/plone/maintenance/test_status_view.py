@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import shared
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.maintenance import status
 
 from .conftest import Site
@@ -169,9 +171,14 @@ def test_each_button_shows_its_request_in_words(site: Site) -> None:
         detail=requests.SCHEDULED,
         now=time.time(),
     )
+    requests.record_result(
+        site.portal, "vector_rebuild", ok=True, detail=requests.DONE, now=time.time()
+    )
     transaction.commit()
     contents = site.status().contents
     assert "whether it succeeded shows in worker.last_duplicate_scan." in contents
+    # Build the vectors again's last result is not the end of its work.
+    assert "Last: the chunks table was emptied; the vectors are built when" in contents
     # The seconds depend on how long the page took.
     assert re.search(r"Asked [5-9] seconds ago; not taken by the indexing", contents)
     assert "Last: done (" in contents
@@ -249,6 +256,8 @@ def test_fragments_of_the_tables_are_shown(
                         None,
                         "b",
                         FilterColumns(("Anonymous",), None, None),
+                        body_version=TEST_VERSION,
+                        body_contract=BODY_CONTRACT,
                     ),
                 ),
                 indexed_at=datetime.now(UTC),
@@ -305,3 +314,64 @@ def test_unreadable_fragments_do_not_break_the_page(
     report = _status_with(site, backend, tmp_path)
     assert "tables.fragments" in report.unreadable
     assert "rows" not in report.unreadable
+
+
+@pytest.mark.parametrize(("count", "warned"), [(51, True), (50, False)])
+def test_index_segments_are_shown_and_many_are_warned(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, count: int, warned: bool
+) -> None:
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    active = manifest.active_table(site.portal)
+    backend.ensure_table(active)
+    report = _status_with(site, backend, tmp_path)
+    assert "index_segments" not in report.unreadable
+    assert report.values["index_segments"] == backend.index_segments(active)
+    assert "segments_high" not in report.warnings
+
+    def segments(table: Any) -> dict[str, int]:
+        return {"uid_idx": 1, "body_icu_idx": count}
+
+    monkeypatch.setattr(backend, "index_segments", segments)
+    report = _status_with(site, backend, tmp_path)
+    assert ("segments_high" in report.warnings) is warned
+
+
+def test_unreadable_index_segments_do_not_break_the_page(
+    site: Site, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collective.lancedb.backend.errors import BackendReadError
+    from collective.lancedb.backend.fake import FakeBackend
+    from collective.lancedb.maintenance import manifest
+
+    backend = FakeBackend()
+    backend.ensure_table(manifest.active_table(site.portal))
+
+    def unreadable(table: Any) -> dict[str, int]:
+        raise BackendReadError(table)
+
+    monkeypatch.setattr(backend, "index_segments", unreadable)
+    report = _status_with(site, backend, tmp_path)
+    assert "index_segments" in report.unreadable
+    assert "rows" not in report.unreadable
+    assert "unindexed_rows" not in report.unreadable
+
+
+@pytest.mark.parametrize(("bound", "warned"), [(901, True), (900, False)])
+def test_retention_below_what_readers_need_is_warned(
+    site: Site, monkeypatch: pytest.MonkeyPatch, bound: int, warned: bool
+) -> None:
+    """The form refuses a retention below what readers need; the warning
+    is for what changes later (the readers' timings made longer) or a
+    value written another way. At the bound itself, nothing is said."""
+    from collective.lancedb import interfaces
+
+    monkeypatch.setattr(interfaces, "retention_reader_bound", lambda: bound)
+    transaction.begin()
+    report = status.collect_status(site.portal)
+    settings = report.values["settings"]
+    assert settings["retention_seconds"] == 900  # the default
+    assert settings["retention_reader_bound"] == bound
+    assert ("retention_below_reader_bound" in report.warnings) is warned

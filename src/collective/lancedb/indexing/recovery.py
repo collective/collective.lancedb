@@ -1,6 +1,6 @@
 """Checks a writer makes when it takes the lease, before writing.
 
-Writes that returned are not forced to disk (the version spike, S5): a
+Writes that returned are not forced to disk (``docs/compat/version-spike.md``, S5): a
 host that stops can lose versions. The writer compares the table's
 version with the version it published in the ZODB; a table behind it lost
 writes, and its rows can carry old text with an old ACL. The whole index
@@ -43,6 +43,10 @@ def on_acquire(
 ) -> RecoveryReport:
     """Check one site; write what the checks decide in the caller's
     transaction (one per site, committed before the site is written)."""
+    # Work a stopped process left marked as under way.
+    after_lease_taken = getattr(session, "after_lease_taken", None)
+    if after_lease_taken is not None:
+        after_lease_taken()
     table = session.table
     published = session.state.published()
     # A published version of another table (after a switch of tables) says
@@ -65,8 +69,6 @@ def on_acquire(
         session.state.bump_epoch()
         session.state.publish(table, current, now=now)
     took_over = acquired.previous == "expired"
-    if took_over:
-        session.state.note_takeover(now)
     return RecoveryReport(
         site_id=session.site_id,
         rolled_back=rolled_back,

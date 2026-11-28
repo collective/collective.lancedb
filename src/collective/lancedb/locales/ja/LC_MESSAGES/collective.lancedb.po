@@ -25,3 +25,11 @@ msgstr "全文検索は一時的に使えません。しばらくしてからも
 #. Default: "This search expression cannot be used for full-text search."
 msgid "search_bad_expression"
 msgstr "この検索の式は全文検索に使えません。"
+
+#. Default: "${number} items, including pages close in meaning"
+msgid "search_results_count_hybrid"
+msgstr "${number} 件（内容の近いページを含みます）"
+
+#. Default: "Enter the words to search for."
+msgid "search_enter_words"
+msgstr "検索語を入力してください。"

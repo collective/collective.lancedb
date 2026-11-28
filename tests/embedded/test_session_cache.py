@@ -1,4 +1,4 @@
-"""The connection's caches get this package's capacities (spec 01 4.7).
+"""The connection's caches get this package's capacities.
 
 lancedb's default session allows large caches (6 GiB of index details and
 1 GiB of metadata in 0.41): a writer that keeps writing one row at a time
@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import embedded
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -22,6 +23,7 @@ from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import documents_table_name
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -90,7 +92,17 @@ def test_the_cache_stays_within_the_limits_while_writing_one_row_at_a_time(
     # 150 single writes: an unbounded session caches about 20 MB here.
     backend.ensure_table(TABLE)
     records = tuple(
-        DocumentRecord("/a", f"u{n}", f"{n:016x}", "T", None, "B", ACL)
+        DocumentRecord(
+            "/a",
+            f"u{n}",
+            f"{n:016x}",
+            "T",
+            None,
+            "B",
+            ACL,
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
+        )
         for n in range(200)
     )
     backend.apply(TABLE, WriteBatch(upserts=records, indexed_at=NOW))

@@ -22,6 +22,7 @@ from typing import Any
 
 from ZODB.POSException import ConflictError
 
+from collective.lancedb.indexing.versions import contract_behind
 from collective.lancedb.maintenance import manifest
 from collective.lancedb.maintenance import requests
 
@@ -33,6 +34,7 @@ WARNINGS: frozenset[str] = frozenset(
         "rebuild_needed",
         "schema_mismatch",
         "writes_held",
+        "contract_behind",
         "rebuild_failed",
         "orphan_tables",
         "unverified_pair",
@@ -50,8 +52,7 @@ WARNINGS: frozenset[str] = frozenset(
         "composite_index_hides_acl",
         "index_not_replaced",
         "role_none",
-        "rows_distrusted",
-        # Vector search (spec 09 9.2).
+        # Vector search.
         "vector_not_installed",
         "embedding_threads_not_set",
         "model_mismatch",
@@ -60,10 +61,10 @@ WARNINGS: frozenset[str] = frozenset(
         "vectorize_failed",
         "vector_missed",
         "vector_backlog_stalled",
-        "vector_reembedding",
+        "vector_index_due",
     }
 )
-#: What the status shows of a rebuild (spec 08 8.1).
+#: What the status shows of a rebuild.
 REBUILD_SHOWN = ("seq", "started_at", "copied", "failed_reason")
 #: Seconds after which an action asked for and not taken is a warning.
 REQUEST_WAIT = 60
@@ -207,10 +208,18 @@ def _zodb_items(c: _Collector) -> None:
             c.warn("outbox_dead")
         progress = outbox.build_progress()
         stats["build"] = None if progress is None else plain(progress)
-        # After a rollback: no text is shown until a whole build has ended.
-        stats["rows_distrusted"] = outbox.rows_distrusted_at is not None
-        if stats["rows_distrusted"]:
-            c.warn("rows_distrusted")
+        # The site requires a newer extraction contract than this code's:
+        # workers of this code leave it alone.
+        stats["required_body_contract"] = int(outbox.required_body_contract)
+        # The documents reconciliation: the pass under way
+        # and the figures of the last one.
+        stats["reconcile"] = {
+            "cursor": outbox.reconcile_cursor,
+            "started_at": outbox.reconcile_started_at,
+            "last_pass": plain(outbox.reconcile_last_pass),
+        }
+        if contract_behind(outbox):
+            c.warn("contract_behind")
         return stats
 
     def read_index_type() -> object:
@@ -233,7 +242,7 @@ def _zodb_items(c: _Collector) -> None:
 
     def read_pair() -> object:
         # Hosts with different lancedb and pylance pairs open the same
-        # tables (spec 03 4.5): logged once by the search, shown here for as
+        # tables: logged once by the search, shown here for as
         # long as it lasts.
         from collective.lancedb.compat import check_installed
         from collective.lancedb.store import read_binding
@@ -283,6 +292,11 @@ def _manifest_items(c: _Collector) -> None:
     )
     if rebuild.get("failed_reason"):
         c.warn("rebuild_failed")
+    # Kept apart: ``rebuild`` stays null once a rebuild switched or was
+    # discarded.
+    from collective.lancedb.maintenance.rebuild import last_outcome
+
+    c.values["rebuild_last"] = last_outcome(c.site)
 
     def read_held() -> object:
         held = manifest.writes_held(c.site)
@@ -310,6 +324,7 @@ def _manifest_items(c: _Collector) -> None:
 
 def _lance_items(c: _Collector) -> None:
     from collective.lancedb.backend.schema import documents_table_seq
+    from collective.lancedb.backend.schema import is_cache_table_name
     from collective.lancedb.backend.shared import freshness_tracker
     from collective.lancedb.backend.shared import get_backend
     from collective.lancedb.site import site_id_of
@@ -345,7 +360,10 @@ def _lance_items(c: _Collector) -> None:
 
     def read_unused() -> object:
         site_id = site_id_of(c.site)
-        found = manifest.unused_tables(c.site, backend)
+        names = backend.list_tables()
+        # The vector caches of the directory: not this site's, not unused.
+        tables["vector_caches"] = [name for name in names if is_cache_table_name(name)]
+        found = manifest.unused_tables(c.site, backend, names=names)
         nothing_recorded = record is None or record.active == 0
         for name in found:
             seq = documents_table_seq(name, site_id)
@@ -369,7 +387,7 @@ def _lance_items(c: _Collector) -> None:
     c.item("unindexed_rows", lambda: backend.unindexed_rows(active))
 
     def read_segments() -> object:
-        segments = backend.index_segments(active)  # type: ignore[attr-defined]
+        segments = backend.index_segments(active)
         if any(count > SEGMENTS_HIGH for count in segments.values()):
             c.warn("segments_high")
         return dict(segments)
@@ -442,7 +460,7 @@ def fragments_high(
 
 def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
     """The fragments of the active table and, for a site with a vector
-    record, of its chunks table (spec 08 8.1). ``fragments_high`` when
+    record, of its chunks table. ``fragments_high`` when
     maintenance was missed (see ``fragments_high``)."""
     from collective.lancedb.backend.errors import TableMissing
     from collective.lancedb.backend.records import MaintenancePolicy
@@ -475,7 +493,7 @@ def _fragments(c: _Collector, backend: Any, active: Any) -> dict[str, int]:
 
 
 def _vector_items(c: _Collector) -> None:
-    """Vector search (spec 09 9.2), read without loading the model.
+    """Vector search, read without loading the model.
 
     The warnings about this host (no extra, no thread count, no model
     directory, a model that failed to load) are shown only while vector
@@ -518,7 +536,6 @@ def _vector_items(c: _Collector) -> None:
         "pending": None,
         "failed": None,
         "missed": None,
-        "distrusted": None,
         "backlog_stalled": False,
         "after_apply_failures": None,
         "last_error": None,
@@ -527,8 +544,15 @@ def _vector_items(c: _Collector) -> None:
         "engine_failure": None,
         "model_revision": None,
         "model_cache_set": cache_set,
+        "cache": _vector_cache(c, model_id),
+        "index": None,
+        "index_due": False,
+        "index_building_since": None,
     }
     c.values["vector"] = shown
+    answered, fallbacks = vector_service.site_search_counts()
+    shown["site_search_answered"] = answered
+    shown["site_search_fallbacks"] = fallbacks
     try:
         # What a vector search would answer, without loading the model.
         shown["search_reason"] = vector_service.search_unavailable_reason(c.site)
@@ -578,16 +602,18 @@ def _vector_items(c: _Collector) -> None:
             "reset_pending": state.reset_pending,
             # Whether the first embedding is under way; the uid stays out.
             "cursor": bool(state.cursor_uid),
+            # Embedding or comparing every document; with state ready, the
+            # table answers meanwhile.
+            "scanning": state.scanning,
             "pending": pending,
             "failed": failed,
             "missed": state.missed,
-            # What was written could not all be noted: every document is
-            # embedded again, whatever the generation of its chunks.
-            "distrusted": state.distrusted,
             "backlog_stalled": pending > 0 and blocker is not None,
             "after_apply_failures": state.after_apply_failures,
             "last_error": state.last_error,
             "truncated_docs": state.truncated_docs,
+            # Beside ``index``, which stays null while no index exists.
+            "index_building_since": state.index_building_since,
         }
     )
     if enabled and shown["contract_check"] == "model_mismatch":
@@ -596,11 +622,56 @@ def _vector_items(c: _Collector) -> None:
         c.warn("vectorize_failed")
     if state.missed:
         c.warn("vector_missed")
-    if state.distrusted:
-        c.warn("vector_reembedding")
     if shown["backlog_stalled"]:
         c.warn("vector_backlog_stalled")
     _vector_chunks(c, shown)
+
+
+def _vector_cache(c: _Collector, model_id: str) -> dict[str, object]:
+    """The vector cache as this process uses it. Only the writer embeds,
+    so only the writer looks it up."""
+    from collective.lancedb.backend.schema import cache_table_name
+    from collective.lancedb.config import Role
+    from collective.lancedb.config import current_settings
+    from collective.lancedb.vector.cache import IGNORED
+    from collective.lancedb.vector.cache import peek_cache_use
+
+    shown: dict[str, object] = {
+        "state": None,
+        "reason": None,
+        "rows": None,
+        "fingerprint": None,
+        "used": 0,
+        "checked": 0,
+        "missed": 0,
+        "rejected": 0,
+    }
+    try:
+        role = current_settings().role
+    except Exception:
+        c.unreadable.append("vector.cache")
+        return shown
+    if role is not Role.WRITER:
+        shown["state"] = IGNORED
+    else:
+        from collective.lancedb.backend.shared import peek_backend
+
+        use = peek_cache_use(peek_backend(), model_id)
+        if use is not None:
+            shown.update(use.shown())
+    tables = c.values.get("tables")
+    caches = tables.get("vector_caches") if isinstance(tables, Mapping) else None
+    own = shown.get("fingerprint")
+    shown["other_tables"] = (
+        None
+        if not isinstance(caches, list)
+        else sum(
+            1
+            for name in caches
+            if not (isinstance(own, str) and name == cache_table_name(own))
+        )
+    )
+    return shown
 
 
 def _vector_chunks(c: _Collector, shown: dict[str, object]) -> None:
@@ -617,7 +688,38 @@ def _vector_chunks(c: _Collector, shown: dict[str, object]) -> None:
         except TableMissing:
             # Made the first time vector search runs.
             shown["chunks"] = 0
+            return
     except ConflictError:
         raise
     except Exception:
         c.unreadable.append("vector.chunks")
+        return
+    _vector_index(c, shown, backend, table)
+
+
+def _vector_index(
+    c: _Collector, shown: dict[str, object], backend: Any, table: Any
+) -> None:
+    """The approximate index of the vectors, and whether the action that
+    makes it is due: no index, a ready table, enough rows. A warning while
+    it is due and not being made; after Build the vectors again, the index
+    is made again by hand."""
+    from collective.lancedb.backend import vector_index
+
+    try:
+        found = backend.vector_index_state(table)
+    except ConflictError:
+        raise
+    except Exception:
+        c.unreadable.append("vector.index")
+        return
+    shown["index"] = None if found is None else dataclasses.asdict(found)
+    chunks = shown["chunks"]
+    shown["index_due"] = (
+        found is None
+        and shown["state"] == "ready"
+        and isinstance(chunks, int)
+        and chunks >= vector_index.MIN_ROWS
+    )
+    if shown["index_due"] and shown.get("index_building_since") is None:
+        c.warn("vector_index_due")

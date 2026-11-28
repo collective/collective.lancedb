@@ -23,6 +23,8 @@ from plone.app.testing import TEST_USER_ID
 from plone.app.testing import login
 from plone.app.testing import setRoles
 from plone.testing.zope import Browser
+from tests.versions import TEST_VERSION
+from tests.versions import stamped
 from zope.component import getGlobalSiteManager
 from zope.interface import Interface
 
@@ -37,6 +39,7 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.config import use_settings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 from plone import api
@@ -105,7 +108,11 @@ class Site:
             None,
             "kumquat",
             FilterColumns(acl or self.acl_of(name), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
+        # The version the site holds for the document, as the worker writes.
+        record = stamped(self.portal, record)
         self.backend.apply(
             self.table, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC))
         )

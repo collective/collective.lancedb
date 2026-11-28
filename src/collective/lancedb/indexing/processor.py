@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from collections.abc import Iterable
 from typing import Any
 
@@ -24,11 +25,13 @@ from Acquisition import aq_chain
 from Acquisition import aq_inner
 from Products.CMFCore.interfaces import IIndexQueueProcessor
 from Products.CMFCore.interfaces import ISiteRoot
+from ZODB.POSException import ConflictError
 from zope.component.hooks import getSite
 from zope.interface import implementer
 
 from collective.lancedb.indexing.outbox import JobKind
 from collective.lancedb.indexing.outbox import get_outbox
+from collective.lancedb.indexing.versions import new_body_version
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +44,62 @@ FILTER_ATTRIBUTES = frozenset(
 )
 
 
-def kind_for(attributes: Iterable[str] | None) -> JobKind | None:
-    """The kind of work for a (re)index of ``attributes``; None: no work."""
+#: Every input of the standard text indexers (plone.app.contenttypes
+#: ``SearchableText`` and its variants, and ``getRemoteUrl``, which reads
+#: the link's URL that its text holds), and the index names they are
+#: reindexed by. They are body work even when a workflow variable has the
+#: same name. Read the indexers again when Plone is upgraded.
+BODY_INPUT_NAMES = TEXT_ATTRIBUTES | frozenset(
+    {
+        "Subject",
+        "id",
+        "getId",
+        "title",
+        "description",
+        "text",
+        "file",
+        "remoteUrl",
+        "getRemoteUrl",
+    }
+)
+
+
+def kind_for(
+    attributes: Iterable[str] | None,
+    workflow_names: Callable[[], frozenset[str]],
+) -> JobKind | None:
+    """The kind of work for a (re)index of ``attributes``; None: no work.
+
+    Fail closed: a reindex leaves the body alone only
+    when every name is a filter name or one of the object's workflow
+    variables (which the standard text indexers do not read). Any other
+    name may change the text. ``workflow_names`` is called only when the
+    answer depends on it; when it fails, its names count as unknown.
+    """
     names = set(attributes or ())
-    if not names or names & TEXT_ATTRIBUTES:
+    if not names or names & BODY_INPUT_NAMES:
         return "upsert"
-    if names & FILTER_ATTRIBUTES:
-        return "security_update"
-    # Position in a folder, modification dates and the like: nothing the
-    # LanceDB table holds.
-    return None
+    rest = names - FILTER_ATTRIBUTES
+    if rest:
+        try:
+            known = workflow_names()
+        except ConflictError:
+            raise
+        except Exception:
+            known = frozenset()
+        if not rest <= known:
+            return "upsert"
+    return "security_update" if names & FILTER_ATTRIBUTES else None
+
+
+def _workflow_names(obj: Any) -> Callable[[], frozenset[str]]:
+    def read() -> frozenset[str]:
+        from Products.CMFCore.utils import getToolByName
+
+        tool = getToolByName(obj, "portal_workflow")
+        return frozenset(tool.getCatalogVariablesFor(obj) or ())
+
+    return read
 
 
 def _site_of(obj: Any) -> Any:
@@ -71,7 +120,7 @@ class LanceQueueProcessor:
     """Registered as the ``collective.lancedb`` index queue processor."""
 
     def index(self, obj: Any, attributes: Iterable[str] | None = None) -> None:
-        self._record(obj, kind_for(attributes))
+        self._record(obj, kind_for(attributes, _workflow_names(obj)))
 
     def reindex(
         self,
@@ -79,7 +128,7 @@ class LanceQueueProcessor:
         attributes: Iterable[str] | None = None,
         update_metadata: bool = True,
     ) -> None:
-        self._record(obj, kind_for(attributes))
+        self._record(obj, kind_for(attributes, _workflow_names(obj)))
 
     def unindex(self, obj: Any) -> None:
         self._record(obj, "delete")
@@ -120,3 +169,12 @@ class LanceQueueProcessor:
         # absorb is False when a savepoint rollback removed the job.
         if job_id is None or not outbox.absorb(job_id, kind):
             seen[key] = outbox.add(uid, kind, now=_now())
+        # The current body version changes in the same transaction as the
+        # edit. An outbox made before the versions existed
+        # has none: searches refuse every row until it is made again.
+        versions = outbox.body_versions
+        if versions is not None:
+            if kind == "upsert":
+                versions[uid] = new_body_version()
+            elif kind == "delete":
+                versions.pop(uid, None)

@@ -1,4 +1,4 @@
-"""The worker and fork, with a real LanceDB directory (spec 02, 5.5): a
+"""The worker and fork, with a real LanceDB directory: a
 child of a process that opened LanceDB starts no worker; a child forked
 before anything opened it starts its own."""
 

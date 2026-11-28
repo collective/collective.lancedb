@@ -43,7 +43,6 @@ class WriterState(Persistent):
         self.version: int | None = None
         self.written_at: float | None = None
         self.epoch = 0
-        self.takeover: float | None = None
 
     def publish(self, table: TableName, version: int, *, now: float) -> None:
         """Record ``version`` of ``table``; nothing is written when unchanged."""
@@ -65,13 +64,6 @@ class WriterState(Persistent):
         drop their handles and derived data is checked again."""
         self.epoch += 1
         return self.epoch
-
-    def note_takeover(self, now: float) -> None:
-        """When an expired lease was taken over."""
-        self.takeover = now
-
-    def takeover_at(self) -> float | None:
-        return self.takeover
 
 
 def get_writer_state(site: Any) -> WriterState | None:

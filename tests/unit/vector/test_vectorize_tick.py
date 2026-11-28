@@ -8,6 +8,7 @@ import pytest
 from ZODB.POSException import ConflictError
 
 from collective.lancedb import reasons
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector.vectorize import MAX_ATTEMPTS
 
 from .conftest import DIMENSION
@@ -132,7 +133,7 @@ def test_failed_after_max_attempts_stops_trying(world: World) -> None:
     world.write(world.doc("bad", body="pure poison"), world.doc("good"))
     reports = world.run()
     assert len(reports) == MAX_ATTEMPTS + 1
-    assert dict(world.state.failed) == {"bad": "embedding_failed"}
+    assert dict(world.state.failed) == {"bad": ("embedding_failed", 1, BODY_CONTRACT)}
     assert len(world.state.pending) == 0
     world.embed_sizes.clear()
     # Given up: later ticks do not try it again.

@@ -164,6 +164,14 @@ class KeepAlive:
         lost or extending stopped."""
         return not (self.lost or self.exceeded)
 
+    @classmethod
+    def stopped(cls) -> KeepAlive:
+        """One that says no from the start: for a step that must not begin,
+        in a tick that already stopped."""
+        keep = cls()
+        keep._lost.set()
+        return keep
+
 
 @contextmanager
 def lease_keepalive(

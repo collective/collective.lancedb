@@ -1,5 +1,5 @@
-"""The search service's branch for mode=vector and mode=hybrid (spec 09
-8.1): the ranking comes from vector.service.ranked_hits, stubbed here; the
+"""The search service's branch for mode=vector and mode=hybrid: the
+ranking comes from vector.service.ranked_hits, stubbed here; the
 service checks the request, opens the gate, pages the ranked hits and
 makes the snippets."""
 
@@ -208,22 +208,8 @@ def test_snippets_by_span_or_by_words(anonymous: Site, ranking: Ranking) -> None
     assert by_span.snippet is not None
     assert by_span.snippet.text.startswith("kumq")
     assert by_span.snippet.highlights == ()
-    # The span no longer fits the body: nothing is shown in part.
+    # The span is not inside the body read: nothing is shown in part.
     assert out_of_body.snippet is None
     assert out_of_body.snippet_unavailable == DISPLAY_UNAVAILABLE
     assert by_words.snippet is not None
     assert by_words.snippet.highlights != ()
-
-
-def test_unsettled_text_is_not_shown_by_span(
-    anonymous: Site, ranking: Ranking, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from collective.lancedb.search import service
-
-    anonymous.settle()
-    unsettled = frozenset({anonymous.uids["pub0"]})
-    monkeypatch.setattr(service, "display_unsafe_uids", lambda site, uids: unsettled)
-    ranking.ranked = ranked(anonymous, ("pub0",), spans={"pub0": (0, 4)})
-    (item,) = search(anonymous, limit=1).items
-    assert item.snippet is None
-    assert item.snippet_unavailable == DISPLAY_UNAVAILABLE

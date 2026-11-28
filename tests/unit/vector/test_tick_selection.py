@@ -1,4 +1,4 @@
-"""Which documents a tick takes (09-F2): it always moves on, and a large
+"""Which documents a tick takes: it always moves on, and a large
 document neither blocks those behind it nor is written in part."""
 
 from __future__ import annotations
@@ -123,12 +123,14 @@ def test_scan_reads_at_most_500_documents_per_tick(world: World) -> None:
     world.ready(*(world.doc(f"d{number:04d}", body="x") for number in range(520)))
     world.state.missed = True
     first = world.tick()
-    assert (first.skipped, first.cursor_moved) == (500, True)
-    assert world.state.state == "building"
-    assert world.state.cursor_uid == "d0499"
+    # The read stopped at 500 rows: the last uid is read again, whole, by
+    # the next tick.
+    assert (first.skipped, first.cursor_moved) == (499, True)
+    assert (world.state.state, world.state.scanning) == ("ready", True)
+    assert world.state.cursor_uid == "d0498"
     second = world.tick()
-    assert second.skipped == 20
-    assert world.state.state == "ready"
+    assert second.skipped == 21
+    assert (world.state.state, world.state.scanning) == ("ready", False)
 
 
 def test_must_take_documents_ignore_the_time_limit(world: World) -> None:

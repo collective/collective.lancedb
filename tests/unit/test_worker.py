@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 import transaction
 from persistent.mapping import PersistentMapping
+from tests.versions import ANY_ROW
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.errors import BackendError
 from collective.lancedb.backend.fake import FakeBackend
@@ -35,9 +37,11 @@ from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
 from collective.lancedb.store import STORE_KEY
+from collective.lancedb.store import StoreCheck
 
 T0 = 1_800_000_000.0
 
@@ -71,14 +75,22 @@ class Session:
         if work.kind == "security_update":
             return FilterUpdate(self.site_id, work.uid, work.generation, filters)
         return DocumentRecord(
-            self.site_id, work.uid, work.generation, doc["title"], None, "B", filters
+            self.site_id,
+            work.uid,
+            work.generation,
+            doc["title"],
+            None,
+            "B",
+            filters,
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     calls: list[str] = field(default_factory=list)
     uid_index: bool = True
 
     begin: Callable[[Any, int], None] | None = None
-    #: The site's mapping in the ZODB: the Phase 3 marks live there, so
+    #: The site's mapping in the ZODB: the table marks live there, so
     #: they follow the tick's transaction like the manifest does.
     site: Any = None
     on_previous: Callable[[], None] | None = None
@@ -434,16 +446,68 @@ def test_reader_never_acquires(world: World) -> None:
     assert worker.status().blocked_reason == "not_writer"
 
 
-def test_network_filesystem_blocks_writer(
+def test_a_writer_on_a_network_filesystem_writes(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A network file system is not refused: one writer process per directory
+    # is a rule of the deployment (docs/zeo.md), not a check of the worker.
     from collective.lancedb import store
 
     monkeypatch.setattr(store, "filesystem_type", lambda path, **kw: "nfs4")
     world.save("/a", "u1")
     worker = world.worker()
+    assert worker.tick()
+    status = worker.status()
+    assert status.blocked_reason is None
+    # Shown on the status page under worker.store.
+    assert status.store is not None and status.store.filesystem == "nfs4"
+    assert lease.read(world.db) is not None
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+def test_without_a_role_set_a_process_on_a_network_filesystem_writes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The default role is writer, on a network file system too: a process
+    # that must not write has to be given the role reader.
+    from collective.lancedb import store
+    from collective.lancedb.config import URI_ENV
+    from collective.lancedb.config import load_settings
+
+    monkeypatch.setattr(store, "filesystem_type", lambda path, **kw: "nfs4")
+    world.settings = load_settings(
+        {URI_ENV: str(world.settings.uri)}, client_home=world.settings.client_home
+    )
+    assert world.settings.role is Role.WRITER
+    world.save("/a", "u1")
+    worker = world.worker()
+    assert worker.tick()
+    assert set(world.rows("/a", "u1")) == {"u1"}
+
+
+@pytest.mark.parametrize("check", ["store_id_mismatch", "not_writable"])
+def test_a_network_filesystem_keeps_the_other_checks(
+    world: World, monkeypatch: pytest.MonkeyPatch, check: str
+) -> None:
+    import dataclasses
+
+    from collective.lancedb import store
+
+    real = store.check_store
+
+    def on_nfs(db: Any, settings: Any) -> Any:
+        report = dataclasses.replace(real(db, settings), filesystem="nfs4")
+        if check == "store_id_mismatch":
+            report = dataclasses.replace(report, check=StoreCheck.ID_MISMATCH)
+        return report
+
+    monkeypatch.setattr(store, "check_store", on_nfs)
+    if check == "not_writable":
+        monkeypatch.setattr(store, "probe_writable", lambda path: False)
+    world.save("/a", "u1")
+    worker = world.worker()
     assert not worker.tick()
-    assert worker.status().blocked_reason == "network_filesystem"
+    assert worker.status().blocked_reason == check
     assert lease.read(world.db) is None
 
 
@@ -596,7 +660,8 @@ def test_request_build_while_running_is_noop(world: World) -> None:
     assert request_build(world, "/a")
     assert not request_build(world, "/a")
     assert request_build(world, "/a", restart=True)
-    assert world.read("/a")["outbox"].rows_untrusted()
+    progress = world.read("/a")["outbox"].build_progress()
+    assert progress is not None and progress.restart
 
 
 def test_unreadable_build_uid_becomes_a_job_and_build_waits_for_it(
@@ -646,12 +711,12 @@ def test_begin_tick_runs_before_claim_in_the_tick_transaction(world: World) -> N
     order: list[str] = []
     world.sites.begin = lambda session, now_us: (
         order.append("begin_tick"),
-        session.state.note_takeover(1.0),  # a write in the tick's transaction
+        session.state.bump_epoch(),  # a write in the tick's transaction
     )
     world.sites.hook = lambda work: order.append("build_op")
     world.worker().tick()
     assert order[:2] == ["begin_tick", "build_op"]
-    assert world.read("/a")["state"].takeover_at() == 1.0  # committed with it
+    assert world.read("/a")["state"].epoch == 1  # committed with it
 
 
 def test_build_started_in_begin_tick_advances_on_the_next_tick(world: World) -> None:
@@ -734,7 +799,9 @@ def test_restarted_worker_seeds_and_maintains_an_idle_site(world: World) -> None
     assert world.backend.unindexed_rows(table) == 0
 
 
-def test_security_update_during_restart_build_writes_full_row(world: World) -> None:
+def test_security_update_during_restart_build_stays_an_acl_update(
+    world: World,
+) -> None:
     put_docs(world, "/a", 3)
     worker = world.worker(worker_settings=WorkerSettings(batch_limit=1))
     assert request_build(world, "/a", restart=True)
@@ -743,10 +810,11 @@ def test_security_update_during_restart_build_writes_full_row(world: World) -> N
         sites["/a"]["outbox"].add("d002", "security_update", now=0)
     kinds: dict[str, str] = {}
     world.sites.hook = lambda work: kinds.setdefault(work.uid, work.kind)
-    # A batch of one: the job fills the tick, so no cursor page meets it and
-    # only the restarted build (W2) can make it a full row.
+    # A batch of one: the job fills the tick, so no cursor page meets it.
+    # Rows of an older body are used by no search:
+    # the ACL change stays one.
     worker.tick()
-    assert kinds == {"d002": "upsert"}
+    assert kinds == {"d002": "security_update"}
 
 
 def bump_epoch_elsewhere(world: World) -> None:
@@ -838,7 +906,7 @@ def test_restart_of_a_running_build_writes_all_rows_with_the_new_generation(
     assert world.read("/a")["outbox"].build_progress() is None
 
 
-# -- W3: just after taking over an expired lease (spec 02 3.4, spec 07 5.6) ------
+# -- just after taking over an expired lease ------
 
 
 def leave_lease(world: World, *, released: bool) -> None:
@@ -861,25 +929,12 @@ def security_kind_after(world: World, worker: IndexWorker) -> str:
     return kinds[0]
 
 
-def test_security_update_after_lease_takeover_is_claimed_as_upsert(
+def test_security_update_after_lease_takeover_stays_an_acl_update(
     world: World,
 ) -> None:
+    # No window after a takeover: rows the previous holder left with an
+    # older body are used by no search.
     leave_lease(world, released=False)  # expired at T0 - 60
-    worker = world.worker()
-    assert security_kind_after(world, worker) == "upsert"
-
-
-def test_takeover_window_ends_after_twice_the_ttl(world: World) -> None:
-    leave_lease(world, released=False)
-    worker = world.worker()
-    world.save("/a", "u0")
-    worker.tick()  # takes over at T0
-    world.clock.now = T0 + 2 * WorkerSettings().lease_ttl + 1
-    assert security_kind_after(world, worker) == "security_update"
-
-
-def test_released_lease_does_not_open_the_window(world: World) -> None:
-    leave_lease(world, released=True)
     worker = world.worker()
     assert security_kind_after(world, worker) == "security_update"
 
@@ -985,7 +1040,7 @@ def test_request_stop_only_sets_the_flag(world: World) -> None:
     assert len(world.db.connectionDebugInfo()) == connections_before
 
 
-# -- spec 02 10: one apply per site, the lease and the sweep, table marks ------
+# -- one apply per site, the lease and the sweep, table marks ------
 
 
 class CountingApply(FakeBackend):
@@ -1127,9 +1182,11 @@ def test_aborted_commit_undoes_finish_and_notifies_again(world: World) -> None:
     assert set(world.rows("/a", *uids)) == set(uids)
 
 
-def test_no_probe_file_on_network_filesystem(
+def test_a_network_directory_is_probed_before_writing(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A reader that mounts the directory read-only and was not given the
+    # role reader stops here, as on a local disk.
     import dataclasses
 
     from collective.lancedb import store
@@ -1142,17 +1199,40 @@ def test_no_probe_file_on_network_filesystem(
 
     def probe(path: Any) -> bool:
         probed.append(path)
-        return True
+        return False
 
     monkeypatch.setattr(store, "check_store", on_nfs)
     monkeypatch.setattr(store, "probe_writable", probe)
     world.save("/a", "u1")
     worker = world.worker()
     worker.tick()
-    assert worker.status().blocked_reason == "network_filesystem"
-    # No file is written to a network directory, not even the probe.
-    assert probed == []
+    assert probed
+    assert worker.status().blocked_reason == "not_writable"
     assert world.rows("/a", "u1") == {}
+
+
+@pytest.mark.parametrize(("released", "previous"), [(True, "none"), (False, "expired")])
+def test_taking_the_lease_is_logged_with_the_previous_holder(
+    world: World, caplog: pytest.LogCaptureFixture, released: bool, previous: str
+) -> None:
+    # A deployment can tell from the log whether the writer it replaced gave
+    # the lease back before it stopped.
+    import logging
+
+    leave_lease(world, released=released)
+    worker = world.worker()
+    with caplog.at_level(logging.INFO, logger="collective.lancedb.indexing.worker"):
+        worker.tick()
+        world.clock.now += WorkerSettings().lease_ttl / 2  # extended, not taken
+        worker.tick()
+    taken = [
+        r.getMessage()
+        for r in caplog.records
+        if "took the writer lease" in r.getMessage()
+    ]
+    assert taken == [
+        f"this process took the writer lease (previous holder: {previous})"
+    ]
 
 
 def _bind(world: World, store_id: str) -> None:
@@ -1369,7 +1449,9 @@ def test_cursor_finishes_with_overlapping_jobs(world: World) -> None:
     by_uid = Predicate(
         site_id="/a", acl=UNRESTRICTED, dates=ANY_TIME, uids=("d001", "d004")
     )
-    texts = world.backend.fetch_texts(documents_table_name("/a"), by_uid)
+    texts = world.backend.fetch_texts(
+        documents_table_name("/a"), by_uid, current=ANY_ROW
+    )
     assert {uid: text.title for uid, text in texts.items()} == {
         "d001": "Edited d001",
         "d004": "Edited d004",
@@ -1509,3 +1591,30 @@ def test_takeover_of_expired_schedules_one_scan_and_no_requeue(
     # requeued without duplicates.
     assert scans == [documents_table_name("/a")]
     assert world.read("/a")["outbox"].count_states()["pending"] == pending
+
+
+def test_a_write_overtaken_by_a_newer_one_completes_its_job(world: World) -> None:
+    # Another writer stored a newer generation between this tick's read and
+    # its write: the item is skipped, the job is done (the
+    # newer writer's job covers the document) and Status counts it.
+    import dataclasses
+
+    from collective.lancedb.backend.records import BatchResult
+    from collective.lancedb.backend.records import Outcome
+
+    world.save("/a", "u1")
+    real_apply = world.backend.apply
+
+    def overtaken(table: Any, batch: Any) -> BatchResult:
+        result = real_apply(table, batch)
+        return dataclasses.replace(
+            result,
+            outcomes={uid: Outcome.SKIPPED_STALE for uid in result.outcomes},
+            rows_written=0,
+        )
+
+    world.backend.apply = overtaken  # type: ignore[method-assign]
+    worker = world.worker()
+    worker.tick()
+    assert world.read("/a")["outbox"].stats().pending == 0
+    assert worker.status().skipped_stale == 1

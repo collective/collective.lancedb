@@ -39,8 +39,14 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.config import Role
 from collective.lancedb.config import Settings
 from collective.lancedb.indexing.signals import install_sigterm
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import IndexWorker
 from collective.lancedb.indexing.worker import WorkerSettings
+
+#: The body version the tests give rows they write themselves
+#: (``tests/versions.py``). This script runs on its own, without the tests
+#: package on its path, so the value is repeated here.
+TEST_VERSION = 1
 
 
 @dataclass
@@ -63,6 +69,8 @@ class Session:
             None,
             "B",
             FilterColumns(("a",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
 
     def begin_tick(self, now_us: int) -> None:

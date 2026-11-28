@@ -5,7 +5,7 @@ and fill it in **outside the repository**: the outputs of the checks name
 what they looked for, and must not reach a CI log, a pull request or a
 commit. Any check left open stops the release.
 
-Replace `<version>` with the version (for example `1.0.0a1`).
+Replace `<version>` with the version (for example `1.0.0b1`).
 
 ## 1. Content that must not be published
 
@@ -34,6 +34,9 @@ specification.
 
 - [ ] 1. CI is green with and without the `vector` extra; every supported
       combination runs in CI.
+      Plone 6.1 and 6.0 run only when CI is started by hand: start it
+      (Actions, CI, "Run workflow") on the commit to be released, and check
+      that all four combinations are green.
 - [ ] 2. The evidence of the earlier gates is in `docs/` and their results
       are recorded.
 - [ ] 3. `make ci-container` is green for every supported combination
@@ -60,14 +63,19 @@ specification.
 - [ ] 7. `tests/quality/test_dependency_ranges.py` is green; the fastembed
       range matches the documented one.
 - [ ] 8. Docs tests are green; `twine check` renders the README; the README
-      carries the alpha notice.
+      carries the beta notice.
 - [ ] 9. `pyproject.toml` has the version `<version>`; `CHANGES.md` has its
       section; `news/` has no fragments left.
 - [ ] 10. No open question that blocks the release.
 - [ ] 11. The package name is still free on PyPI (checked again just before).
-- [ ] 12. Profile version in `profiles/default/metadata.xml` noted. Before the
-      first release there is no upgrade step; after it, a changed profile
-      has a higher version and an upgrade step with a test.
+- [ ] 12. Profile version in `profiles/default/metadata.xml` noted. A
+      profile changed since the last release has a higher version and an
+      upgrade step with a test.
+- [ ] 13. By hand, once, with the real model (not run in CI): a vector
+      cache built with `build --provider cuda` on a real GPU (its output
+      names the GPU provider), and a cache built with the real model taken
+      through `export`, `import_file` on a site and a writer whose
+      `vector.cache.state` becomes `active`.
 
 ## 3. Steps (people, not agents)
 

@@ -1,4 +1,4 @@
-"""The worker's tick around table switches (spec 02 15, Phase 3): held
+"""The worker's tick around table switches: held
 writes, the reset-only tick, and the administrator's requests."""
 
 from __future__ import annotations
@@ -602,7 +602,7 @@ def test_scan_duplicates_request_runs_a_scan(world: World) -> None:  # noqa: F81
 def test_vector_rebuild_is_passed_to_after_commit_as_requested(
     world: World,  # noqa: F811
 ) -> None:
-    # Run and recorded by the session (spec 09 6.4): the tick writes no
+    # Run and recorded by the session: the tick writes no
     # result for it.
     seen = given(world)
     worker = world.worker()
@@ -635,7 +635,7 @@ def test_result_details_match_the_requests_module() -> None:
     )
 
 
-# -- after_commit and the requests it runs (spec 02 15) -------------------------
+# -- after_commit and the requests it runs -------------------------
 
 
 def given(world: World) -> list[dict[str, Any]]:  # noqa: F811

@@ -1,4 +1,4 @@
-"""The status of Plone's REST searches (option a'): 503 when full-text
+"""The status of Plone's REST searches: 503 when full-text
 search is not available, 200 with no items otherwise."""
 
 from __future__ import annotations

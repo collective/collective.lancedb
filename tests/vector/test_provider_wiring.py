@@ -566,8 +566,15 @@ def test_text_over_the_limit_is_refused_not_cut(library: Library) -> None:
         made.embed_passages(["b", fits + " a"])
     # Nothing of the refused call reached the model.
     assert library.embedded == [[f"passage: {fits}"]]
-    with pytest.raises(EmbeddingInputTooLong):
-        made.embed_query(" ".join(["a"] * 509))
+
+
+def test_a_query_over_the_limit_goes_to_the_model_whole(library: Library) -> None:
+    # The model's tokenizer cuts a query and embeds its beginning.
+    library.limit = 512
+    made = provider()
+    long = " ".join(["a"] * 600)
+    made.embed_query(long)
+    assert library.embedded == [[f"query: {long}"]]
 
 
 def test_calls_to_the_model_have_at_most_32_texts(library: Library) -> None:
@@ -610,3 +617,48 @@ def test_shared_provider_needs_the_threads(
 def test_spec_fields_used_for_loading_exist() -> None:
     names = {field.name for field in dataclasses.fields(E5)}
     assert {"hf_repo", "model_file", "pooling", "max_tokens"} <= names
+
+
+def _wait(condition: Any) -> None:
+    for _ in range(1000):
+        if condition():
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError("not reached")
+
+
+def test_a_reader_preload_first_the_search_does_not_wait(library: Library) -> None:
+    # A reader preloads without downloading; a search that comes while it
+    # loads is told the model is being loaded, at once.
+    library.gate = threading.Event()
+    preload = provider(download=False)
+    search = provider(download=False)
+    assert preload.start_preload() is True
+    _wait(lambda: library.created)
+    with pytest.raises(EmbeddingUnavailable) as caught:
+        search.embed_query("a")
+    assert "being loaded" in caught.value.detail
+    library.gate.set()
+    _wait(lambda: search.state() == "loaded")
+    search.embed_query("a")
+    assert len(library.created) == 1
+    assert all(call.get("local_files_only") for call in library.created)
+
+
+def test_a_search_first_loads_the_model_and_the_preload_starts_none(
+    library: Library,
+) -> None:
+    # The search took the model's lock before the preload: it loads in its
+    # request, as without a preload, and the preload adds no second load.
+    library.gate = threading.Event()
+    search = provider(download=False)
+    preload = provider(download=False)
+    answered: list[Any] = []
+    thread = threading.Thread(target=lambda: answered.append(search.embed_query("a")))
+    thread.start()
+    _wait(lambda: library.created)
+    assert preload.start_preload() is False
+    library.gate.set()
+    thread.join(10)
+    assert answered and preload.state() == "loaded"
+    assert len(library.created) == 1

@@ -1,0 +1,64 @@
+{
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.3"
+    },
+    "python": "3.13.5"
+  },
+  "modes": {
+    "control": {
+      "calls": {
+        "fdatasync": 0,
+        "fsync": 1
+      },
+      "error": null,
+      "seconds": 1.534
+    },
+    "false": {
+      "calls": {
+        "fdatasync": 0,
+        "fsync": 0
+      },
+      "error": null,
+      "seconds": 0.879
+    },
+    "lance-true": {
+      "calls": {
+        "fdatasync": 0,
+        "fsync": 0
+      },
+      "error": null,
+      "seconds": 0.423
+    },
+    "true": {
+      "calls": {
+        "fdatasync": 0,
+        "fsync": 0
+      },
+      "error": null,
+      "seconds": 0.064
+    },
+    "unset": {
+      "calls": {
+        "fdatasync": 0,
+        "fsync": 0
+      },
+      "error": null,
+      "seconds": 0.618
+    }
+  },
+  "probe": "s5",
+  "summary": {
+    "accepted": true,
+    "commits": 11,
+    "counting_control_ok": true,
+    "option": "local_fsync",
+    "takes_effect": false,
+    "takes_effect_through_pylance": false
+  }
+}

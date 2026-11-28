@@ -31,6 +31,7 @@ from collective.lancedb.search.service import SearchRequest
 from collective.lancedb.search.service import SearchService
 from collective.lancedb.search.service import SearchUnavailable
 from collective.lancedb.text.fulltext import INCOMPLETE
+from collective.lancedb.vector.service import site_search_counts
 
 from ..entries.conftest import Site
 
@@ -71,9 +72,9 @@ def fetch_calls(site: Site, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
     original = site.backend.fetch_texts
 
-    def spy(table: Any, predicate: Any, *, body_limit: Any = None) -> Any:
+    def spy(table: Any, predicate: Any, **kw: Any) -> Any:
         calls.append(predicate)
-        return original(table, predicate, body_limit=body_limit)
+        return original(table, predicate, **kw)
 
     monkeypatch.setattr(site.backend, "fetch_texts", spy)
     return calls
@@ -193,6 +194,7 @@ def test_index_not_replaced_is_refused(
     assert catalog_calls == []
 
 
+@pytest.mark.usefixtures("site_search_counts")
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_vector_modes_without_the_extra_are_not_installed(
     anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
@@ -203,8 +205,11 @@ def test_vector_modes_without_the_extra_are_not_installed(
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)
     assert raised.value.reason == "vector_not_installed"
+    # The REST service refuses: no ranking of the search page is counted.
+    assert site_search_counts() == (0, {})
 
 
+@pytest.mark.usefixtures("site_search_counts")
 @pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_vector_modes_turned_off_are_disabled(
     anonymous: Site, mode: str, monkeypatch: pytest.MonkeyPatch
@@ -218,6 +223,8 @@ def test_vector_modes_turned_off_are_disabled(
     with pytest.raises(SearchUnavailable) as raised:
         search(anonymous, mode=mode)
     assert raised.value.reason == "vector_disabled"
+    # The REST service refuses: no ranking of the search page is counted.
+    assert site_search_counts() == (0, {})
 
 
 ARGUMENTS: list[tuple[dict[str, Any], bool]] = [
@@ -295,3 +302,19 @@ def test_no_pre_authorization_counts_in_response_or_log(
     assert found.total == 1
     assert anonymous.uids["private"] not in caplog.text
     assert [item.hit.uid for item in found.items] == [anonymous.uids["pub2"]]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"limit": 0}, "limit must be an integer from 1 to 100"),
+        ({"offset": -1}, "offset must be an integer from 0 to 1000"),
+    ],
+)
+def test_a_caller_without_names_is_told_the_service_names(
+    anonymous: Site, arguments: dict[str, Any], message: str
+) -> None:
+    anonymous.match("pub2")
+    with pytest.raises(InvalidRequest) as caught:
+        search(anonymous, "kumquat", **arguments)
+    assert str(caught.value) == message

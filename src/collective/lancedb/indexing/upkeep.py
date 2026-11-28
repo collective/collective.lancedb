@@ -29,8 +29,7 @@ class UpkeepSettings:
     optimize_rows: int = 1000
     optimize_max_age: float = 3600.0
     retention_seconds: float = RETENTION_DEFAULT_SECONDS
-    #: Not a setting yet: to be measured against single-row writes (spec 03
-    #: r1.9 5.1).
+    #: Not a setting yet: to be measured against single-row writes.
     optimize_writes: int = 150
 
 

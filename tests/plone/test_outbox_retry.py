@@ -1,4 +1,4 @@
-"""Edits through the real publisher while the worker ticks (form d).
+"""Edits through the real publisher while the worker ticks.
 
 The changes go to a FileStorage (the conflict layer), so conflicts resolve
 as in production. Edits are real form submissions through Zope's WSGI
@@ -25,6 +25,7 @@ from plone.app.testing import SITE_OWNER_NAME
 from plone.app.testing import SITE_OWNER_PASSWORD
 from plone.app.testing import login
 from plone.testing.zope import Browser
+from tests.versions import ANY_ROW
 from zope.component import getGlobalSiteManager
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -262,7 +263,9 @@ def test_no_job_is_lost(scene: Scene) -> None:
     )
     titles = {
         uid: text.title
-        for uid, text in scene.backend.fetch_texts(table, predicate).items()
+        for uid, text in scene.backend.fetch_texts(
+            table, predicate, current=ANY_ROW
+        ).items()
     }
     for uid, name in zip(uids, scene.documents, strict=True):
         assert titles[uid] == scene.portal[name].Title()
@@ -314,7 +317,9 @@ def test_worker_commit_conflict_with_edit(scene: Scene) -> None:
     by_uid = Predicate(
         site_id=site_id_of(scene.portal), acl=UNRESTRICTED, dates=ANY_TIME, uids=(uid,)
     )
-    texts = scene.backend.fetch_texts(active_table(scene.portal), by_uid)
+    texts = scene.backend.fetch_texts(
+        active_table(scene.portal), by_uid, current=ANY_ROW
+    )
     assert texts[uid].title == "Edit 5"
     assert scene.record.judged("tick")
     assert scene.record.count("tick", "error") == 0

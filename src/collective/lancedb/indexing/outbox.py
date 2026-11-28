@@ -43,12 +43,14 @@ from typing import Final
 from typing import Literal
 
 from BTrees.Length import Length
+from BTrees.OLBTree import OLBTree
 from BTrees.OOBTree import OOBTree
 from persistent import Persistent
 from persistent.mapping import PersistentMapping
 from ZODB.utils import z64
 
 from collective.lancedb.generation import tid_to_generation
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 JobKind = Literal["upsert", "delete", "security_update"]
 
@@ -141,7 +143,7 @@ class BuildProgress:
     failed: int
     #: Why the build cannot go on (it is stopped); None while it runs.
     error: str | None
-    #: Started as a restart: the rows' text is not trusted until it ends.
+    #: Started as a restart (the table was emptied or replaced).
     restart: bool
 
 
@@ -187,23 +189,6 @@ class SweepResult:
     more: bool
 
 
-def settle_kind(
-    kind: JobKind, *, body_unsettled: bool, rows_untrusted: bool, after_takeover: bool
-) -> JobKind:
-    """Whether an ACL-only change may be written as a filter update.
-
-    A filter update can widen the ACL of a row; it is safe only when the
-    row's text is known to be the object's current text. When body work
-    has not succeeded for the uid, while a restarted build runs, or just
-    after a lease takeover, the change is written as an upsert instead.
-    """
-    if kind == "security_update" and (
-        body_unsettled or rows_untrusted or after_takeover
-    ):
-        return "upsert"
-    return kind
-
-
 @dataclass(frozen=True)
 class OutboxStats:
     pending: int
@@ -217,12 +202,20 @@ class OutboxStats:
 class Outbox(Persistent):
     """The work of one site."""
 
-    #: When the rows were put back to older text (a rollback, spec 08-F2):
-    #: none of them is trusted until a whole build started afterwards ends.
-    #: A class attribute, so that outboxes stored before it read None.
-    rows_distrusted_at: int | None = None
-    #: One more for each distrust: told apart even at the same time value.
-    rows_distrust_serial: int = 0
+    #: uid -> the current body version. None on an outbox made
+    #: before the versions existed.
+    body_versions: OLBTree | None = None
+    #: The site's extraction contract number; raised by upgrade steps only.
+    required_body_contract: int = BODY_CONTRACT
+    #: Reconciliation: the last catalog uid of the pass
+    #: under way (None between passes), and the pass's figures.
+    reconcile_cursor: str | None = None
+    reconcile_started_at: float | None = None
+    reconcile_ended_at: float | None = None
+    reconcile_seen: int = 0
+    reconcile_queued_in_pass: int = 0
+    reconcile_cut_in_pass: int = 0
+    reconcile_last_pass: dict[str, Any] | None = None
 
     def __init__(self) -> None:
         #: job_id -> record
@@ -240,6 +233,8 @@ class Outbox(Persistent):
         self.pending_count = Length()
         #: The job that builds the whole index, when one runs.
         self.build: PersistentMapping | None = None
+        self.body_versions = OLBTree()
+        self.required_body_contract = BODY_CONTRACT
 
     # -- adding work (edits, and outside the tick) ------------------------------
 
@@ -308,9 +303,7 @@ class Outbox(Persistent):
                 found.append((job_id, record))
         return found
 
-    def claim(
-        self, limit: int, *, now: int, after_takeover: bool = False
-    ) -> list[Work]:
+    def claim(self, limit: int, *, now: int) -> list[Work]:
         """Up to ``limit`` uids of available work, deletions and ACL changes
         first. Finished keys are skipped (and remembered for the sweep in
         ``last_scan``). All pending jobs of a chosen uid are folded,
@@ -319,7 +312,6 @@ class Outbox(Persistent):
         chosen: set[str] = set()
         skipped: list[tuple[int, int, str]] = []
         waiting = 0
-        untrusted = self.rows_untrusted()
         for priority in sorted(set(PRIORITY.values())):
             if (
                 len(works) >= limit
@@ -348,7 +340,7 @@ class Outbox(Persistent):
                 if uid in chosen:
                     continue
                 chosen.add(uid)
-                works.append(self._fold(uid, untrusted, after_takeover))
+                works.append(self._fold(uid))
                 if len(works) >= limit:
                     break
         self._v_last_scan = skipped
@@ -359,14 +351,9 @@ class Outbox(Persistent):
         """Finished keys the last ``claim`` of this object skipped."""
         return list(getattr(self, "_v_last_scan", []))
 
-    def _fold(self, uid: str, untrusted: bool, after_takeover: bool) -> Work:
+    def _fold(self, uid: str) -> Work:
         records = self._records_of(uid)
-        kind = settle_kind(
-            merge_kinds([record["kind"] for _, record in records]),
-            body_unsettled=uid in self.dead_by_uid,
-            rows_untrusted=untrusted,
-            after_takeover=after_takeover,
-        )
+        kind = merge_kinds([record["kind"] for _, record in records])
         return Work(
             uid=uid,
             kind=kind,
@@ -482,7 +469,8 @@ class Outbox(Persistent):
         of its own; when it collides, abort and try later.
 
         Done jobs lose their keys and their record; dead jobs lose their keys
-        only (their record stays for the status and the W1 rule). Each
+        only (their record stays for the status, until a later write of the
+        uid's body settles it). Each
         record's state is read again here: pending work is never touched.
 
         With ``keys`` (right after a tick), only the jobs of those keys.
@@ -541,9 +529,9 @@ class Outbox(Persistent):
         """Start building the whole index; False when one already runs.
 
         A build stopped by an error starts again from the beginning.
-        ``restart`` starts over even a running build and marks its rows as
-        not trusted until it ends. The record is always made anew, so the
-        build's generation is the transaction that starts it.
+        ``restart`` starts over even a running build. The record is always
+        made anew, so the build's generation is the transaction that starts
+        it.
         """
         current = self.build
         running = current is not None and current.get("error") is None
@@ -560,14 +548,6 @@ class Outbox(Persistent):
                 "error": None,
                 "restart": restart or (current is not None and keep_restart),
                 "retry_uids": (),
-                # The distrust this build was asked under: only its end, with
-                # the same distrust still in place, trusts the rows again.
-                # Decided by order, never by the clocks of the hosts.
-                "distrust_seen": (
-                    self.rows_distrust_serial
-                    if self.rows_distrusted_at is not None
-                    else None
-                ),
             }
         )
         return True
@@ -643,26 +623,7 @@ class Outbox(Persistent):
         return len(moved)
 
     def finish_build(self) -> None:
-        build = self.build
-        seen = None if build is None else build.get("distrust_seen")
-        if (
-            seen is not None
-            and self.rows_distrusted_at is not None
-            and seen == self.rows_distrust_serial
-        ):
-            # A whole build asked after the rows were distrusted, and not
-            # distrusted again since, wrote every document's current text:
-            # they are trusted again.
-            self.rows_distrusted_at = None
         self.build = None
-
-    def distrust_rows(self, *, now: int) -> None:
-        """No row's text is trusted from now on (a rollback put the rows
-        back): ACL changes are written with the text, and no text is shown,
-        until a whole build started afterwards ends. A failed build, or the
-        chunks of vector search being checked again, do not end it."""
-        self.rows_distrusted_at = now
-        self.rows_distrust_serial += 1
 
     def fail_build(self, reason: str) -> None:
         """Stop the build; it starts again with ``request_build``."""
@@ -671,24 +632,9 @@ class Outbox(Persistent):
 
     # -- reading (any process; writes nothing) -------------------------------
 
-    def body_unsettled(self, uids: Iterable[str]) -> frozenset[str]:
-        """The uids whose text work has not succeeded: dead body work, or
-        pending upserts or deletes (also those waiting to be retried)."""
-        unsettled = set()
-        for uid in uids:
-            if uid in self.dead_by_uid or any(
-                record["kind"] in BODY_KINDS for _, record in self._records_of(uid)
-            ):
-                unsettled.add(uid)
-        return frozenset(unsettled)
-
-    def rows_untrusted(self) -> bool:
-        """Whether the rows' text cannot be trusted: a restarted build runs,
-        or the rows were put back to older text (``distrust_rows``)."""
-        if self.rows_distrusted_at is not None:
-            return True
-        build = self.build
-        return build is not None and bool(build.get("restart"))
+    def has_pending_work(self, uid: str) -> bool:
+        """Whether ``uid`` has work waiting (also for a retry)."""
+        return bool(self._records_of(uid))
 
     def stats(self, *, limit: int = 1000) -> OutboxStats:
         oldest: int | None = None

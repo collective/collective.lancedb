@@ -9,6 +9,7 @@ on who triggered the work.
 from __future__ import annotations
 
 import importlib
+import logging
 import time
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -16,7 +17,7 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC
+from dataclasses import field
 from datetime import datetime
 from typing import TYPE_CHECKING
 from typing import Any
@@ -28,6 +29,9 @@ from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import FilterUpdate
 from collective.lancedb.backend.records import Tombstone
 from collective.lancedb.backend.records import WriteBatch
+from collective.lancedb.catalog.dates import naive_as_local
+from collective.lancedb.catalog.dates import utc_like_catalog
+from collective.lancedb.indexing import versions
 from collective.lancedb.indexing.lease import KeepAlive
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
@@ -35,25 +39,27 @@ from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.state import ensure_writer_state
 from collective.lancedb.indexing.upkeep import UpkeepSettings
+from collective.lancedb.indexing.versions import contract_behind
+from collective.lancedb.indexing.versions import new_body_version
 from collective.lancedb.site import active_table
 from collective.lancedb.site import site_id_of
 
 if TYPE_CHECKING:
     from collective.lancedb.indexing.worker import AfterCommitResult
 
+logger = logging.getLogger(__name__)
+
 #: Raise when extract_document reads other fields or builds values in
 #: another way; the manifest records it.
-EXTRACTOR_VERSION = "extract-1"
+EXTRACTOR_VERSION = "extract-3"
 
-#: Plone marks "no publication date" and "never expires" with dates far in
-#: the past and the future (besides Dexterity's own markers); they are
-#: stored as no date at all.
-_FLOOR_YEAR = 1001
-_CEILING_YEAR = 2499
+
+#: The request that makes the vector index (``vectorize.INDEX_ACTION``).
+INDEX_REQUEST = "vector_index"
 
 
 def _vectorize() -> Any:
-    """The vector side of the worker (spec 09 6.3), looked up in this one
+    """The vector side of the worker, looked up in this one
     place. It is imported with the first write; it loads no embedding
     library until vector search is switched on."""
     return importlib.import_module("collective.lancedb.vector.vectorize")
@@ -94,32 +100,18 @@ def _value(wrapper: Any, name: str) -> Any:
     return value() if callable(value) else value
 
 
-def _no_date_markers() -> tuple[Any, ...]:
-    try:
-        from plone.dexterity.content import CEILING_DATE
-        from plone.dexterity.content import FLOOR_DATE
-    except ImportError:  # pragma: no cover
-        return ()
-    return (FLOOR_DATE, CEILING_DATE)
+#: The date columns of a row, each read as the catalog's index of the same
+#: name reads it.
+DATE_COLUMNS = ("effective", "expires", "created", "modified")
 
 
-def _date(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    # Dexterity's markers are made in the server's time zone when it starts,
-    # so they are compared as they are, not by their year.
-    if any(value == marker for marker in _no_date_markers()):
-        return None
-    if hasattr(value, "asdatetime"):
-        value = value.asdatetime()
-    if not isinstance(value, datetime):
-        return None
-    if value.year <= _FLOOR_YEAR or value.year >= _CEILING_YEAR:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    aware: datetime = value.astimezone(UTC)
-    return aware
+def naive_settings(catalog: Any) -> dict[str, bool | None]:
+    """How the catalog reads a naive ``datetime`` for each date column."""
+    return {name: naive_as_local(catalog, name) for name in DATE_COLUMNS}
+
+
+def _date(value: Any, naive_as_local: bool | None) -> datetime | None:
+    return utc_like_catalog(value, naive_as_local)
 
 
 def _text(value: Any) -> str:
@@ -137,21 +129,45 @@ def _indexable(obj: Any, catalog: Any) -> Any:
     return queryMultiAdapter((obj, catalog), IIndexableObject) or obj
 
 
-def extract_filter_columns(obj: Any, catalog: Any) -> FilterColumns:
-    """The ACL and the publication dates only; the text indexer is not run."""
+def extract_filter_columns(
+    obj: Any, catalog: Any, naive: Mapping[str, bool | None] | None = None
+) -> FilterColumns:
+    """The ACL and the publication dates only; the text indexer is not run.
+
+    ``naive`` is ``naive_settings(catalog)``, read once by a caller that
+    extracts many documents; read here otherwise.
+    """
+    if naive is None:
+        naive = naive_settings(catalog)
     wrapper = _indexable(obj, catalog)
     tokens = _value(wrapper, "allowedRolesAndUsers") or ()
     return FilterColumns(
         allowed_roles_and_users=tuple(str(token) for token in tokens),
-        effective=_date(_value(wrapper, "effective")),
-        expires=_date(_value(wrapper, "expires")),
+        effective=_date(_value(wrapper, "effective"), naive.get("effective")),
+        expires=_date(_value(wrapper, "expires"), naive.get("expires")),
     )
 
 
 def extract_document(
-    obj: Any, catalog: Any, *, site_id: str, generation: str, uid: str
+    obj: Any,
+    catalog: Any,
+    *,
+    site_id: str,
+    generation: str,
+    uid: str,
+    body_version: int,
+    naive: Mapping[str, bool | None] | None = None,
 ) -> DocumentRecord:
-    """The document as the catalog would index it."""
+    """The document as the catalog would index it.
+
+    ``body_version`` is the document's current version, read by the caller
+    in the same transaction as ``obj``: the record holds the
+    text together with the version that text has.
+    """
+    if not isinstance(body_version, int) or isinstance(body_version, bool):
+        raise ValueError("an extracted document needs its body version")
+    if naive is None:
+        naive = naive_settings(catalog)
     wrapper = _indexable(obj, catalog)
     description = _value(wrapper, "Description")
     return DocumentRecord(
@@ -161,8 +177,16 @@ def extract_document(
         title=_text(_value(wrapper, "Title")),
         description=_text(description) if description else None,
         body=_text(_value(wrapper, "SearchableText")),
-        filters=extract_filter_columns(obj, catalog),
+        filters=extract_filter_columns(obj, catalog, naive),
+        body_version=body_version,
+        body_contract=versions.BODY_CONTRACT,
+        created=_date(_value(wrapper, "created"), naive.get("created")),
+        modified=_date(_value(wrapper, "modified"), naive.get("modified")),
     )
+
+
+#: The results of the action ``vector_index`` that made an index.
+_INDEX_MADE = frozenset({"created", "retrained"})
 
 
 @dataclass
@@ -176,6 +200,9 @@ class PloneSession:
     state: WriterState
     #: Epoch seconds; the worker's clock, so tests control time.
     clock: Callable[[], float] = time.time
+    _naive_settings: dict[str, bool | None] | None = field(
+        default=None, init=False, repr=False
+    )
 
     def begin_tick(self, now_us: int) -> None:
         """The start of this site's tick (in its transaction): start a build
@@ -194,12 +221,53 @@ class PloneSession:
                 self.site_id,
                 work.uid,
                 work.generation,
-                extract_filter_columns(obj, catalog),
+                extract_filter_columns(obj, catalog, self._naive(catalog)),
             )
         # A delete whose object exists again is written as the document.
         return extract_document(
-            obj, catalog, site_id=self.site_id, generation=work.generation, uid=work.uid
+            obj,
+            catalog,
+            site_id=self.site_id,
+            generation=work.generation,
+            uid=work.uid,
+            body_version=self._body_version(work.uid),
+            naive=self._naive(catalog),
         )
+
+    def _naive(self, catalog: Any) -> Mapping[str, bool | None]:
+        """The catalog's settings for naive dates, read once a tick (the
+        session lasts one tick)."""
+        if self._naive_settings is None:
+            self._naive_settings = naive_settings(catalog)
+        return self._naive_settings
+
+    def _body_version(self, uid: str) -> int:
+        """The current body version of ``uid``, read in this tick's
+        transaction, the one the object is read in. Only a document that
+        has none gets one here (a build, or an outbox emptied by an
+        uninstall); an edit of the same document in another transaction
+        then conflicts on the same key."""
+        versions = self.outbox.body_versions
+        if versions is None:
+            # An outbox from before the versions: no version can be kept,
+            # and searches use no row until the outbox is made again.
+            return new_body_version()
+        found = versions.get(uid)
+        if found is None:
+            found = versions[uid] = new_body_version()
+        return int(found)
+
+    def reconcile(self, backend: Any, *, now: float, page: int, interval: float) -> Any:
+        """One range of the reconciliation; the caller
+        commits."""
+        from collective.lancedb.indexing import reconcile
+
+        step = reconcile.step(self, backend, now=now, page=page, interval=interval)
+        if step.finished:
+            # The chunks are compared at the end of every pass, in the same
+            # transaction; nothing when vector search is off.
+            _vectorize().request_rescan(self.site)
+        return step
 
     def build_uids(self, after: str | None, limit: int) -> list[str]:
         """The next uids of the catalog's UID index after ``after``."""
@@ -241,6 +309,13 @@ class PloneSession:
 
         from collective.lancedb.indexing.events import BuildFinished
 
+        # The chunks are compared with the rows again, after every whole
+        # build: what its end deleted (rows the catalog no longer has) may
+        # not have reached them when that write's tick was aborted, and the
+        # tick that ended the build again found nothing left to delete.
+        # Asked in this transaction, the one that ends the build: committed
+        # with it, or undone with it.
+        _vectorize().request_rescan(self.site)
         notify(BuildFinished(self.site_id))
 
     def on_build_failed(self, reason: str) -> None:
@@ -321,13 +396,30 @@ class PloneSession:
         from collective.lancedb.maintenance import requests
 
         did = False
+        # Each step below starts only while the lease is held: a step that
+        # outlived its keepalive stops the tick, and no later step may
+        # start (nor take the lease again) before the next tick's checks.
+        # A request taken and not run says so.
+        if manifest.columns_migratable(self.site) and lease_ok():
+            # Writes are held until the table has the dates: the next tick
+            # writes again once they are recorded.
+            from collective.lancedb.maintenance import columns
+
+            outcome = columns.migrate(
+                self.site,
+                backend,
+                self.table,
+                lease_ok=lease_ok,
+                keepalive=keepalive,
+            )
+            did = outcome is True or did
         if "drop_unused" in requested:
             detail = self._drop_unused(backend, lease_ok, keepalive)
             self.record_result("drop_unused", ok=detail == requests.DONE, detail=detail)
             did = True
         # A running rebuild (writes are held for it) goes one step further
         # in every tick; a failed one waits for the administrator.
-        if manifest.writes_held(self.site) == "rebuild":
+        if manifest.writes_held(self.site) == "rebuild" and lease_ok():
             progress = rebuild.advance(
                 self.site,
                 backend,
@@ -339,10 +431,30 @@ class PloneSession:
             did = progress.progressed or did
         if "vector_rebuild" in requested:
             # The first step writes the ZODB only and is committed by the
-            # worker; a later tick empties the chunks table (spec 09 6.4).
-            ok, detail = _vectorize().request_rebuild(self.site)
+            # worker; a later tick empties the chunks table.
+            if lease_ok():
+                ok, detail = _vectorize().request_rebuild(self.site)
+            else:
+                ok, detail = False, requests.INTERRUPTED
             self.record_result("vector_rebuild", ok=ok, detail=detail)
             did = True
+        if "vector_index" in requested:
+            if not lease_ok():
+                self.record_result(
+                    "vector_index", ok=False, detail=requests.INTERRUPTED
+                )
+                return AfterCommitResult(did=True)
+            # After the rebuild's first step: a rebuild asked for in the same
+            # tick holds the index back (no training on chunks to replace).
+            detail = _vectorize().build_vector_index(
+                self.site, backend, lease_ok=lease_ok, keepalive=keepalive
+            )
+            self.record_result("vector_index", ok=detail in _INDEX_MADE, detail=detail)
+            # A long step that cannot be stopped ran: the chunks table is not
+            # written after it in this pass; the next tick comes at once.
+            return AfterCommitResult(did=True)
+        if not lease_ok():
+            return AfterCommitResult(did=did)
         # Called while writes are held too: tick itself does nothing then.
         # Unlike the rebuild above, which must be called exactly then to
         # reach its switch, embedding has nothing to do while writes are
@@ -393,7 +505,12 @@ class PloneSession:
     def take_requests(self) -> list[str]:
         from collective.lancedb.maintenance import requests
 
-        return requests.take(self.site)
+        taken = requests.take(self.site)
+        if INDEX_REQUEST in taken:
+            # Committed with the taking, before the index is made in a
+            # later transaction: the status page shows it meanwhile.
+            _vectorize().mark_index_building(self.site, now=self.clock())
+        return taken
 
     def record_result(self, action: str, *, ok: bool, detail: str) -> None:
         from collective.lancedb.maintenance import requests
@@ -401,6 +518,16 @@ class PloneSession:
         requests.record_result(
             self.site, action, ok=ok, detail=detail, now=self.clock()
         )
+        if action == INDEX_REQUEST:
+            self._clear_index_mark()
+
+    def after_lease_taken(self) -> None:
+        """A mark left by a process that stopped while making the index:
+        nothing makes it any more."""
+        self._clear_index_mark()
+
+    def _clear_index_mark(self) -> None:
+        _vectorize().clear_index_building(self.site)
 
 
 class PloneSiteSource:
@@ -408,16 +535,42 @@ class PloneSiteSource:
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self.clock = clock
+        #: Sites left out for a newer contract, logged once each.
+        self._behind: set[str] = set()
 
     def site_ids(self, connection: Any) -> list[str]:
+        """The sites this worker works on.
+
+        A site whose extraction contract is newer than this code's is left
+        out altogether: no write, no reset, no request and no upkeep there,
+        so that this code never extracts by a contract the site has left.
+        A worker with the current code does the work.
+        """
         from Products.CMFCore.interfaces import ISiteRoot
 
         app = connection.root()["Application"]
-        return sorted(
-            site_id_of(obj)
-            for obj in app.objectValues()
-            if ISiteRoot.providedBy(obj) and get_outbox(obj) is not None
-        )
+        found = []
+        for obj in app.objectValues():
+            if not ISiteRoot.providedBy(obj):
+                continue
+            outbox = get_outbox(obj)
+            if outbox is None:
+                continue
+            site_id = site_id_of(obj)
+            if contract_behind(outbox):
+                if site_id not in self._behind:
+                    self._behind.add(site_id)
+                    logger.warning(
+                        "the site %s requires extraction contract %s; this "
+                        "code has %s: the site is left to a newer worker",
+                        site_id,
+                        outbox.required_body_contract,
+                        versions.BODY_CONTRACT,
+                    )
+                continue
+            self._behind.discard(site_id)
+            found.append(site_id)
+        return sorted(found)
 
     @contextmanager
     def open(self, connection: Any, site_id: str) -> Iterator[PloneSession]:
@@ -436,6 +589,12 @@ class PloneSiteSource:
         outbox = get_outbox(site)
         if outbox is None:
             raise LookupError("the site has no outbox")
+        if contract_behind(outbox):
+            # Checked again in the snapshot every piece of work opens the
+            # site in: the contract may have moved on since the list.
+            from collective.lancedb.indexing.worker import SiteSkipped
+
+            raise SiteSkipped(site_id)
         previous_site, previous_request = getSite(), getRequest()
         previous_security = getSecurityManager()
         setSite(site)
@@ -520,8 +679,8 @@ STORE_REASONS = frozenset(
 
 
 def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
-    """Bind the store again where no worker can take the lease (spec 02 7.1
-    (5)): the directory was lost, or restored on its own, or a binding's
+    """Bind the store again where no worker can take the lease: the
+    directory was lost, or restored on its own, or a binding's
     commit failed and the process started again. Called by the
     administrator's actions ``store_rebind_new`` (``mode="new"``) and
     ``store_adopt`` (``mode="adopt"``), in a writer process's request;
@@ -563,8 +722,8 @@ def recover_store(site: Any, db: Any, settings: Any, *, mode: str) -> Any:
         raise StoreBindRefused("no_worker")
     blocked = worker.status().blocked_reason
     if blocked is not None and blocked not in STORE_REASONS:
-        # The worker cannot write for another reason (a network file
-        # system, a directory it cannot write, ...): binding would leave
+        # The worker cannot write for another reason (a directory it
+        # cannot write, a pair out of range, ...): binding would leave
         # every site's build waiting for a worker that never writes.
         raise StoreBindRefused("worker_blocked")
     if mode == "adopt" and check_store(db, settings).check is StoreCheck.OK:

@@ -40,14 +40,18 @@ from zope.interface import implementer
 
 from collective.lancedb import reasons
 from collective.lancedb.backend.errors import BackendError
+from collective.lancedb.backend.predicate import Tokens
 from collective.lancedb.catalog.gate import search_gate
 from collective.lancedb.catalog.interfaces import ILanceTextIndex
 from collective.lancedb.catalog.site import portal_of
 from collective.lancedb.declare import declare
+from collective.lancedb.search.explain import collector_for
 from collective.lancedb.security.acl import NO_TOKENS
 from collective.lancedb.security.acl import AclUnreadable
 from collective.lancedb.security.acl import index_predicate
 from collective.lancedb.security.acl import read_tokens
+from collective.lancedb.security.current import VersionsUnreadable
+from collective.lancedb.security.current import current_versions
 from collective.lancedb.text.fulltext import FullTextResult
 from collective.lancedb.text.syntax import parse_catalog_text
 
@@ -56,6 +60,8 @@ logger = logging.getLogger(__name__)
 META_TYPE = "LanceTextIndex"
 SOURCE_NAME = "SearchableText"
 UID_INDEX = "UID"
+#: The ranking the site's search page may ask for (``lancedb_mode``).
+HYBRID = "hybrid"
 
 
 @implementer(ILanceTextIndex, IPluggableIndex, ILimitedResultIndex)
@@ -63,7 +69,7 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
     meta_type = META_TYPE
     operators = ("and", "or")
     useOperator = "or"
-    query_options = ("query",)
+    query_options = ("query", "lancedb_mode")
 
     security = ClassSecurityInfo()
     security.declareObjectProtected(manage_zcatalog_indexes)
@@ -115,7 +121,9 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         if record.keys is None:
             return None
         try:
-            return self._search(request, record.keys)
+            return self._search(
+                request, record.keys, getattr(record, "lancedb_mode", None)
+            )
         except ConflictError:
             # Left to the transaction's retry: swallowing it would answer
             # "no match" for a request that should have been retried.
@@ -125,7 +133,7 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
             return self._refuse(reasons.LANCE_ERROR)
 
     def _search(
-        self, request: Mapping[str, Any], keys: Any
+        self, request: Mapping[str, Any], keys: Any, mode: Any = None
     ) -> tuple[IIBucket, tuple[str, ...]]:
         try:
             acl = read_tokens(request)
@@ -148,11 +156,18 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         if gate.empty or gate.handle is None:
             return self._empty()
         handle = gate.handle
+        # Read in this request's snapshot; an unreadable version store ends
+        # in the refusal of any unexpected error (no partial answer).
+        current = current_versions(portal_of(catalog))
+        collector = collector_for(portal_of(catalog))
         try:
             result = handle.backend.match_uids(
                 handle.table,
                 index_predicate(handle.site_id, acl),  # type: ignore[arg-type]
                 parsed.node,
+                current=current,
+                # Only an explanation keeps what decided each rank.
+                with_scores=collector is not None,
             )
         except ConflictError:
             raise
@@ -161,21 +176,70 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
             return self._refuse(reasons.reason_for_error(exc))
         if not result.complete:
             return self._refuse(result.reason or reasons.INCOMPLETE)
-        answer = (self._answer(catalog, result), (self.id,))
+        first: tuple[str, ...] = ()
+        ranked: Any = None
+        fallback: str | None = None
+        if mode == HYBRID and _may_rank_hybrid(request, acl, portal_of(catalog)):
+            from collective.lancedb.vector.service import count_site_search
+            from collective.lancedb.vector.service import site_ranked_hits
+
+            try:
+                ranked, fallback = site_ranked_hits(
+                    handle,
+                    _zcatalog(catalog),
+                    portal_of(catalog),
+                    request,
+                    parsed.node,
+                    acl,  # type: ignore[arg-type]
+                    result,
+                    current,
+                )
+            except (ConflictError, VersionsUnreadable):
+                # A retry, or a body that cannot be checked: never answered.
+                raise
+            except Exception as exc:
+                # Only the ranking is given up: the keyword answer above is
+                # whole and checked, and the catalog that asked still
+                # applies its own conditions and authorization to it. The
+                # type only: a message may carry paths or text.
+                logger.warning(
+                    "site search answered by keywords (%s)", type(exc).__name__
+                )
+                ranked, fallback = None, reasons.LANCE_ERROR
+            count_site_search(fallback)
+            if ranked is not None:
+                first = tuple(hit.uid for hit in ranked.hits)
+        answer = (self._answer(catalog, result, first), (self.id,))
+        if collector is not None:
+            collector.write(keyword=result, ranked=ranked, fallback_reason=fallback)
         if gate.notice is not None:
             declare(gate.notice)
         return answer
 
-    def _answer(self, catalog: Any, result: FullTextResult) -> IIBucket:
+    def _answer(
+        self, catalog: Any, result: FullTextResult, first: tuple[str, ...] = ()
+    ) -> IIBucket:
         """Record ids with a positive score: the best rank scores highest.
-        Uids the catalog does not know are dropped."""
+
+        ``first`` (a hybrid ranking) comes before the keyword matches it
+        does not hold, which follow in their own order: no match is left
+        out. Uids the catalog does not know are dropped."""
         uid_index = _zcatalog(catalog).Indexes[UID_INDEX]._index
-        total = len(result.ranks)
+        seen = set(first)
+        ordered = [
+            *first,
+            *(
+                uid
+                for uid in sorted(result.ranks, key=result.ranks.__getitem__)
+                if uid not in seen
+            ),
+        ]
+        total = len(ordered)
         pairs = []
-        for uid, rank in result.ranks.items():
+        for position, uid in enumerate(ordered):
             rid = uid_index.get(uid)
             if rid is not None:
-                pairs.append((rid, total - rank + 1))
+                pairs.append((rid, total - position))
         # Inserted in record id order: one at a time in rank order is
         # quadratic for a bucket.
         pairs.sort()
@@ -188,10 +252,30 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
 
     def _refuse(self, reason: str) -> tuple[IIBucket, tuple[str, ...]]:
         declare(reason)
+        collector = collector_for(portal_of(aq_parent(aq_inner(self))))
+        if collector is not None:
+            collector.write(refused_reason=reason)
         return self._empty()
 
 
 InitializeClass(LanceTextIndex)
+
+
+def _may_rank_hybrid(request: Mapping[str, Any], acl: Any, site: Any) -> bool:
+    """Whether a search asked for the hybrid ranking may have it.
+
+    Only with the site's setting, only for a user's search (tokens: an
+    unrestricted search keeps its contract), never for a query that names
+    uids (the authorization would be asked for others) or is sorted (the
+    catalog would not use the ranking)."""
+    from collective.lancedb.vector.vectorize import site_search_mode
+
+    return (
+        isinstance(acl, Tokens)
+        and UID_INDEX not in request
+        and not request.get("sort_on")
+        and site_search_mode(site) == HYBRID
+    )
 
 
 def _zcatalog(catalog: Any) -> Any:

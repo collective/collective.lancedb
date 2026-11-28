@@ -57,6 +57,40 @@ S1 and S2 passed with the first pair, so the first pair (lancedb 0.41.0 +
 pylance 14.0.2) is the adopted pair (recorded by the maintainers on
 2026-11-17). The package depends on it.
 
+## Later pairs
+
+### lancedb 0.41.0 + pylance 14.0.3 (2026-11-25)
+
+pylance 14.0.3 is a patch release that the dependency range
+(`pylance>=14.0.2,<14.1`) admits once it is 10 days old; a Plone series
+resolved afresh installed it next to lancedb 0.41.0. The probes were run
+again with this pair (the steps of `make probe-container PROBE=<probe>
+PAIR=0.41-14.0.3`, with the dependency group `pair-0.41-14.0.3` of
+`probes/pyproject.toml`, in a container limited to 5 GiB of memory), in
+the same image, with Python 3.13.5 and the
+same lance-namespace, pyarrow and numpy as the first pair. The probe
+scripts were the same as for the first pair (git blobs:
+`s1_behaviours.py` `e3a324affe26a5675d27a7c45bda3e8130f3edac`,
+`s3_concurrent.py` `8ee1daa0cf01dffb1141cb8a957600448f642b8e`,
+`s4_internals.py` `0057872412524fb655df752f09426e157682cc16`,
+`s5_fsync.py` `63e4eba33a437508f18386fb435a0b0f2f99d33d`,
+`f_fulltext.py` `39205856d61e3bc56074568fa26b442852b97d55`).
+
+| Check | Result |
+|---|---|
+| S1a to S1g, S2 | pass, the same row sets as the first pair (`raw/s1-s2-lancedb-0.41.0+pylance-14.0.3.json`) |
+| S3 (record) | the same as the first pair: 50 of 50 runs leave two rows for a new uid, with or without `checkout_latest()`; 0 of 50 leave a duplicate for an existing uid; no exception |
+| S4 (record) | lancedb 0.41.0 is built on the lance 14.0.2 crates, while pylance is 14.0.3: the two are no longer the same crate version. The manifest is still published with a hard link |
+| S5 (record) | the same as the first pair: `local_fsync` is accepted and has no effect |
+| F, the full-text probe ([fulltext.md](fulltext.md)) | P1 to P8 pass, the same results as the first pair |
+
+Apart from the probes, the package's tests ran with this pair on Plone
+6.0.15 and Python 3.11 in the CI image (`make ci-container` steps): every
+test passed except the check that the installed pair is a verified one,
+which failed because the pair was not listed yet. The pair is listed in
+`VERIFIED_PAIRS` since then; `uv.lock` (Plone 6.2) still resolves pylance
+14.0.2.
+
 ## What this means for the design
 
 - Two writers that insert the same new document at the same time leave two

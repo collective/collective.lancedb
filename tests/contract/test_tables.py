@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.versions import ANY_ROW
 
 from collective.lancedb.backend.errors import SchemaMismatch
 from collective.lancedb.backend.errors import TableMissing
@@ -31,12 +32,14 @@ def test_reads_on_missing_table_raise_table_missing(harness: Any) -> None:
         lambda: backend.row_states(missing, ["u1"]),
         lambda: backend.count_rows(missing),
         lambda: backend.unindexed_rows(missing),
+        lambda: backend.index_segments(missing),
         lambda: backend.find_duplicate_uids(missing, limit=10),
         lambda: backend.fetch_texts(
             missing,
             Predicate(
                 site_id=harness.site_id, acl=UNRESTRICTED, dates=ANY_TIME, uids=("u1",)
             ),
+            current=ANY_ROW,
         ),
         lambda: backend.version(missing),
         lambda: backend.refresh(missing),

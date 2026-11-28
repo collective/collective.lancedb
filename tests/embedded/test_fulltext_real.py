@@ -22,6 +22,8 @@ from typing import Any
 import lancedb
 import pyarrow as pa
 import pytest
+from tests.versions import EVERY_UID
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend import fts
 from collective.lancedb.backend.embedded import EmbeddedBackend
@@ -39,6 +41,7 @@ from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.rows import document_row
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.backend.schema import table_schema
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.text.ast import All
 from collective.lancedb.text.ast import AnyOf
 from collective.lancedb.text.ast import Leaf
@@ -86,6 +89,8 @@ class Lance:
                 doc.description,
                 doc.body,
                 FilterColumns(doc.acl, None, None),
+                body_version=TEST_VERSION,
+                body_contract=BODY_CONTRACT,
             )
             for doc in docs
         )
@@ -95,13 +100,13 @@ class Lance:
     def match(self, query: str | TextQuery, predicate: Predicate = ALL) -> set[str]:
         node = parse_catalog_text(query).node if isinstance(query, str) else query
         assert node is not None, query
-        result = self.backend.match_uids(TABLE, predicate, node)
+        result = self.backend.match_uids(TABLE, predicate, node, current=EVERY_UID)
         assert result.complete, result
         return set(result.ranks)
 
     def source(self, predicate: Predicate = ALL) -> fts.LanceFullTextSource:
         handle = self.backend._handle(TABLE)
-        return fts.LanceFullTextSource(handle, predicate)
+        return fts.LanceFullTextSource(handle, predicate, EVERY_UID)
 
     def icu(self, leaf: Leaf) -> set[str]:
         found: set[str] = set()
@@ -387,9 +392,9 @@ def spied(lance: Lance, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]
     log: list[tuple[str, Any]] = []
     original = fts.LanceFullTextSource.__init__
 
-    def init(self: Any, handle: Any, predicate: Predicate) -> None:
+    def init(self: Any, handle: Any, predicate: Predicate, current: Any) -> None:
         log.append(("source", predicate))
-        original(self, Spy(handle, log), predicate)
+        original(self, Spy(handle, log), predicate, current)
 
     monkeypatch.setattr(fts.LanceFullTextSource, "__init__", init)
     return log
@@ -415,7 +420,14 @@ def test_one_character_leaf_asks_icu_only(
 def test_row_stage_reads_no_body_column(
     lance: Lance, spied: list[tuple[str, Any]]
 ) -> None:
-    assert fts.ROW_STAGE_COLUMNS == ("uid", "title_ng", "description_ng")
+    # The version columns are read to check each row, never the body.
+    assert fts.ROW_STAGE_COLUMNS == (
+        "uid",
+        "title_ng",
+        "description_ng",
+        "body_version",
+        "body_contract",
+    )
     lance.write(Doc("t", title="xabcx", body="abc"), Doc("u", title="abcabc"))
     assert lance.match("abc") == {"t", "u"}
     selected = [cols for kind, cols in spied if kind == "rows:select"]
@@ -461,12 +473,12 @@ def test_limit_is_row_count_plus_one(
 
     original = fts.LanceFullTextSource.__init__
 
-    def init(self: Any, handle: Any, predicate: Predicate) -> None:
-        original(self, handle, predicate)
+    def init(self: Any, handle: Any, predicate: Predicate, current: Any) -> None:
+        original(self, handle, predicate, current)
         self.limit = 5  # as many as the matches: no evidence of completeness
 
     monkeypatch.setattr(fts.LanceFullTextSource, "__init__", init)
-    result = lance.backend.match_uids(TABLE, ALL, Term("kumquat"))
+    result = lance.backend.match_uids(TABLE, ALL, Term("kumquat"), current=EVERY_UID)
     assert (result.complete, result.reason, dict(result.ranks)) == (
         False,
         INCOMPLETE,
@@ -518,6 +530,8 @@ def _vanish_open_version(uri: Path) -> None:
             None,
             "filler",
             FilterColumns(("Anonymous",), None, None),
+            body_version=TEST_VERSION,
+            body_contract=BODY_CONTRACT,
         )
         table.add(
             pa.Table.from_pylist([document_row(record, NOW)], schema=table_schema())
@@ -551,7 +565,7 @@ def test_second_vanished_read_raises_backend_read_error(
 
     monkeypatch.setattr(fts.LanceFullTextSource, "icu_calls", vanished)
     with pytest.raises(BackendReadError):
-        lance.backend.match_uids(TABLE, ALL, Term("kumquat"))
+        lance.backend.match_uids(TABLE, ALL, Term("kumquat"), current=EVERY_UID)
     assert calls == 2
 
 
@@ -562,5 +576,5 @@ def test_title_boost_ranks_single_token_leaves(lance: Lance) -> None:
         Doc("title", title="zebra " + "filler " * 6, body="other words here"),
         Doc("body", title="other words", body="zebra"),
     )
-    result = lance.backend.match_uids(TABLE, ALL, Term("zebra"))
+    result = lance.backend.match_uids(TABLE, ALL, Term("zebra"), current=EVERY_UID)
     assert list(result.ranks) == ["title", "body"]

@@ -1,5 +1,5 @@
-"""Building the index again from empty into a new table (spec 08, 4.4 and
-8.3): the new number is never one used before, a leftover table of that
+"""Building the index again from empty into a new table: the
+new number is never one used before, a leftover table of that
 name is made again from empty, and no table a rollback needs is dropped.
 
 Every test ends with the same checks: the new table holds every document
@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import transaction
+from tests.versions import TEST_VERSION
 from zope.annotation.interfaces import IAnnotations
 
 from collective.lancedb.backend.records import DocumentRecord
@@ -29,6 +30,7 @@ from collective.lancedb.catalog.build_state import Marker
 from collective.lancedb.config import use_settings
 from collective.lancedb.indexing.outbox import get_outbox
 from collective.lancedb.indexing.state import ensure_writer_state
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.indexing.worker import RESET_TARGET_IS_PREVIOUS
 from collective.lancedb.maintenance import actions
 from collective.lancedb.maintenance import manifest
@@ -66,6 +68,8 @@ def ghost(rig: Rig, name: Any) -> None:  # noqa: F811
         description=None,
         body="ghost",
         filters=FilterColumns(("Anonymous",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     rig.backend.apply(name, WriteBatch(upserts=(record,), indexed_at=datetime.now(UTC)))
 

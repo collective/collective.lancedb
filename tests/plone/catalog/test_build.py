@@ -145,7 +145,7 @@ def test_reset_then_sync_requests_a_new_build(
     assert marker == Marker(NOT_BUILT, table_created=True)
     assert requests == [{"now": 10, "restart": True}]
     outbox = get_outbox(portal)
-    assert outbox.rows_untrusted()
+    assert outbox.build_progress() is not None
     build.sync_build_state(portal, outbox, now_us=11)
     assert state(portal) == BUILDING
     assert requests[-1] == {"now": 11, "restart": False}

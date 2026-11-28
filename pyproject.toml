@@ -4,9 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "collective.lancedb"
-# Placeholder until the first release number is decided.
-version = "1.0.0a1.dev0"
-description = "LanceDB-backed full-text search for Plone: replaces the SearchableText index of portal_catalog."
+version = "1.0.0b3"
+description = "LanceDB-backed full-text search for Plone, with optional vector and hybrid search: replaces the SearchableText index of portal_catalog."
 readme = "README.md"
 license = "GPL-2.0-only"
 license-files = ["LICENSE"]
@@ -14,19 +13,21 @@ requires-python = ">=3.11,<3.15"
 authors = [{ name = "collective.lancedb contributors" }]
 keywords = ["Plone", "LanceDB", "search", "full-text search", "hybrid search"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: Plone",
     "Framework :: Plone :: 6.0",
     "Framework :: Plone :: 6.1",
     "Framework :: Plone :: 6.2",
     "Framework :: Plone :: Addon",
-    "Operating System :: OS Independent",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
 ]
 dependencies = [
     # Python 3.14 is supported by Plone 6.2 only.
@@ -69,9 +70,11 @@ release = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cmscom/collective.lancedb"
-Source = "https://github.com/cmscom/collective.lancedb"
-Tracker = "https://github.com/cmscom/collective.lancedb/issues"
+Homepage = "https://github.com/collective/collective.lancedb"
+Source = "https://github.com/collective/collective.lancedb"
+Tracker = "https://github.com/collective/collective.lancedb/issues"
+Documentation = "https://github.com/collective/collective.lancedb/blob/main/docs/index.md"
+Changelog = "https://github.com/collective/collective.lancedb/blob/main/CHANGES.md"
 
 [project.entry-points."z3c.autoinclude.plugin"]
 target = "plone"
@@ -603,6 +606,7 @@ markers = [
     "plone: tests that set up a Plone site (plone.app.testing layers)",
     "lancedb: tests that use a real LanceDB table in a temporary directory",
     "slow: tests that take minutes; make test-fast leaves them out",
+    "isolated: tests that leave much memory behind; make test runs them in a pytest process of their own",
     "zeo: tests with a ZEO server and several processes",
     "vector: tests that need the embedding library of the extra [vector] (no model download)",
     "model: tests that load a real embedding model; not run in CI (make test-model)",
@@ -614,7 +618,7 @@ filename = "CHANGES.md"
 start_string = "<!-- towncrier release notes start -->\n"
 title_format = "## {version} ({project_date})"
 template = "news/.changelog_template.jinja"
-issue_format = "[#{issue}](https://github.com/cmscom/collective.lancedb/issues/{issue})"
+issue_format = "[#{issue}](https://github.com/collective/collective.lancedb/issues/{issue})"
 underlines = ["", "", ""]
 
 [[tool.towncrier.type]]

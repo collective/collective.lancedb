@@ -76,6 +76,16 @@ class DocumentRecord:
     description: str | None
     body: str
     filters: FilterColumns
+    #: The version of the body and the contract number of the code that
+    #: extracted it. None only on records read back from rows
+    #: written before the columns existed.
+    body_version: int | None = None
+    body_contract: int | None = None
+    #: When the document was made and last changed, as the catalog's
+    #: indexes read them (UTC); None when it has none, and on rows written
+    #: before the columns existed.
+    created: datetime | None = None
+    modified: datetime | None = None
 
     def __post_init__(self) -> None:
         _require_item(self.site_id, self.uid, self.generation)
@@ -141,6 +151,12 @@ def validate_batch(batch: WriteBatch) -> None:
         if item.uid in seen:
             raise ValueError("a uid appears more than once in the batch")
         seen.add(item.uid)
+        # A new document row carries its body version and contract:
+        # checked here, before anything is read or written.
+        if isinstance(item, DocumentRecord) and (
+            item.body_version is None or item.body_contract is None
+        ):
+            raise ValueError("a document is written with its body version and contract")
 
 
 class Outcome(enum.Enum):
@@ -223,6 +239,18 @@ class ChunkRow:
     vector: Sequence[float]
     #: The filter columns of the document row that was embedded.
     filters: FilterColumns
+    #: The body version and contract number of that document row, and the
+    #: number of rows of the set.
+    body_version: int | None = None
+    body_contract: int | None = None
+    chunk_total: int | None = None
+    #: The key of the chunk's text and of the model that made the vector
+    #: (``vector.reuse``); None when it is not known. Written with the
+    #: vector, always: a row's key says what its vector is.
+    embedding_key: str | None = None
+    #: Copied from the document row the chunks were made from.
+    created: datetime | None = None
+    modified: datetime | None = None
 
     def __post_init__(self) -> None:
         if not self.uid:
@@ -253,6 +281,12 @@ class ChunkSet:
         for row in self.rows:
             if row.uid != self.uid or row.generation != self.generation:
                 raise ValueError("a chunk belongs to another document or generation")
+            if (row.body_version, row.body_contract, row.chunk_total) != (
+                self.rows[0].body_version,
+                self.rows[0].body_contract,
+                self.rows[0].chunk_total,
+            ):
+                raise ValueError("the chunks of a set carry different versions")
             if row.chunk_index in indexes:
                 raise ValueError("a chunk index appears more than once")
             indexes.add(row.chunk_index)
@@ -284,6 +318,9 @@ class VectorHit:
     distance: float
     source_start: int
     source_end: int
+    #: The body version and contract number of the chunk row.
+    body_version: int | None = None
+    body_contract: int | None = None
 
 
 @dataclass(frozen=True)
@@ -340,3 +377,55 @@ class MaintenanceReport:
     steps: tuple[StepResult, ...]
     #: should_continue said no; the remaining steps were not called.
     interrupted: bool = False
+
+
+# -- bounded key reads (reconciliation) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class RowKey:
+    """The keys of one documents row, without its text."""
+
+    uid: str
+    generation: str
+    is_deleted: bool
+    body_version: int | None
+    body_contract: int | None
+
+
+@dataclass(frozen=True)
+class KeyPage:
+    rows: tuple[RowKey, ...]
+    #: The limit stopped the read: the last uid may have more rows.
+    cut: bool
+
+
+@dataclass(frozen=True)
+class ChunkKey:
+    """The keys of one chunks row, without its vector."""
+
+    uid: str
+    chunk_index: int
+    generation: str
+    body_version: int | None
+    body_contract: int | None
+    chunk_total: int | None
+
+
+@dataclass(frozen=True)
+class ChunkKeyPage:
+    rows: tuple[ChunkKey, ...]
+    #: The limit stopped the read: the last uid may have more rows.
+    cut: bool
+
+
+@dataclass(frozen=True)
+class CacheWrite:
+    """The result of ``add_cache_rows``."""
+
+    #: Rows added to the table.
+    inserted: int
+    #: Rows whose key the table already had: left as they were.
+    present: int
+    #: Rows dropped because an earlier row of the same call had their key.
+    duplicates: int

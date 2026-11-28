@@ -25,6 +25,7 @@ from typing import Final
 from collective.lancedb.backend.predicate import ANY_TIME
 from collective.lancedb.backend.predicate import UNRESTRICTED
 from collective.lancedb.backend.predicate import Acl
+from collective.lancedb.backend.predicate import DateRange
 from collective.lancedb.backend.predicate import Predicate
 from collective.lancedb.backend.predicate import Tokens
 
@@ -110,7 +111,9 @@ def display_predicate(site_id: str, tokens: Tokens, uids: Sequence[str]) -> Pred
     return Predicate(site_id, tokens, ANY_TIME, uids=tuple(uids))
 
 
-def candidate_predicate(site_id: str, tokens: Tokens) -> Predicate:
+def candidate_predicate(
+    site_id: str, tokens: Tokens, *, ranges: tuple[DateRange, ...] = ()
+) -> Predicate:
     """The predicate of the paths that start from LanceDB's candidates
     (vector and hybrid search).
 
@@ -118,7 +121,10 @@ def candidate_predicate(site_id: str, tokens: Tokens) -> Predicate:
     publication dates are not: every candidate goes through the final
     authorization, which checks them. Without tokens there is nothing to
     ask LanceDB for: the caller answers nothing without calling it.
+
+    ``ranges`` narrow the chunks by the dates a search asks for (see
+    ``search.dates``); the final authorization applies them again.
     """
     if not isinstance(tokens, Tokens):
         raise TypeError("candidates are read with the user's tokens only")
-    return Predicate(site_id, tokens, ANY_TIME)
+    return Predicate(site_id, tokens, ANY_TIME, ranges=ranges)

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from BTrees.OOBTree import OOBTree
+from tests.versions import TEST_VERSION
 from ZODB.POSException import ConflictError
 
 from collective.lancedb.backend.fake import FakeBackend
@@ -27,10 +28,12 @@ from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.embedding.contract import contract_of
 from collective.lancedb.embedding.models import DEFAULT_MODEL
 from collective.lancedb.embedding.models import spec_of
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 from collective.lancedb.vector.availability import ABSENT
 from collective.lancedb.vector.availability import BUILDING
 from collective.lancedb.vector.availability import READY
 from collective.lancedb.vector.state import KEY
+from collective.lancedb.vector.state import TRUNCATED
 from collective.lancedb.vector.state import VectorState
 from collective.lancedb.vector.state import new_record
 from collective.lancedb.vector.vectorize import after_apply_changes
@@ -49,7 +52,17 @@ def gen(number: int) -> str:
 
 
 def record(uid: str, generation: int = 1) -> DocumentRecord:
-    return DocumentRecord(SITE, uid, gen(generation), "t", None, "body", PUBLIC)
+    return DocumentRecord(
+        SITE,
+        uid,
+        gen(generation),
+        "t",
+        None,
+        "body",
+        PUBLIC,
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
+    )
 
 
 def ready_state() -> VectorState:
@@ -89,7 +102,7 @@ class World:
         self.backend.replace_chunk_sets(
             CHUNKS, DOCUMENTS, [ChunkSet(uid, gen(generation), rows)]
         )
-        self.state.embedded(uid)
+        self.state.embedded(uid, truncated=False, body_version=1)
 
     def chunk_uids(self, *tokens: str) -> set[str]:
         predicate = Predicate(SITE, Tokens(tokens or ("Anonymous",)), ANY_TIME)
@@ -109,12 +122,15 @@ def test_new_record_is_absent_and_holds_builtin_types() -> None:
     assert state.cursor_uid == ""
     assert (state.missed, state.reset_pending) == (False, False)
     assert (state.truncated_docs, state.after_apply_failures) == (0, 0)
+    assert isinstance(record_[TRUNCATED], OOBTree)
     assert state.epoch_seen is None
     assert (len(state.pending), len(state.failed)) == (0, 0)
     assert isinstance(record_["pending"], OOBTree)
     assert isinstance(record_["failed"], OOBTree)
     plain = {
-        key: value for key, value in record_.items() if key not in ("pending", "failed")
+        key: value
+        for key, value in record_.items()
+        if key not in ("pending", "failed", TRUNCATED)
     }
     assert all(
         value is None or type(value) in (str, int, bool, dict)
@@ -164,7 +180,8 @@ def test_epoch_change_sets_missed_and_restarts_cursor() -> None:
     assert state.epoch_seen == 2
     # The rescan starts from the first document.
     assert state.restart_if_missed() is True
-    assert (state.state, state.cursor_uid, state.missed) == (BUILDING, "", False)
+    assert (state.state, state.cursor_uid, state.missed) == (READY, "", False)
+    assert state.scanning
     assert state.contract == CONTRACT
 
 
@@ -188,7 +205,8 @@ def test_missed_restarts_cursor() -> None:
     state.cursor_uid = "x"
     state.missed = True
     assert state.restart_if_missed() is True
-    assert (state.state, state.cursor_uid, state.missed) == (BUILDING, "", False)
+    assert (state.state, state.cursor_uid, state.missed) == (READY, "", False)
+    assert state.scanning
     # Pending and failed uids stay: they are still not embedded.
     state.add_pending("a")
     state.missed = True
@@ -218,7 +236,7 @@ def test_failed_after_max_attempts() -> None:
         assert state.pending["a"] == attempt
     assert state.note_failure("a", "chunk_write_failed", limit=5) is True
     assert "a" not in state.pending
-    assert dict(state.failed) == {"a": "chunk_write_failed"}
+    assert dict(state.failed) == {"a": ("chunk_write_failed", None, None)}
     assert state.is_unreflected("a")
     # A uid that was not pending (found by the cursor) starts counting.
     assert state.note_failure("b", "chunking_failed", limit=5) is False
@@ -261,7 +279,7 @@ def test_new_edit_moves_uid_from_failed_to_pending() -> None:
     world.write(record("a", 1))
     for _ in range(5):
         world.state.note_failure("a", "embedding_failed", limit=5)
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     world.write(record("a", 2))
     # A new body gets its own five attempts.
     assert dict(world.state.pending) == {"a": 0}
@@ -323,11 +341,11 @@ def test_acl_update_on_failed_uid_deletes_its_chunks() -> None:
     world.embed("a", 1)
     world.write(record("a", 2))
     world.state.note_failure("a", "embedding_failed", limit=1)
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     world.write(FilterUpdate(SITE, "a", gen(3), EDITORS))
     assert world.backend.count_chunks(CHUNKS) == 0
     # Still failed: an ACL change is not a new body.
-    assert dict(world.state.failed) == {"a": "embedding_failed"}
+    assert dict(world.state.failed) == {"a": ("embedding_failed", None, None)}
     assert len(world.state.pending) == 0
 
 

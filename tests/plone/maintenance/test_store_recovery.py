@@ -1,5 +1,4 @@
-"""Binding the store again when no worker can take the lease (spec 02 7.1
-(5), condition 02-F4).
+"""Binding the store again when no worker can take the lease.
 
 A worker whose directory does not match the recorded store does not take
 the lease, and binding needs the lease: only recover_store breaks the
@@ -321,28 +320,18 @@ def test_the_status_page_opens_while_the_store_does_not_match(
     assert "store_id_mismatch" in browser.contents
 
 
-@pytest.mark.parametrize(
-    ("patched", "reason"),
-    [
-        ("is_network_filesystem", "network_filesystem"),
-        ("probe_writable", "not_writable"),
-    ],
-)
 def test_refused_while_the_worker_is_stopped_for_another_reason(
-    world: World, monkeypatch: pytest.MonkeyPatch, patched: str, reason: str
+    world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Binding a new store would set every site to not built, and a worker
     # that cannot write for another reason would never build them.
     from collective.lancedb import store
 
     break_store(world, "store_id_mismatch")
-    if patched == "is_network_filesystem":
-        monkeypatch.setattr(store, patched, lambda fstype: True)
-    else:
-        monkeypatch.setattr(store, patched, lambda path: False)
+    monkeypatch.setattr(store, "probe_writable", lambda path: False)
     worker = world.restart()
     worker.tick()
-    assert worker.status().blocked_reason == reason
+    assert worker.status().blocked_reason == "not_writable"
     before = world.binding()
     with pytest.raises(StoreBindRefused) as refused:
         world.recover("new")

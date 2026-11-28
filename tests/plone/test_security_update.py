@@ -1,5 +1,5 @@
 """ACL-only changes are written as filter updates only when the row's text
-is known to be current (spec 03, spec 07 W1)."""
+is known to be current."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 import transaction
 from plone.app.testing import SITE_OWNER_NAME
 from plone.app.testing import login
+from tests.versions import body_unsettled
 
 from collective.lancedb.backend.fake import FakeBackend
 from collective.lancedb.config import Role
@@ -221,7 +222,7 @@ def test_folder_security_change_enqueues_children_as_security_updates(
         )
 
 
-def test_security_update_after_dead_upsert_writes_full_row_or_leaves_acl_unchanged(
+def test_security_update_after_dead_upsert_leaves_a_row_no_search_uses(
     functional: Any, portal: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from collective.lancedb.indexing import plone as indexing_plone
@@ -232,7 +233,6 @@ def test_security_update_after_dead_upsert_writes_full_row_or_leaves_acl_unchang
     uid = document.UID()
     transaction.commit()
     settle(worker, portal)
-    before = row_of(backend, portal, uid)["allowed_roles_and_users"]
     # The text changes and cannot be written: the upsert dies.
     document.title = "After"
     document.reindexObject()
@@ -253,9 +253,11 @@ def test_security_update_after_dead_upsert_writes_full_row_or_leaves_acl_unchang
     transaction.commit()
     worker.tick()
     transaction.begin()
-    # Written with the text or not at all: the old text never gets the new ACL.
-    assert row_of(backend, portal, uid)["allowed_roles_and_users"] == before
-    assert get_outbox(portal).body_unsettled([uid]) == frozenset({uid})
+    # The ACL change may reach the row of the older text, but that row
+    # holds an older body version than the document's: no search uses it.
+    row = row_of(backend, portal, uid)
+    assert row["body_version"] != get_outbox(portal).body_versions[uid]
+    assert body_unsettled(get_outbox(portal), [uid]) == frozenset({uid})
 
 
 def test_security_reindex_does_not_call_searchable_text(

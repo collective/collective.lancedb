@@ -1,11 +1,22 @@
 """The worker: the one thread that writes to LanceDB.
 
 It runs in processes with the role ``writer`` and writes only while it
-holds the lease. Each tick handles every site, one ZODB transaction per
-site: claim work from the outbox, read the objects as they are now, write
-to LanceDB once, complete the work, publish the version, commit. The
-LanceDB write is not part of the transaction; when the commit fails, the
-outbox is as it was and the next tick writes the same generations again.
+holds the lease. Each tick handles every site, each step in a ZODB
+transaction of its own, so that a conflict undoes that step only:
+
+1. after taking the lease, once per site: the recovery checks;
+2. the tick: take the administrator's requests, claim work from the
+   outbox, read the objects as they are now, write to LanceDB once,
+   complete the work, publish the version, commit (a table to make again
+   is made in a tick of its own);
+3. the sweep of finished keys, and one range of the reconciliation;
+4. the session's own work (``after_commit``): the requests taken in the
+   tick, the steps of a rebuild, embedding;
+5. maintenance of one table, then publishing its version.
+
+The LanceDB writes are not part of the transactions; when a commit fails,
+the outbox is as it was and the next tick writes the same generations
+again.
 
 The worker keeps no backend: it asks ``backend_for(root)`` on every tick,
 so that the directory it checked before taking the lease is the one it
@@ -53,6 +64,8 @@ from collective.lancedb.indexing import lease
 from collective.lancedb.indexing.outbox import Outbox
 from collective.lancedb.indexing.outbox import Work
 from collective.lancedb.indexing.outbox import merge_build_page
+from collective.lancedb.indexing.reconcile import RECONCILE_INTERVAL
+from collective.lancedb.indexing.reconcile import RECONCILE_PAGE
 from collective.lancedb.indexing.state import WriterState
 from collective.lancedb.indexing.upkeep import UpkeepSchedule
 from collective.lancedb.indexing.upkeep import UpkeepSettings
@@ -69,10 +82,17 @@ WRITE_REFUSED_PAUSE = 60.0
 TABLE_ABSENT_RECHECK = 5.0
 
 Op = DocumentRecord | Tombstone | FilterUpdate
+#: Uids read from the catalog at a time, to find the rows it no longer has.
+_CATALOG_PAGE = 1000
 
 
 class WorkerAlreadyRunning(RuntimeError):
     """The process already runs a worker."""
+
+
+class SiteSkipped(Exception):
+    """The site is not this worker's to work on now (its extraction
+    contract is newer than this code's): it is left as it is, quietly."""
 
 
 class BuildUnavailable(RuntimeError):
@@ -96,6 +116,10 @@ class WorkerSettings:
     #: The longest one LanceDB write is expected to take (seconds).
     write_margin: float = 20.0
     keepalive_max_seconds: float = 1800.0
+    #: Reconciliation: catalog uids per range, and seconds
+    #: from the end of a pass to the next one.
+    reconcile_page: int = RECONCILE_PAGE
+    reconcile_interval: float = RECONCILE_INTERVAL
     max_attempts: int = 5
     conflict_backoff_after: int = 3
 
@@ -110,7 +134,7 @@ class WorkerSettings:
 
 @dataclass(frozen=True)
 class AfterCommitResult:
-    """What a session's ``after_commit`` did (spec 02 section 15)."""
+    """What a session's ``after_commit`` did."""
 
     #: A step was done: the worker goes on without waiting.
     did: bool = False
@@ -255,6 +279,8 @@ class WorkerStatus:
     conflicts: int
     #: Sweeps that gave way to a concurrent edit.
     sweep_conflicts: int
+    #: Ranges of the periodic reconciliation that gave way to an edit.
+    reconcile_conflicts: int
     slow_writes: int
     rows_written: int
     skipped_stale: int
@@ -278,6 +304,7 @@ class _Counters:
     keepalive_exceeded: int = 0
     after_commit_conflicts: int = 0
     sweep_conflicts: int = 0
+    reconcile_conflicts: int = 0
     last_error: str | None = None
     last_tick_at: float | None = None
     last_write_at: float | None = None
@@ -294,7 +321,7 @@ UNKNOWN_ACTION = "unknown_action"
 #: Written for a request handed to ``after_commit`` that could not run.
 INTERRUPTED = "interrupted"
 #: Requests run by the session's ``after_commit``; it records their results.
-AFTER_COMMIT_REQUESTS = frozenset({"drop_unused", "vector_rebuild"})
+AFTER_COMMIT_REQUESTS = frozenset({"drop_unused", "vector_rebuild", "vector_index"})
 #: Requests a later version runs; this one records them and drops them.
 LATER_REQUESTS: frozenset[str] = frozenset()
 #: Attempts at writing an ``interrupted`` result when its commit conflicts.
@@ -334,7 +361,6 @@ class IndexWorker:
         self.upkeep = upkeep or UpkeepSchedule()
         self.writer_id = lease.new_writer_id()
         self._lease: lease.Lease | None = None
-        self._took_over_at: float | None = None
         self._acquired: lease.Acquired | None = None
         #: Sites still to check since the lease was taken; None: all of them.
         self._to_recover: set[str] | None = set()
@@ -353,6 +379,16 @@ class IndexWorker:
         self._halted = False
         #: Set once a table was maintained in this tick: one table per tick.
         self._maintained = False
+        #: The tables that are due take that one slot in turn: the
+        #: tick of each table's last maintenance (tried,
+        #: also when interrupted), and the tables that were due in the
+        #: previous tick without getting the slot. A due table leaves the
+        #: slot to one of those tried before it, so a table whose
+        #: maintenance keeps being interrupted does not keep it.
+        self._ticks = 0
+        self._tried: dict[TableName, int] = {}
+        self._waited: set[TableName] = set()
+        self._waiting: set[TableName] = set()
         #: table -> clock time until which it is taken as missing.
         self._table_absent_until: dict[TableName, float] = {}
         self._last_duplicate_scan: DuplicateScan | None = None
@@ -446,7 +482,6 @@ class IndexWorker:
     def _may_become_writer(self, now: float) -> bool:
         """The checks before taking the lease; sets ``blocked_reason``."""
         from collective.lancedb.store import check_store
-        from collective.lancedb.store import is_network_filesystem
         from collective.lancedb.store import probe_writable
 
         reason: str | None = None
@@ -462,9 +497,7 @@ class IndexWorker:
         else:
             report = check_store(self.db, self.settings)
             self._store = report
-            if is_network_filesystem(report.filesystem):
-                reason = "network_filesystem"
-            elif not probe_writable(report.directory):
+            if not probe_writable(report.directory):
                 reason = "not_writable"
             elif report.check not in (StoreCheck.OK, StoreCheck.UNBOUND_EMPTY):
                 reason = report.check.value
@@ -486,14 +519,20 @@ class IndexWorker:
         first = self._lease is None
         self._lease = got.lease
         if first:
+            # The state of the lease record before this take: none when the
+            # previous holder gave it back, expired when it did not.
+            logger.info(
+                "this process took the writer lease (previous holder: %s)",
+                got.previous,
+            )
             # Every site is checked before it is written again.
             self._acquired = got
             self._to_recover = None
         if got.previous == "expired":
             # The previous holder may have written what the outbox does not
-            # know of: ACL-only changes are written as upserts for a while,
-            # and duplicated rows are looked for once that time has passed.
-            self._took_over_at = now
+            # know of: duplicated rows are looked for once its writes are
+            # over. Its rows of an older body are used by no search (see
+            # ``security.current``).
             self._duplicate_scan_at = now + 2 * ttl
             self._duplicate_scan_left = None
         unbound = (
@@ -525,6 +564,8 @@ class IndexWorker:
             worked = False
             self._halted = False
             self._maintained = False
+            self._ticks += 1
+            self._waited, self._waiting = self._waiting, set()
             manager = transaction.TransactionManager(explicit=True)
             connection = self.db.open(transaction_manager=manager)
             try:
@@ -540,6 +581,10 @@ class IndexWorker:
                         ):
                             continue
                         worked = self._tick_site(connection, manager, site_id) or worked
+                    except SiteSkipped:
+                        # Seen when the site was opened: nothing was done.
+                        if self._in_transaction(manager):
+                            manager.abort()
                     except Exception as exc:
                         # One site's failure does not stop the others.
                         logger.exception("the tick of a site failed")
@@ -563,8 +608,10 @@ class IndexWorker:
                         self._duplicate_scan_at = None
                         self._duplicate_scan_left = None
                 if self._lease is not None and self._scan_requested:
-                    requested = sorted(self._scan_requested)
-                    self._scan_requested.clear()
+                    # Only the sites of this round: a request for a site left
+                    # out waits until it is worked on again.
+                    requested = sorted(self._scan_requested & set(site_ids))
+                    self._scan_requested.difference_update(requested)
                     unfinished = self._scan_duplicates(connection, manager, requested)
                     self._scan_requested.update(unfinished)
             finally:
@@ -609,7 +656,6 @@ class IndexWorker:
         repairs them): once after taking over an expired lease, and when an
         administrator asks. Returns the sites not scanned (a conflict, or
         the lease was lost), to scan again next tick."""
-        settings = self.worker_settings
         unfinished: list[str] = []
         for index, site_id in enumerate(site_ids):
             manager.begin()
@@ -620,16 +666,11 @@ class IndexWorker:
                     if not backend.table_exists(table):
                         manager.abort()
                         continue
-                    with lease.lease_keepalive(
-                        self.db,
-                        self.writer_id,
-                        ttl=settings.lease_ttl,
-                        max_seconds=settings.keepalive_max_seconds,
-                        clock=self.clock,
-                    ) as keep:
+                    with self._kept_alive() as keep:
                         report = backend.find_duplicate_uids(table, limit=1000)
-                    if keep.lost:
-                        self._lease = None
+                    if not keep.may_continue():
+                        # Nothing of this site is committed: it and the
+                        # sites after it are scanned again.
                         manager.abort()
                         return unfinished + site_ids[index:]
                     session.outbox.requeue(
@@ -638,10 +679,29 @@ class IndexWorker:
                 manager.commit()
             except ConflictError:
                 manager.abort()
+                if self._halted:
+                    return unfinished + site_ids[index:]
                 self._counters.conflicts += 1
                 unfinished.append(site_id)
                 continue
+            except SiteSkipped:
+                # The request waits for a worker of the site's contract.
+                if self._in_transaction(manager):
+                    manager.abort()
+                unfinished.append(site_id)
+                continue
             except Exception as exc:
+                if self._halted:
+                    # The keepalive gave up during the read: kept for the
+                    # next tick, as a scan stopped there.
+                    if self._in_transaction(manager):
+                        manager.abort()
+                    logger.warning(
+                        "the duplicate scan of a site failed after its keepalive"
+                        " gave up (%s)",
+                        type(exc).__name__,
+                    )
+                    return unfinished + site_ids[index:]
                 # Not retried: a scan that fails would fail every tick.
                 logger.exception("the duplicate scan of a site failed")
                 self._counters.last_error = type(exc).__name__
@@ -666,6 +726,10 @@ class IndexWorker:
         return True
 
     def _tick_site(self, connection: Any, manager: Any, site_id: str) -> bool:
+        """One site's steps 2 to 5 (see the module): the tick's commit comes
+        first, and the steps after it run only once it committed. The
+        requests are taken in the tick's transaction, so that an action
+        that runs long after it is taken once."""
         settings = self.worker_settings
         counters = self._counters
         limit = counters.site_batch.get(site_id, settings.batch_limit)
@@ -677,7 +741,7 @@ class IndexWorker:
                 self._apply_written = []
                 table = session.table
                 # Read again in every tick: nothing of an earlier tick is
-                # carried over (spec 02 15).
+                # carried over.
                 requested: frozenset[str] = frozenset()
                 upkeep_settings = self.upkeep.settings
                 derived: Sequence[TableName] = ()
@@ -706,8 +770,8 @@ class IndexWorker:
                             session, backend, limit, manager
                         )
                     else:
-                        # No work and no build start while a switch waits
-                        # (spec 02 5.2, 3.1 to 3.8); the requests, the
+                        # No work and no build start while a switch waits;
+                        # the requests, the
                         # commit, the sweep and after_commit still run.
                         worked, rows = False, 0
             manager.commit()
@@ -738,7 +802,9 @@ class IndexWorker:
         # The sweep runs in its own short transaction: the tick itself never
         # removes keys of the queue's trees.
         self._sweep(connection, manager, site_id, self._sweep_keys or None)
-        # The session's own work after the commit (spec 02 5.2, 3.9). The
+        if held is None and not self._stop.is_set():
+            self._reconcile(connection, manager, site_id, backend)
+        # The session's own work after the commit. The
         # requests taken in the tick are handed over from memory; when it
         # cannot run, their results say so.
         written: Mapping[TableName, int] = {}
@@ -751,7 +817,7 @@ class IndexWorker:
         elif requested:
             self._record_interrupted(connection, manager, site_id, requested)
         # Also on ticks without work: rows left unindexed by the last edit
-        # are maintained once optimize_max_age passes (spec 03 5.1).
+        # are maintained once optimize_max_age passes.
         if self._lease is not None and not self._halted and held is None:
             # A held table is not maintained: an optimize asked for meanwhile
             # waits until writing goes on.
@@ -804,13 +870,7 @@ class IndexWorker:
         outbox = session.outbox
         now = self.clock()
         now_us = int(now * 1_000_000)
-        # The takeover time is kept in the site's state, so a restart or
-        # another process taking the lease again still knows it.
-        took_over_at = session.state.takeover_at() or self._took_over_at
-        after_takeover = took_over_at is not None and (
-            now - took_over_at < 2 * settings.lease_ttl
-        )
-        works = outbox.claim(limit, now=now_us, after_takeover=after_takeover)
+        works = outbox.claim(limit, now=now_us)
         self._sweep_keys = list(outbox.last_scan)
         build = self._take_build_page(session, len(works), limit)
         page_only: list[str] = []
@@ -864,6 +924,12 @@ class IndexWorker:
                 failed=unreadable,
             )
             if build.exhausted and not outbox.build_retries_pending():
+                # Before the build ends: rows of documents the catalog no
+                # longer has are deleted.
+                # Counted for maintenance like the rows written above.
+                rows += self._delete_missing(
+                    session, backend, build.generation, manager
+                )
                 outbox.finish_build()
                 session.on_build_finished()
                 blocked = self._site_blocked.get(session.site_id)
@@ -880,22 +946,11 @@ class IndexWorker:
         backend: LanceBackend,
         requested: frozenset[str],
     ) -> AfterCommitResult:
-        settings = self.worker_settings
-        keeps: list[lease.KeepAlive] = []
-
-        @contextmanager
-        def keepalive() -> Iterator[lease.KeepAlive]:
-            with lease.lease_keepalive(
-                self.db,
-                self.writer_id,
-                ttl=settings.lease_ttl,
-                max_seconds=settings.keepalive_max_seconds,
-                clock=self.clock,
-            ) as keep:
-                keeps.append(keep)
-                yield keep
-
         def lease_ok() -> bool:
+            if self._halted or self._lease is None:
+                # A step of this tick gave the lease up: no later step takes
+                # it again before the next tick's checks.
+                return False
             try:
                 self._check_write_time(self.clock())
             except _Abort:
@@ -910,7 +965,7 @@ class IndexWorker:
                     session.state,
                     now=self.clock(),
                     lease_ok=lease_ok,
-                    keepalive=keepalive,
+                    keepalive=self._kept_alive,
                     requested=requested,
                 )
             manager.commit()
@@ -935,18 +990,49 @@ class IndexWorker:
         except BaseException:
             manager.abort()
             raise
-        for keep in keeps:
-            if keep.exceeded:
-                self._counters.keepalive_exceeded += 1
-            if keep.lost:
-                self._lease = None
-            if not keep.may_continue():
-                # As with a lost or exceeded keepalive anywhere else: this
-                # tick writes nothing more.
-                self._halted = True
         if isinstance(did, AfterCommitResult):
             return did
         return AfterCommitResult(did=bool(did))
+
+    @contextmanager
+    def _kept_alive(self) -> Iterator[lease.KeepAlive]:
+        """The lease kept alive for one long step. When the step ends,
+        returned or raised, a keepalive that lost the lease or stopped
+        extending it stops the tick (``_gave_up``). In a tick that stopped
+        already, nothing extends the lease again: the step is given a
+        keepalive that says it may not continue."""
+        if self._halted or self._lease is None:
+            yield lease.KeepAlive.stopped()
+            return
+        settings = self.worker_settings
+        opened: lease.KeepAlive | None = None
+        try:
+            with lease.lease_keepalive(
+                self.db,
+                self.writer_id,
+                ttl=settings.lease_ttl,
+                max_seconds=settings.keepalive_max_seconds,
+                clock=self.clock,
+            ) as keep:
+                opened = keep
+                yield keep
+        finally:
+            if opened is not None:
+                self._gave_up(opened)
+
+    def _gave_up(self, keep: lease.KeepAlive) -> bool:
+        """After a step kept the lease alive: True when the keepalive lost
+        the lease or stopped extending it. Either way this process may not
+        hold the lease any more: the tick writes nothing more, and the
+        lease is taken again in the next tick, as after a start (every
+        site is checked before it is written)."""
+        if keep.may_continue():
+            return False
+        if keep.exceeded:
+            self._counters.keepalive_exceeded += 1
+        self._lease = None
+        self._halted = True
+        return True
 
     def _record_interrupted(
         self,
@@ -1020,20 +1106,9 @@ class IndexWorker:
     def _ensure_table(self, backend: LanceBackend, table: TableName) -> None:
         """Create the table inside the lease keepalive; _Abort when the
         lease was lost or the keepalive gave up meanwhile."""
-        settings = self.worker_settings
-        with lease.lease_keepalive(
-            self.db,
-            self.writer_id,
-            ttl=settings.lease_ttl,
-            max_seconds=settings.keepalive_max_seconds,
-            clock=self.clock,
-        ) as keep:
+        with self._kept_alive() as keep:
             backend.ensure_table(table)
         if not keep.may_continue():
-            if keep.exceeded:
-                self._counters.keepalive_exceeded += 1
-            if keep.lost:
-                self._lease = None
             raise _Abort
         # The lease was extended while the table was created; it is ours
         # only if the record still names this worker.
@@ -1053,6 +1128,59 @@ class IndexWorker:
             self._lease = None if got is None else got.lease
             if self._remaining(now) < settings.write_margin:
                 raise _Abort
+
+    def _delete_missing(
+        self,
+        session: SiteSession,
+        backend: LanceBackend,
+        generation: str,
+        manager: Any,
+    ) -> int:
+        """Write a tombstone for each live row whose uid the catalog no
+        longer has; returns the rows written, which count for maintenance.
+
+        A whole build writes the documents of the catalog only. A row of a
+        document deleted while the table was not active (a rollback takes
+        an older table back) would stay live, with the text it had, until
+        the table is built again from empty. Read once per build: the uids
+        and generations of the live rows, and the catalog's uids. The
+        tombstones carry the build's generation: a row written after the
+        build started is newer and stays. They are written in
+        batches of ``batch_limit``, as the worker's other writes: after a
+        rollback they can be thousands, and each write is checked against
+        the lease's margin on its own. The tick counts its rows as one
+        write for maintenance, while each batch adds a fragment: with many
+        rows, maintenance by rows written comes first.
+        """
+        table = session.table
+        if not backend.table_exists(table):
+            return 0
+        live = {uid for uid, _ in backend.row_keys(table, session.site_id)}
+        if not live:
+            return 0
+        known: set[str] = set()
+        after: str | None = None
+        while True:
+            page = session.build_uids(after, _CATALOG_PAGE)
+            known.update(page)
+            if len(page) < _CATALOG_PAGE:
+                break
+            after = page[-1]
+        missing = sorted(live - known)
+        written = 0
+        size = self.worker_settings.batch_limit
+        for start in range(0, len(missing), size):
+            result = self._apply(
+                session,
+                backend,
+                [
+                    Tombstone(session.site_id, uid, generation)
+                    for uid in missing[start : start + size]
+                ],
+                manager,
+            )
+            written += result.rows_written
+        return written
 
     def _take_build_page(
         self, session: SiteSession, taken: int, limit: int
@@ -1139,7 +1267,7 @@ class IndexWorker:
         except ConflictError:
             raise
         except Exception as exc:
-            # A bug in the hook: the keyword writes go on (spec 02 15). What
+            # A bug in the hook: the keyword writes go on. What
             # it wrote before failing is undone, not committed half-done,
             # and the session is told, to have its derived data checked
             # again later.
@@ -1152,7 +1280,7 @@ class IndexWorker:
                 raise
             except Exception as again:
                 # Nothing recorded what the batch owes: the work must not be
-                # completed. The next tick writes it again (spec 02 15 (c));
+                # completed. The next tick writes it again;
                 # a failure that stays stops the site's keyword writes too,
                 # which last_error and the log show.
                 logger.exception("the site's after_apply_failed failed")
@@ -1189,6 +1317,46 @@ class IndexWorker:
             manager.abort()
             raise
 
+    def _reconcile(
+        self, connection: Any, manager: Any, site_id: str, backend: LanceBackend
+    ) -> None:
+        """One range of the reconciliation, in a short transaction of its
+        own: the work it queues and the cursor's move commit together."""
+        if self._lease is None:
+            return
+        settings = self.worker_settings
+        manager.begin()
+        try:
+            with self.sites.open(connection, site_id) as session:
+                # Only sessions that keep body versions reconcile.
+                step = getattr(session, "reconcile", None)
+                if step is None:
+                    manager.abort()
+                    return
+                step(
+                    backend,
+                    now=self.clock(),
+                    page=settings.reconcile_page,
+                    interval=settings.reconcile_interval,
+                )
+            manager.commit()
+        except ConflictError:
+            # Gives way to edits: the same range is read again next time.
+            manager.abort()
+            self._counters.reconcile_conflicts += 1
+        except SiteSkipped:
+            manager.abort()
+            raise
+        except Exception as exc:
+            # Logged, and the tick goes on: the site's other work after the
+            # commit (requests, vector, upkeep) does not depend on it.
+            manager.abort()
+            self._counters.last_error = type(exc).__name__
+            logger.warning("the reconciliation of %s failed (%s)", site_id, exc)
+        except BaseException:
+            manager.abort()
+            raise
+
     def _write_failed(self, exc: BaseException) -> None:
         from collective.lancedb.store import is_write_refused
 
@@ -1220,14 +1388,29 @@ class IndexWorker:
             )
         else:
             self.upkeep.note_written(table, rows, now=now)
-        if (
-            self._lease is not None
-            and not self._maintained
-            and self.upkeep.due(table, now=now, settings=upkeep)
-        ):
+        if not self.upkeep.due(table, now=now, settings=upkeep):
+            self._waited.discard(table)
+            return
+        if self._lease is not None and not self._maintained and not self._yields(table):
             # One table per tick: writing is not held back for long.
             self._maintained = True
+            self._tried[table] = self._ticks
+            self._waited.discard(table)
             self._maintain(connection, manager, site_id, backend, table, upkeep)
+        else:
+            self._waiting.add(table)
+
+    def _yields(self, table: TableName) -> bool:
+        """Whether a table that waited in the previous tick was maintained
+        less recently than ``table`` (never, at the oldest): it gets the
+        slot first. A waiting table that is no longer due when its turn
+        comes leaves the slot unused for that one tick at the most."""
+        mine = self._tried.get(table, -1)
+        return any(
+            self._tried.get(other, -1) < mine
+            for other in self._waited
+            if other != table
+        )
 
     def _table_exists(
         self, backend: LanceBackend, table: TableName, now: float
@@ -1252,18 +1435,11 @@ class IndexWorker:
         table: TableName,
         upkeep: UpkeepSettings,
     ) -> None:
-        settings = self.worker_settings
-        with lease.lease_keepalive(
-            self.db,
-            self.writer_id,
-            ttl=settings.lease_ttl,
-            max_seconds=settings.keepalive_max_seconds,
-            clock=self.clock,
-        ) as keep:
+        with self._kept_alive() as keep:
             # Compact whenever more than one fragment is left, not only above
             # the default threshold: what maintenance leaves, the next writes
             # add to, and each write's cost and memory grow with the
-            # fragments (spec 03 r1.9 5.1).
+            # fragments.
             policy = MaintenancePolicy(
                 retention_seconds=upkeep.retention_seconds,
                 compact_fragments_above=1,
@@ -1274,11 +1450,9 @@ class IndexWorker:
                 # A stop request also ends maintenance between steps.
                 should_continue=lambda: keep.may_continue() and not self._stop.is_set(),
             )
-        if keep.exceeded:
-            self._counters.keepalive_exceeded += 1
-        if keep.lost:
-            # Another process may write now: this tick writes nothing more.
-            self._lease = None
+        if not keep.may_continue():
+            # Neither marked done nor published: the table stays due, and
+            # the next maintenance, under the lease, publishes its version.
             return
         if not report.interrupted:
             self.upkeep.done(table, report, now=self.clock())
@@ -1314,6 +1488,7 @@ class IndexWorker:
             last_write_at=counters.last_write_at,
             conflicts=counters.conflicts,
             sweep_conflicts=counters.sweep_conflicts,
+            reconcile_conflicts=counters.reconcile_conflicts,
             slow_writes=counters.slow_writes,
             rows_written=counters.rows_written,
             skipped_stale=counters.skipped_stale,

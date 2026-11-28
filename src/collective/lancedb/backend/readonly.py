@@ -20,7 +20,9 @@ from typing import Any
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.errors import ReadOnlyError
 from collective.lancedb.backend.interfaces import TableName
+from collective.lancedb.backend.interfaces import TableShape
 from collective.lancedb.backend.records import BatchResult
+from collective.lancedb.backend.records import CacheWrite
 from collective.lancedb.backend.records import ChunkSet
 from collective.lancedb.backend.records import ChunkSetsResult
 from collective.lancedb.backend.records import FilterUpdate
@@ -111,6 +113,26 @@ class ReadOnlyBackend(EmbeddedBackend):
     def ensure_chunks_table(self, table: TableName, dimension: int) -> bool:
         raise ReadOnlyError("a reader does not create tables")
 
+    def build_vector_index(self, table: TableName) -> str:
+        raise ReadOnlyError("a reader does not make indexes")
+
+    def add_document_columns(
+        self,
+        table: TableName,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        raise ReadOnlyError("a reader does not change tables")
+
+    def add_chunk_columns(
+        self,
+        table: TableName,
+        dimension: int,
+        *,
+        may_continue: Callable[[], bool] | None = None,
+    ) -> TableShape:
+        raise ReadOnlyError("a reader does not change tables")
+
     def reset_chunks_table(self, table: TableName, dimension: int) -> None:
         raise ReadOnlyError("a reader does not reset tables")
 
@@ -125,4 +147,14 @@ class ReadOnlyBackend(EmbeddedBackend):
     def update_chunk_filters(
         self, table: TableName, updates: Sequence[FilterUpdate]
     ) -> int:
+        raise ReadOnlyError("a reader does not write")
+
+    def ensure_cache_table(
+        self, table: TableName, dimension: int, metadata: bytes
+    ) -> bool:
+        raise ReadOnlyError("a reader does not create tables")
+
+    def add_cache_rows(
+        self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]
+    ) -> CacheWrite:
         raise ReadOnlyError("a reader does not write")

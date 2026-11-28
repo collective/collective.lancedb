@@ -1,5 +1,5 @@
 """A reader's handle and another process's writes, on a real LanceDB
-directory (spec 03, 4.2): the reader sees a write once the tracker refreshed
+directory: the reader sees a write once the tracker refreshed
 after the publish, not before, and a reader that is behind answers from one
 whole older version."""
 
@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from tests.versions import TEST_VERSION
 
 from collective.lancedb.backend.embedded import EmbeddedBackend
 from collective.lancedb.backend.freshness import FreshnessTracker
@@ -23,6 +24,7 @@ from collective.lancedb.backend.records import FilterColumns
 from collective.lancedb.backend.records import WriteBatch
 from collective.lancedb.backend.schema import documents_table_name
 from collective.lancedb.indexing.state import PublishedVersion
+from collective.lancedb.indexing.versions import BODY_CONTRACT
 
 pytestmark = pytest.mark.lancedb
 
@@ -50,7 +52,7 @@ for b in range(int(batches)):
         DocumentRecord(
             "/sites/My-Site", f"{prefix}{b}-{i}", "0" * 15 + "1", "T", None, "B",
             FilterColumns(("a",), None, None),
-        )
+            body_version=1, body_contract=1)
         for i in range(int(size))
     )
     backend.apply(table, WriteBatch(upserts=records, indexed_at=datetime.now(UTC)))
@@ -95,7 +97,15 @@ def uri(tmp_path: Path) -> Path:
     writer = EmbeddedBackend(path)
     writer.ensure_table(TABLE)
     record = DocumentRecord(
-        SITE, "u0", "0" * 15 + "1", "T", None, "B", FilterColumns(("a",), None, None)
+        SITE,
+        "u0",
+        "0" * 15 + "1",
+        "T",
+        None,
+        "B",
+        FilterColumns(("a",), None, None),
+        body_version=TEST_VERSION,
+        body_contract=BODY_CONTRACT,
     )
     writer.apply(TABLE, WriteBatch(upserts=(record,), indexed_at=NOW))
     writer.close()

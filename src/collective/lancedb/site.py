@@ -14,7 +14,7 @@ from collective.lancedb.backend.interfaces import TableName
 
 logger = logging.getLogger(__name__)
 
-#: Whether this process compared its pair with the writer's (spec 03 4.5).
+#: Whether this process compared its pair with the writer's.
 _writer_pair_checked = False
 
 
@@ -74,7 +74,7 @@ def refresh_extra_table(
     handle: SearchHandle, table: TableName, *, now: float | None = None
 ) -> Freshness:
     """Bring this process's read handle of another table of the site up to
-    date: the chunks table of vector search (spec 09 6.5).
+    date: the chunks table of vector search.
 
     The writer publishes no version of it, so the handle is taken up by time
     alone, once per ``refresh_interval`` (30 seconds by default): checking

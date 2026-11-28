@@ -30,6 +30,14 @@ from collective.lancedb.vector.availability import READY
 #: The key of the mapping in the site's annotations.
 KEY = "collective.lancedb.vector"
 
+#: uid -> the body version whose chunks were cut at the chunk limit.
+#: Records made before this key have none until the table is built again:
+#: their old count of cuts (``truncated_docs``) is not the number of
+#: documents cut now.
+TRUNCATED = "truncated"
+
+_NOT_KEPT = object()
+
 
 def new_record() -> PersistentMapping[str, Any]:
     """The record of a site that never had vector search."""
@@ -43,10 +51,10 @@ def new_record() -> PersistentMapping[str, Any]:
             "reset_pending": False,
             "missed": False,
             "epoch_seen": None,
-            "truncated_docs": 0,
+            TRUNCATED: OOBTree(),
             "after_apply_failures": 0,
             "last_error": None,
-            "distrusted": False,
+            "scanning": False,
         }
     )
 
@@ -145,11 +153,21 @@ class VectorState:
         return None if value is None else int(value)
 
     @property
-    def truncated_docs(self) -> int:
-        """How often a document was cut at the chunk limit when it was
-        embedded, counted up since the record was made: a document embedded
-        again counts again. Not the number of documents cut at present."""
-        return int(self._record["truncated_docs"])
+    def truncated_docs(self) -> int | None:
+        """How many documents have chunks cut at the chunk limit now; None
+        for a record made before they were kept, until the table is built
+        again."""
+        found = self._record.get(TRUNCATED)
+        return None if found is None else len(found)
+
+    def truncated_uids(self) -> list[str]:
+        """The uids counted by ``truncated_docs``."""
+        return list(self._record.get(TRUNCATED, {}).keys())
+
+    @property
+    def keeps_truncated(self) -> bool:
+        """Whether the record keeps the documents cut (see TRUNCATED)."""
+        return self._record.get(TRUNCATED) is not None
 
     @property
     def after_apply_failures(self) -> int:
@@ -163,11 +181,11 @@ class VectorState:
         return None if value is None else str(value)
 
     @property
-    def distrusted(self) -> bool:
-        """The pending set may be incomplete: bodies were written that
-        nobody could note. Until every document was embedded again, the
-        generation of a document's chunks proves nothing."""
-        return bool(self._record.get("distrusted", False))
+    def scanning(self) -> bool:
+        """Whether the scan of the documents is under way: while the table
+        is filled (``building``), or while a table that answers is compared
+        with the documents (``ready``)."""
+        return self.state == BUILDING or bool(self._record.get("scanning", False))
 
     # -- documents not embedded yet -----------------------------------------------
 
@@ -178,8 +196,20 @@ class VectorState:
 
     @property
     def failed(self) -> OOBTree:
-        """uid -> the step that failed, for documents that are given up."""
+        """uid -> (the step that failed, the body version and contract
+        number of the documents row that failed), for documents that are
+        given up. Records written before the numbers hold the step alone."""
         return self._record["failed"]
+
+    def failed_numbers(self, uid: str) -> tuple[Any, Any] | None:
+        """The (body_version, body_contract) of the row that failed; None
+        when ``uid`` is not given up."""
+        value = self.failed.get(uid)
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return (None, None)
+        return (value[1], value[2])
 
     def is_unreflected(self, uid: str) -> bool:
         """Whether the chunks of ``uid`` do not stand for its present body."""
@@ -192,28 +222,73 @@ class VectorState:
         if self.pending.get(uid) != 0:
             self.pending[uid] = 0
 
-    def embedded(self, uid: str) -> None:
-        """The present body of ``uid`` is in the chunks table."""
-        if uid in self.pending:
-            del self.pending[uid]
+    def embedded(self, uid: str, *, truncated: bool, body_version: Any) -> None:
+        """The body ``body_version`` of ``uid`` is in the chunks table, cut
+        at the chunk limit or not."""
+        for tree in (self.pending, self.failed):
+            if uid in tree:
+                del tree[uid]
+        self.note_cut(uid, truncated=truncated, body_version=body_version)
 
     def drop(self, uid: str) -> None:
         """The document is gone: nothing is left to embed."""
         for tree in (self.pending, self.failed):
             if uid in tree:
                 del tree[uid]
+        self.chunks_removed(uid)
 
-    def note_failure(self, uid: str, stage: str, *, limit: int) -> bool:
+    def chunks_removed(self, uid: str) -> None:
+        """The chunks of ``uid`` are gone from the table."""
+        found = self._record.get(TRUNCATED)
+        if found is not None and uid in found:
+            del found[uid]
+
+    def cut_body(self, uid: str, body_version: Any) -> bool:
+        """Whether ``uid`` is kept as cut for the body ``body_version``."""
+        found = self._record.get(TRUNCATED)
+        if found is None:
+            return False
+        kept = found.get(uid, _NOT_KEPT)
+        return kept is not _NOT_KEPT and kept == body_version
+
+    def truncated_between(self, after: str, through: str | None) -> list[str]:
+        """The uids kept as cut after ``after`` up to ``through`` (to the end
+        when None)."""
+        found = self._record.get(TRUNCATED)
+        if found is None:
+            return []
+        return list(found.keys(min=after or None, max=through, excludemin=bool(after)))
+
+    def note_cut(self, uid: str, *, truncated: bool, body_version: Any) -> None:
+        """The chunks of the body ``body_version`` of ``uid`` are cut, or
+        not; written only when that differs from what is kept."""
+        if not truncated:
+            self.chunks_removed(uid)
+            return
+        found = self._record.get(TRUNCATED)
+        if found is not None and found.get(uid, _NOT_KEPT) != body_version:
+            found[uid] = body_version
+
+    def note_failure(
+        self,
+        uid: str,
+        stage: str,
+        *,
+        limit: int,
+        numbers: tuple[Any, Any] = (None, None),
+    ) -> bool:
         """Count a failed attempt; True when the uid was given up.
 
         After ``limit`` attempts the uid moves from pending to failed, where
-        it stays until a new body is written or a retry is asked for.
+        it stays until a new body is written, a retry is asked for, or the
+        comparison finds a row of another body (``numbers`` are those of
+        the row that failed).
         """
         attempts = int(self.pending.get(uid, 0)) + 1
         if attempts >= limit:
             if uid in self.pending:
                 del self.pending[uid]
-            self.failed[uid] = stage
+            self.failed[uid] = (stage, numbers[0], numbers[1])
             return True
         self.pending[uid] = attempts
         return False
@@ -225,9 +300,19 @@ class VectorState:
             self.add_pending(uid)
         return len(uids)
 
-    def count_truncated(self, documents: int) -> None:
-        if documents:
-            self._record["truncated_docs"] = self.truncated_docs + documents
+    @property
+    def index_building_since(self) -> float | None:
+        """When the worker took a request to make the vector index that
+        has no result yet; None otherwise."""
+        found = self._record.get("index_building_since")
+        return None if found is None else float(found)
+
+    def mark_index_building(self, now: float) -> None:
+        self._record["index_building_since"] = now
+
+    def clear_index_building(self) -> None:
+        if self._record.get("index_building_since") is not None:
+            self._record["index_building_since"] = None
 
     # -- the life of the chunks table -----------------------------------------------
 
@@ -237,14 +322,14 @@ class VectorState:
         self._set("state", BUILDING)
         self._set("cursor_uid", "")
         self._set("epoch_seen", epoch)
+        self._set_scanning(False)
+        self._clear_truncated()
 
     def finish_building(self) -> None:
         """The scan reached the last document: the table may answer."""
         self._set("state", READY)
         self._set("cursor_uid", "")
-        if self.distrusted:
-            # Every document was looked at without trusting its generation.
-            self._record["distrusted"] = False
+        self._set_scanning(False)
 
     def schedule_reset(self) -> None:
         """A rebuild was accepted: the table is to be emptied and filled again.
@@ -255,11 +340,24 @@ class VectorState:
         self._set("state", BUILDING)
         self._set("contract", None)
         self._set("cursor_uid", "")
+        self._set_scanning(False)
         self._set("reset_pending", True)
         self.missed = False
         for tree in (self.pending, self.failed):
             if len(tree):
                 tree.clear()
+        self._clear_truncated()
+
+    def _clear_truncated(self) -> None:
+        """The table is to be filled from nothing: no document is cut yet,
+        and a record without the uids starts keeping them."""
+        found = self._record.get(TRUNCATED)
+        if found is None:
+            self._record[TRUNCATED] = OOBTree()
+            # The old count of cuts, which is not the number cut now.
+            self._record.pop("truncated_docs", None)
+        elif len(found):
+            found.clear()
 
     def finish_reset(self, contract: EmbeddingContract, *, epoch: int | None) -> None:
         """The table was emptied: it is filled from the first uid."""
@@ -290,14 +388,21 @@ class VectorState:
     def restart_if_missed(self) -> bool:
         """Start the scan over when a comparison is due; True when it did.
 
-        Pending and failed uids stay as they are: they are not embedded.
+        A table that answers keeps answering while it is compared: chunks
+        of an older body are told apart by their body version.
+        Pending and failed uids stay as they are.
         """
         if not self.missed or self.state == ABSENT:
             return False
-        self._set("state", BUILDING)
+        if self.state == READY:
+            self._set_scanning(True)
         self._set("cursor_uid", "")
         self.missed = False
         return True
+
+    def _set_scanning(self, value: bool) -> None:
+        if bool(self._record.get("scanning", False)) != value:
+            self._record["scanning"] = value
 
     def chunk_write_failed(self, error: str) -> None:
         """A write to the chunks table failed beside a keyword write."""
@@ -307,16 +412,3 @@ class VectorState:
     def count_failure(self, error: str) -> None:
         self._record["after_apply_failures"] = self.after_apply_failures + 1
         self._set("last_error", error)
-
-    def distrust(self) -> None:
-        """Bodies were written that nobody could note as pending.
-
-        Nothing happens for a site without chunks. Otherwise every document
-        is embedded again, from the first: a scan that is under way does
-        not count, it trusted the generations so far.
-        """
-        if self.state == ABSENT:
-            return
-        if not self.distrusted:
-            self._record["distrusted"] = True
-        self.missed = True
