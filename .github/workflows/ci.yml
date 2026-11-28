@@ -1,0 +1,75 @@
+name: CI
+
+# Every step calls a Makefile target; nothing else is run from here, so a
+# green `make ci-container` locally means the same checks pass here.
+
+on:
+  # Branches are pushed without a pull request, so CI runs on every push.
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+  # Weekly: the series without a committed lock resolve afresh and can turn
+  # red without a code change; find that outside of pull requests.
+  # (Runs on the default branch only; GitHub pauses it after 60 days without
+  # repository activity.)
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+# One run per commit: a push and its pull request share the group and the
+# older run is cancelled. The group covers the whole run, so the three
+# matrix jobs of one run never cancel each other.
+concurrency:
+  group: ci-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: Plone ${{ matrix.series }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: buildpack-deps:trixie@sha256:188a9dfa5e813c917be00c3f474bc75488b62914305e13fa21dff1cfef2eb354
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only the combinations that are claimed as supported. The Plone
+        # patch and the Python version of each series come from the Makefile.
+        series: ["6.2", "6.1", "6.0"]
+    env:
+      PLONE_SERIES: ${{ matrix.series }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv
+          key: uv-${{ matrix.series }}-${{ hashFiles('Makefile', 'pyproject.toml', 'uv.lock', 'mx.ini', 'series/**') }}
+          restore-keys: |
+            uv-${{ matrix.series }}-
+
+      - run: make ci-setup
+      - run: make lint
+      - run: make lock-check
+      - run: make cooldown-check
+      - run: make typecheck
+      - run: make test
+
+      # This step runs only on GitHub Actions; `make ci-container` does not
+      # exercise it. upload-artifact skips hidden directories such as
+      # .series/ unless include-hidden-files is set (a test checks it).
+      - name: Keep the resolved versions of series without a lock file
+        if: always() && matrix.series != '6.2'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: resolved-plone-${{ matrix.series }}
+          path: .series/*/resolved-*.lock
+          include-hidden-files: true
+          if-no-files-found: error

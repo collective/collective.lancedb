@@ -1,0 +1,115 @@
+# AGENTS.md
+
+Guidance for anyone (people and coding agents) working in this repository.
+
+## Purpose and scope
+
+collective.lancedb is a Plone add-on that replaces the `SearchableText` index
+of `portal_catalog` with an index backed by LanceDB. Plone's existing search
+entry points (the search page, live search, collections, the REST `@search`
+endpoint, other add-ons calling the catalog) keep working through the index
+layer.
+
+- Replaced: only the `SearchableText` index. The text index leaves the ZODB.
+- Not replaced: authorization, paths, types and sorting stay in ZCatalog.
+  Results are always checked again through the restricted catalog search.
+- Planned: keyword search with multilingual tokenizers, optional vector and
+  hybrid search (extra `[vector]`), ZEO deployments with one writer.
+- Out of scope: image search, automatic tagging, fuzzy search, GPU
+  embedding, object storage, replacing ZCatalog as a whole.
+
+The project is at the scaffolding stage: the package installs, but has no
+search features yet.
+
+## Commands
+
+All commands go through `make`; run `make help` for the list.
+
+| Command | What it does |
+|---|---|
+| `make install` | Create the environment (downloads the pinned uv into `.tools/` first) |
+| `make test` | Run all tests (checks first that the right environment is active) |
+| `make lint` | Check formatting and lint, without rewriting files |
+| `make format` | Format the code (rewrites files) |
+| `make typecheck` | Run mypy |
+| `make lock` | Re-create `uv.lock` from the Plone constraints |
+| `make lock-check` | Check that `uv.lock` matches `pyproject.toml` |
+| `make cooldown-check` | Check that the 10-day rule comes from this repository alone |
+| `make ci` | lint, lock-check, typecheck and test for one combination |
+| `make ci-container` | `ci` and `cooldown-check` in the CI image, from scratch |
+| `make check-forbidden WORDS=<file> [ALLOW=<file>]` | Check for content that must not be published |
+| `make clean` | Remove environments, build output and caches |
+
+Select a combination with `PLONE_SERIES=6.0`, `6.1` or `6.2` (default). An
+exact patch also works: `PLONE_VERSION=6.1.5`. `PYTHON_VERSION` overrides the
+Python version of the combination.
+
+## Supported combinations
+
+| Plone | Python | Notes |
+|---|---|---|
+| 6.2 | 3.13 | Locked in `uv.lock`; all tests, extra `[vector]` |
+| 6.1 | 3.12 | Resolved afresh in `.series/<version>/` |
+| 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
+
+Only combinations that run in CI are claimed as supported (classifiers,
+README). The Plone patch and Python version of each series are named in the
+`Makefile` only.
+
+## Dependencies
+
+- uv in project mode, with one lock file (`uv.lock`, Plone 6.2). Do not use
+  `uv pip`.
+- People change locked versions with `make lock` only. Dependabot pull
+  requests are the other way in; accept them when `make lock-check` and the
+  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; the weekly
+  CI run finds changes there (compare resolved locks with `make series-diff`).
+- `lancedb` and `pylance` are upgraded together, by hand, from the list of
+  verified pairs.
+- Releases younger than 10 days are not used (`exclude-newer = "10 days"` in
+  `pyproject.toml`). Do not rely on a personal uv configuration for this.
+- The CI image is pinned by digest in the `Makefile` (`CI_IMAGE`) and in
+  `.github/workflows/ci.yml`; a test checks that both match. Dependabot does
+  not update it: look up the new digest of `buildpack-deps:trixie`, change
+  both places, and run `make ci-container`.
+- The weekly CI run happens on the default branch only, and GitHub pauses it
+  after 60 days without repository activity.
+
+## Git workflow
+
+- Do not commit to `main` directly. Work on a branch named
+  `<kind>/<short-english-description>`, for example `scaffold/dev-environment`.
+- Commit in meaningful units, with English messages.
+- The maintainer pushes and opens pull requests. Keep at most three stacked
+  branches waiting for review.
+- Run `make check-forbidden` (it also checks the history) before each commit.
+
+## Language
+
+Everything in the repository is written in English: code, comments,
+docstrings, documentation and commit messages.
+
+## What must not be committed
+
+- Secrets: keys, tokens, credentials, `.env` files.
+- Names of clients or sites that use this software, and measurements taken
+  on their data. Measurements in this repository come from synthetic data or
+  public benchmarks.
+- Absolute paths of personal or mounted directories.
+- Text copied from the documents of other projects.
+
+`make check-forbidden` checks file contents, file paths and the history
+(diffs, messages, author and committer identities, branch and tag names)
+against a word list kept outside the repository, plus built-in checks for
+absolute personal paths and non-ASCII text. Expected matches go to an allow
+list (also outside the repository) with a reason. The output contains the
+matched text: keep it out of CI logs, pull requests and commit messages.
+
+## Code rules
+
+- Quality gates are tests (`tests/quality/`): forbidden names in `src/`
+  (`unrestrictedSearchResults`, `delete_unverified`), names reserved for one
+  module, and the CI configuration matching the `Makefile`.
+- Before a change, write the test that fails for the reason the change
+  addresses; after adding a test, check that breaking the code makes it fail.
+- Comments state the reason for the code, not its history.

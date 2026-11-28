@@ -1,0 +1,7 @@
+# Extra constraints for the Plone 6.0 series.
+# The Plone 6.0 constraints do not pin the test tools, so without these the
+# versions would follow the 10-day window and change from day to day.
+pytest-plone==1.0.0
+pytest==8.4.2
+pytest-cov==6.3.0
+zope.pytestlayer==9.1
