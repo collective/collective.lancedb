@@ -55,7 +55,7 @@ test = [
     # Two Zope processes sharing one database, for the writer lease tests.
     "ZEO",
     # Not in the Plone constraints: pinned so that a new release cannot turn CI red.
-    "ruff==0.17.4",
+    "ruff==0.17.5",
     "mypy==2.4.1",
 ]
 vector = [
