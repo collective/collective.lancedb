@@ -213,6 +213,29 @@ dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and chec
 	@$(GETTEXT_RUN) scripts/check_dist.py dist/*.tar.gz dist/*.whl
 	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
 
+# --- Release (the jobs of .github/workflows/release.yml) ---------------------
+# scripts/release.py with the packaging of dev/uv.lock.
+PACKAGING_VERSION := 26.3
+RELEASE_RUN = $(UV) run --quiet --isolated --no-project --with packaging==$(PACKAGING_VERSION) python scripts/release.py
+
+.PHONY: release-guard
+release-guard: tools ## (CI) Stop unless TAG=<version> may be published
+	@test -n "$(TAG)" || { echo "TAG=<version> is required" >&2; exit 2; }
+	@$(RELEASE_RUN) guard "$(TAG)"
+
+.PHONY: release-notes
+release-notes: tools ## (CI) Write the CHANGES.md section of TAG=<version> to notes/notes.md
+	@test -n "$(TAG)" || { echo "TAG=<version> is required" >&2; exit 2; }
+	@$(RELEASE_RUN) notes "$(TAG)" --out notes
+
+.PHONY: release-record
+release-record: tools ## (CI) Record the names and sha256 of the files in dist/
+	@$(RELEASE_RUN) record dist
+
+.PHONY: release-verify
+release-verify: tools ## (CI) Stop unless dist/ holds SDIST and WHEEL with SDIST_SHA256 and WHEEL_SHA256
+	@$(RELEASE_RUN) verify dist "$(SDIST)" "$(SDIST_SHA256)" "$(WHEEL)" "$(WHEEL_SHA256)"
+
 .PHONY: smoke-wheel
 smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])
 	@test -n "$(WHEEL)" || { echo "WHEEL=<file> is required" >&2; exit 2; }

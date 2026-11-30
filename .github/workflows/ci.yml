@@ -12,15 +12,25 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+  # The release workflow runs these checks on the tagged commit, with every
+  # series.
+  workflow_call:
+    inputs:
+      all-series:
+        description: Also run Plone 6.1 and 6.0
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 # One run per commit: a push and its pull request share the group and the
 # older run is cancelled. The group covers the whole run, so the jobs of one
-# run never cancel each other.
+# run never cancel each other. The run of a release (called from a tag push)
+# has a group of its own: it must not cancel, or be cancelled by, main's run
+# of the same commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.head.sha || github.sha }}
+  group: ci-${{ github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -76,10 +86,10 @@ jobs:
           if-no-files-found: error
 
   older-series:
-    # Started by hand only: before a release, and to see whether the series
+    # Started by hand: before a release, and to see whether the series
     # without a lock file still resolve (they can turn red without a code
-    # change).
-    if: github.event_name == 'workflow_dispatch'
+    # change). The release workflow runs them too (all-series).
+    if: github.event_name == 'workflow_dispatch' || inputs.all-series
     name: Plone ${{ matrix.series }} / Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     # Plone 6.0 and 6.1 run the tests about four times slower (their

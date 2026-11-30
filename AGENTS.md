@@ -96,6 +96,15 @@ checks that the CI jobs list the same combinations.
 - The maintainer pushes and opens pull requests. Keep at most three stacked
   branches waiting for review.
 - Run `make check-forbidden` (it also checks the history) before each commit.
+- Releases: pushing a version tag runs `.github/workflows/release.yml`: it
+  checks the tag, runs the CI of all four combinations, builds once,
+  smoke-tests the files, publishes them to PyPI with Trusted Publishing and
+  creates the signed GitHub release. Until the `pypi` environment has a
+  required reviewer, pushing the tag publishes. Run every check that
+  `.github/release-checklist.md` puts before the tag, and the checks after
+  publishing on the uploaded files. Only the maintainer pushes version
+  tags; agents never push tags, approve the `pypi` environment or start or
+  re-run the release workflow.
 
 ## Language
 
