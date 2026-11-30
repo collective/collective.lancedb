@@ -3,13 +3,19 @@ did, by reason, in this process."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
 
 from collective.lancedb import reasons
+from collective.lancedb import site as site_module
+from collective.lancedb.backend.errors import BackendReadError
+from collective.lancedb.backend.shared import use_backend
+from collective.lancedb.maintenance.status import collect_status
 from collective.lancedb.search.explain import explain_site_search
 from collective.lancedb.security import restricted
+from collective.lancedb.vector import service as service_module
 from collective.lancedb.vector.service import site_search_counts
 
 from .hybrid_world import MARKED
@@ -79,3 +85,44 @@ def test_a_failed_authorization_is_counted_as_a_lance_error(
     monkeypatch.setattr(restricted, "requery", broken)
     assert world.search() == ["kw", "mid"]
     assert site_search_counts() == (0, {reasons.LANCE_ERROR: 1})
+
+
+#: Put in the message of the read errors below: never logged.
+MARK = "MARK-5c1e /plone/secret"
+
+
+@pytest.mark.parametrize("where", ["vector_side", "chunks_refresh"])
+def test_a_read_error_of_lance_is_answered_by_keywords_and_counted(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    where: str,
+) -> None:
+    keyword = world.ordered("search")
+
+    def broken(*args: Any, **kw: Any) -> Any:
+        raise BackendReadError(MARK)
+
+    if where == "vector_side":
+        # LanceDB fails while it reads the chunks for the vector side.
+        monkeypatch.setattr(world.lance.entrance.backend, "search_vector", broken)
+    else:
+        monkeypatch.setattr(site_module, "refresh_extra_table", broken)
+    with caplog.at_level(logging.WARNING, logger=service_module.__name__):
+        found = world.search()
+    assert found == keyword == ["kw", "mid"]
+    # A whole keyword answer: nothing is declared, no notice is shown.
+    assert world.lance.declared == []
+    assert site_search_counts() == (0, {reasons.LANCE_ERROR: 1})
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == service_module.__name__
+    ]
+    assert warnings == [f"site search answered by keywords ({reasons.LANCE_ERROR})"]
+    assert "MARK-5c1e" not in caplog.text
+    # The status page shows the count of this process (reading the fake
+    # backend: the process's shared one is never opened here).
+    with use_backend(world.lance.entrance.backend):
+        shown = collect_status(world.portal).values["vector"]
+    assert shown["site_search_fallbacks"] == {reasons.LANCE_ERROR: 1}
