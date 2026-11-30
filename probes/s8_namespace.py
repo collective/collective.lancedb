@@ -57,10 +57,10 @@ FORMS = [
 
 
 def sh(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    # The throwaway environments must not pick up the repository's [tool.uv]
-    # (its Plone 6.2 constraints pin setuptools) or any other uv
-    # configuration: no config files, a neutral working directory, and the
-    # 10-day rule given explicitly.
+    # The throwaway environments must not pick up the repository's uv
+    # settings (dev/pyproject.toml, whose Plone 6.2 constraints pin
+    # setuptools) or any other uv configuration: no config files, a neutral
+    # working directory, and the 10-day rule given explicitly.
     env = {**os.environ, "UV_EXCLUDE_NEWER": "10 days", "UV_NO_CONFIG": "1"}
     return subprocess.run(
         args, cwd=cwd or tempfile.gettempdir(), capture_output=True, text=True, env=env

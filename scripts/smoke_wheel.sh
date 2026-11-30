@@ -6,7 +6,7 @@
 #
 # UV names the uv binary (the Makefile passes the pinned one). Versions are
 # constrained by Plone's constraints for that version, the lancedb and
-# pylance pair of uv.lock, and series/pins-<series>.txt when there is one.
+# pylance pair of dev/uv.lock, and series/pins-<series>.txt when there is one.
 # Nothing of the source tree is importable: the test runs from a copy of
 # scripts/smoke in a temporary directory, with python -I.
 set -euo pipefail
@@ -27,13 +27,16 @@ if [ -e "$work" ]; then
 fi
 mkdir -p "$work"
 
-"$uv" venv --quiet --seed --python "$python_version" "$work/venv"
+# --project: the seed (pip; setuptools and wheel on Python 3.11) is
+# resolved with the settings of dev/pyproject.toml, the 10-day rule among
+# them.
+"$uv" venv --project "$root/dev" --quiet --seed --python "$python_version" "$work/venv"
 python="$work/venv/bin/python"
 
 constraints="$work/constraints.txt"
 {
     echo "-c https://dist.plone.org/release/${plone_version}/constraints.txt"
-    python3 - "$root/uv.lock" <<'EOF'
+    python3 - "$root/dev/uv.lock" <<'EOF'
 import sys
 import tomllib
 

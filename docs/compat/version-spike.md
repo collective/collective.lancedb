@@ -88,7 +88,7 @@ Apart from the probes, the package's tests ran with this pair on Plone
 6.0.15 and Python 3.11 in the CI image (`make ci-container` steps): every
 test passed except the check that the installed pair is a verified one,
 which failed because the pair was not listed yet. The pair is listed in
-`VERIFIED_PAIRS` since then; `uv.lock` (Plone 6.2) still resolves pylance
+`VERIFIED_PAIRS` since then; `dev/uv.lock` (Plone 6.2) still resolves pylance
 14.0.2.
 
 ## What this means for the design
