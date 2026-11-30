@@ -72,3 +72,12 @@ def test_artifact_uploads_include_hidden_files() -> None:
     assert uploads
     for step in uploads:
         assert re.search(r"^\s+include-hidden-files: true$", step, re.MULTILINE), step
+
+
+def test_dependabot_updates_the_github_actions_only() -> None:
+    # The Python dependencies change through `make lock` (dev/uv.lock) and
+    # the re-resolved series of CI: a Dependabot update of a package that
+    # the Plone constraints pin cannot be locked.
+    config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    ecosystems = re.findall(r"^\s+- package-ecosystem: (\S+)$", config, re.MULTILINE)
+    assert ecosystems == ["github-actions"]

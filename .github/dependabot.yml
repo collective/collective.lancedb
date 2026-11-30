@@ -1,4 +1,8 @@
 version: 2
+# Dependabot updates the GitHub Actions only. The Python dependencies change
+# with `make lock` (dev/uv.lock, Plone 6.2), and the series without a lock
+# are resolved afresh by CI; most packages are pinned by the Plone
+# constraints, so a Dependabot update of them could not be locked.
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -6,17 +10,3 @@ updates:
       interval: weekly
     cooldown:
       default-days: 10
-
-  # Only dev/uv.lock (Plone 6.2) is watched; the other series have no lock
-  # file and are re-resolved by the weekly CI run. A Dependabot pull request
-  # is accepted when `make lock-check` and the rest of CI pass.
-  - package-ecosystem: uv
-    directory: /dev
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 10
-    ignore:
-      # Upgraded together, from the list of verified pairs, by hand.
-      - dependency-name: lancedb
-      - dependency-name: pylance

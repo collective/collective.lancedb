@@ -74,10 +74,10 @@ checks that the CI jobs list the same combinations.
   `Makefile` runs uv with `--project dev`; the environment is `.venv` at the
   repository root. Run uv through `make`: a uv command run at the root
   without `--project dev` resolves without the Plone constraints.
-- People change locked versions with `make lock` only. Dependabot pull
-  requests are the other way in; accept them when `make lock-check` and the
-  rest of CI pass. Dependabot does not see the 6.0 and 6.1 series; a CI run
-  started by hand finds changes there (compare resolved locks with
+- Locked versions change with `make lock` only. Dependabot updates the
+  GitHub Actions, not the Python dependencies: most of them are pinned by
+  the Plone constraints. The 6.0 and 6.1 series have no lock; a CI run
+  started by hand resolves them afresh (compare resolved locks with
   `make series-diff`).
 - `lancedb` and `pylance` are upgraded together, by hand, from the list of
   verified pairs.
