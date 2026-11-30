@@ -7,7 +7,7 @@
 
 <!-- towncrier release notes start -->
 
-## 1.0.0b3 (2026-11-27)
+## 1.0.0b3 (2026-11-30)
 
 
 ### New features:
