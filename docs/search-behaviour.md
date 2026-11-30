@@ -66,7 +66,8 @@ never does.
   worker's poll interval plus a fraction of a second; moving or renaming a
   folder of 500 documents took about 4 seconds for keyword search and
   about 13 seconds for vector search in our measurements (synthetic data,
-  one machine). A document whose text keeps failing stays out of the
+  one machine; the worker's poll interval not included; see
+  [compat/edit-to-search.md](compat/edit-to-search.md)). A document whose text keeps failing stays out of the
   search until **Retry failed jobs** writes it (see
   [operations.md](operations.md)).
 - **After moving or renaming**: the document is written again, with a

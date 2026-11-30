@@ -1,0 +1,39 @@
+{
+  "computed": "2026-12-01, from the vectors saved by that run (float32, normalized)",
+  "cpu_threads": 4,
+  "different_passages_on_cpu": {
+    "cosine_distance_min": 0.021168172359466553,
+    "cosine_distance_p01": 0.07843516021966934,
+    "pairs": 21115
+  },
+  "gpu_batch_256_vs_cpu": {
+    "abs_component_difference_max": 9.592622518539429e-08,
+    "cosine_distance_max": 1.7881393432617188e-07,
+    "cosine_distance_median": 0.0,
+    "cosine_distance_p99": 1.1920928955078125e-07,
+    "passages": 206
+  },
+  "gpu_batch_32_vs_cpu": {
+    "abs_component_difference_max": 9.592622518539429e-08,
+    "cosine_distance_max": 1.7881393432617188e-07,
+    "cosine_distance_median": 0.0,
+    "cosine_distance_p99": 1.1920928955078125e-07,
+    "passages": 206
+  },
+  "gpu_build_without_cuda_libraries_vs_cpu": {
+    "abs_component_difference_max": 1.1362135410308838e-07,
+    "cosine_distance_max": 1.7881393432617188e-07,
+    "cosine_distance_median": 0.0,
+    "cosine_distance_p99": 1.1920928955078125e-07,
+    "passages": 206
+  },
+  "measured": "2026-11-22",
+  "model": "intfloat/multilingual-e5-small",
+  "packages": {
+    "fastembed": "0.9.1",
+    "onnxruntime (CPU)": "1.31.1",
+    "onnxruntime-gpu": "1.22.0"
+  },
+  "passages": "206 paragraphs of this package's docs, longer than 40 characters, cut at 1,500, with the prefix 'passage: '",
+  "probe": "i-embedding-providers"
+}

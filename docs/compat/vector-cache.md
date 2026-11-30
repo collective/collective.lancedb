@@ -27,6 +27,12 @@ keeps its fingerprint in. The probe is `probes/h_vector_cache.py`.
 - The numbers below were taken on 2026-11-22 with the scripts the probe
   was written from. The probe itself was run again on a small table only,
   to check that it runs to the end; those numbers are not given here.
+- Where the numbers come from: the bytes per row after removing old
+  versions were computed from the two tables that run left
+  (`raw/h-vector-cache-sizes.json`). For the times, the bytes per row
+  right after an optimization and the other behaviour, only the table
+  written at the time of the measurement remains; their raw output was
+  not kept.
 
 ## Result
 

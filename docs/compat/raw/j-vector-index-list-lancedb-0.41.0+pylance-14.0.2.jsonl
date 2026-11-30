@@ -1,0 +1,5 @@
+{"step": "scalar_only", "p50_ms": 0.123, "max_ms": 0.23, "first_ms": 0.23}
+{"step": "scalar_only_reopened", "p50_ms": 0.127, "max_ms": 0.203, "first_ms": 0.132}
+{"step": "with_vector_index", "p50_ms": 0.143, "max_ms": 0.231, "first_ms": 0.231}
+{"step": "with_vector_index_reopened", "p50_ms": 0.138, "max_ms": 0.205, "first_ms": 0.16}
+{"step": "index_search_1801_for_scale", "p50_ms": 33.9}

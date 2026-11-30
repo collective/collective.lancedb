@@ -1,0 +1,29 @@
+{
+  "computed": "2026-12-01, from the table directories that run left",
+  "measured": "2026-11-22 (tables written and cleaned up by that run)",
+  "packages": {
+    "lancedb": "0.41.0",
+    "pylance": "14.0.2"
+  },
+  "probe": "h-vector-cache",
+  "state": "after an optimization and the removal of old versions",
+  "tables": [
+    {
+      "bytes_per_row": 1616.1,
+      "directory_bytes": 161614124,
+      "key_type": "string",
+      "rows": 100000,
+      "theoretical_bytes_per_row": 1600,
+      "versions": 1
+    },
+    {
+      "bytes_per_row": 1604.8,
+      "directory_bytes": 160479608,
+      "key_type": "fixed_size_binary[32]",
+      "rows": 100000,
+      "theoretical_bytes_per_row": 1568,
+      "versions": 1
+    }
+  ],
+  "vector_dimension": 384
+}

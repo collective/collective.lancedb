@@ -1,0 +1,11 @@
+{"kind": "config", "lancedb": "0.41.0", "pylance": "14.0.2", "python": "3.13.18", "shape": "ours", "session": true, "jemalloc_loaded": true, "setup_seconds": 3.5, "rss_kib": 583040}
+{"kind": "step", "phase": "grow", "k_target": 0, "docs_fragments": 12, "chunks_fragments": 12, "jobs_so_far": 0, "job_seconds_p50": 0.0474, "job_added_kib_max": 62936, "batch50": {"seconds": 2.1624, "added_kib": 589688, "rss_before_kib": 682632, "rss_2s_after_kib": 1249708}}
+{"kind": "step", "phase": "grow", "k_target": 100, "docs_fragments": 112, "chunks_fragments": 112, "jobs_so_far": 100, "job_seconds_p50": 0.0565, "job_added_kib_max": 1220, "batch50": {"seconds": 3.1354, "added_kib": 64740, "rss_before_kib": 1126332, "rss_2s_after_kib": 1144224}}
+{"kind": "step", "phase": "grow", "k_target": 200, "docs_fragments": 209, "chunks_fragments": 209, "jobs_so_far": 200, "job_seconds_p50": 0.0804, "job_added_kib_max": 3680, "batch50": {"seconds": 4.0046, "added_kib": 30196, "rss_before_kib": 1123272, "rss_2s_after_kib": 1110004}}
+{"kind": "step", "phase": "grow", "k_target": 400, "docs_fragments": 397, "chunks_fragments": 397, "jobs_so_far": 400, "job_seconds_p50": 0.1201, "job_added_kib_max": 15616, "batch50": {"seconds": 6.1529, "added_kib": 47156, "rss_before_kib": 1060276, "rss_2s_after_kib": 1050780}}
+{"kind": "chunks_maintain", "phase": "grow", "seconds": 0.2885, "added_kib": 68256, "rss_before_kib": 1099008}
+{"kind": "step", "phase": "grow", "k_target": 800, "docs_fragments": 761, "chunks_fragments": 296, "jobs_so_far": 800, "job_seconds_p50": 0.1709, "job_added_kib_max": 24628, "batch50": {"seconds": 9.3299, "added_kib": 35816, "rss_before_kib": 981336, "rss_2s_after_kib": 945512}}
+{"kind": "documents_maintain", "seconds": 0.8487, "added_kib": 35004, "rss_before_kib": 945512, "docs_fragments_after": 2}
+{"kind": "step", "phase": "after_documents_maintain", "k_target": -1, "docs_fragments": 2, "chunks_fragments": 344, "jobs_so_far": 853, "job_seconds_p50": 0.0933, "job_added_kib_max": 37896, "batch50": {"seconds": 4.7424, "added_kib": 252212, "rss_before_kib": 903164, "rss_2s_after_kib": 1113060}}
+{"kind": "done", "rss_kib": 1113060}
+{"kind": "exit", "rc": 0}
