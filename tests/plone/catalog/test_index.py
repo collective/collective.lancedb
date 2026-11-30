@@ -209,6 +209,43 @@ def test_backend_error_gives_empty_and_reason(
     assert uid not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "error",
+    # A read error of the backend, and an error the index has no reason of
+    # its own for: each is logged where it is caught.
+    [BackendReadError("MARK /plone/secret"), RuntimeError("MARK /plone/secret")],
+    ids=lambda v: type(v).__name__,
+)
+def test_a_lance_error_is_logged_by_its_type_and_counted(
+    lance: Lance, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    from collective.lancedb.backend.shared import use_backend
+    from collective.lancedb.declare import counts
+    from collective.lancedb.maintenance.status import collect_status
+
+    uid = lance.doc("d0")
+    lance.entrance.backend.script_matches(
+        active_table(lance.portal), [uid], error=error
+    )
+    before = counts().get(reasons.LANCE_ERROR, 0)
+    with caplog.at_level(logging.WARNING, logger=index_module.__name__):
+        assert lance.search(SearchableText="kumquat") == []
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == index_module.__name__
+    ]
+    # The type of the error, never its message.
+    assert warnings == [f"full-text search failed ({type(error).__name__})"]
+    assert "MARK" not in caplog.text
+    assert counts()[reasons.LANCE_ERROR] == before + 1
+    # The status page shows the count of this process (reading the fake
+    # backend: the process's shared one is never opened here).
+    with use_backend(lance.entrance.backend):
+        reason_counts = collect_status(lance.portal).values["reason_counts"]
+    assert reason_counts[reasons.LANCE_ERROR] == before + 1
+
+
 @pytest.mark.parametrize("conflict", [ConflictError, ReadConflictError])
 @pytest.mark.parametrize("where", ["marker", "uid_index", "backend"])
 def test_conflict_error_is_not_swallowed(
