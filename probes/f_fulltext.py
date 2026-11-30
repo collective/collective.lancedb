@@ -1,8 +1,8 @@
 """Probe F: full-text behaviours the keyword search relies on (P1 to P8).
 
 Synthetic data only. The derived columns hold the values of the package's
-own normalize_for_match, and the indexes use the settings of the full-text
-spec: ICU on title, description and body; ngram 2 to 3 on title and
+own normalize_for_match, and the indexes use the settings of the package's
+full-text table: ICU on title, description and body; ngram 2 to 3 on title and
 description. The pass criteria were fixed before the first run.
 
     uv run --project probes --group pair-0.41 python probes/f_fulltext.py
@@ -127,7 +127,7 @@ def is_word_character(char: str) -> bool:
 
 
 def icu_query(table: Any, leaf: str, phrase: bool) -> tuple[Any, int]:
-    """The ICU query of a leaf, as the full-text spec builds it."""
+    """The ICU query of a leaf, as the package builds it."""
     tokens = list(table.tokenize(leaf, column="body_icu"))
     if not tokens:
         return None, 0

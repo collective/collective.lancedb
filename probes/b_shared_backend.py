@@ -1,4 +1,4 @@
-"""C1: one LanceDB connection and table handles shared by the threads of a
+"""Probe B: one LanceDB connection and table handles shared by the threads of a
 process (the shape the package plans to use), checked before it is built.
 
 The shape (p): one connection, and per table one write handle and one read
@@ -6,8 +6,8 @@ handle held in module variables. The read handle stays at the version it
 opened; "swapping" opens a new handle from the same connection and replaces
 the variable. A search takes the reference once and reads only that handle.
 
-Items B1 to B7 and their pass criteria were fixed before the run (spec 01
-r1, section 7). Each item runs in its own process on a fresh copy of one
+Items B1 to B7 and their pass criteria were fixed before the run (see
+docs/compat/shared-backend.md). Each item runs in its own process on a fresh copy of one
 synthetic data set:
 
     b_shared_backend.py build <work>          # data set, indexes, expected sets

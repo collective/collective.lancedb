@@ -1,6 +1,7 @@
 """S1 and S2: version-dependent behaviours of a lancedb and pylance pair.
 
-Pre-registered in the version spike spec (S1a to S1g, S2). Synthetic data
+The checks and their expected results (S1a to S1g, S2) were fixed before
+the run; see docs/compat/version-spike.md. Synthetic data
 only: 10,000 rows built from a fixed vocabulary with a fixed seed. Planted
 words sit in known rows, so every check compares the returned rows with an
 expected set (no extra rows, no missing rows).
