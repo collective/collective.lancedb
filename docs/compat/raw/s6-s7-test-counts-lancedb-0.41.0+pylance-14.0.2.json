@@ -1,0 +1,34 @@
+{
+  "date": "2026-11-17",
+  "step": "make ci (test step), lancedb 0.41.0 and pylance 14.0.2 installed",
+  "runs": [
+    {
+      "check": "S6",
+      "plone": "6.2.2",
+      "python": "3.14.10",
+      "pytest": "9.1.1",
+      "summary": "39 passed, 2 warnings in 12.22s"
+    },
+    {
+      "check": "S7",
+      "plone": "6.2.2",
+      "python": "3.13.5",
+      "pytest": "9.1.1",
+      "summary": "39 passed in 5.36s"
+    },
+    {
+      "check": "S7",
+      "plone": "6.1.5",
+      "python": "3.12.16",
+      "pytest": "8.4.2",
+      "summary": "39 passed, 176 warnings in 10.08s"
+    },
+    {
+      "check": "S7",
+      "plone": "6.0.15",
+      "python": "3.11.18",
+      "pytest": "8.4.2",
+      "summary": "39 passed, 45 warnings in 8.04s"
+    }
+  ]
+}
