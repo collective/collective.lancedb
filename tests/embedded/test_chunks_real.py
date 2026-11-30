@@ -301,6 +301,10 @@ def test_row_without_distance_is_an_error(tmp_path: Path) -> None:
         def search(self, vector: Any) -> Any:
             return self
 
+        def list_indices(self) -> Any:
+            # The real indexes: the search goes as far as reading the rows.
+            return real.list_indices()
+
         def __getattr__(self, name: str) -> Any:
             return lambda *args, **kwargs: self
 
@@ -313,6 +317,6 @@ def test_row_without_distance_is_an_error(tmp_path: Path) -> None:
 
     backend._handles[CHUNKS] = NoDistance()
     # Not answered as distance 0, which would put the row first.
-    with pytest.raises(BackendError):
+    with pytest.raises(BackendError, match="returned no distance"):
         backend.search_vector(CHUNKS, EVERYTHING, [1.0, 0.0, 0.0], limit=5)
     backend.close()

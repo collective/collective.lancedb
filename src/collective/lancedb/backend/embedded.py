@@ -20,6 +20,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 from typing import TypeVar
@@ -201,6 +202,19 @@ def _with_commit_retry(
                 after_conflict()
     assert last is not None
     raise last
+
+
+def _has_index(handle: Any, spec: IndexSpec) -> bool:
+    return any(
+        spec.column in (config.columns or []) for config in handle.list_indices()
+    )
+
+
+def _create_index_unless_there(handle: Any, spec: IndexSpec) -> None:
+    # Checked on every attempt: another process may have created the index
+    # while this one waited.
+    if not _has_index(handle, spec):
+        handle.create_index(spec.column, config=_index_config(spec))
 
 
 def _index_config(spec: IndexSpec) -> Any:
@@ -453,22 +467,13 @@ class EmbeddedBackend:
 
     @staticmethod
     def _ensure_index(handle: Any, spec: IndexSpec) -> None:
-        def has_index() -> bool:
-            return any(
-                spec.column in (config.columns or [])
-                for config in handle.list_indices()
-            )
-
-        def attempt() -> None:
-            # Checked on every attempt: another process may have created the
-            # index while this one waited.
-            if not has_index():
-                handle.create_index(spec.column, config=_index_config(spec))
-
         try:
-            _with_commit_retry(attempt, after_conflict=handle.checkout_latest)
+            _with_commit_retry(
+                partial(_create_index_unless_there, handle, spec),
+                after_conflict=handle.checkout_latest,
+            )
         except RuntimeError as exc:
-            if not has_index():
+            if not _has_index(handle, spec):
                 raise BackendError(
                     f"cannot create the index on {spec.column} ({type(exc).__name__})"
                 ) from exc
@@ -658,30 +663,32 @@ class EmbeddedBackend:
         return self._read(table, lambda handle: int(handle.count_rows()))
 
     def unindexed_rows(self, table: TableName) -> int:
-        def read(handle: Any) -> int:
-            return max(
-                (
-                    int(handle.index_stats(config.name).num_unindexed_rows)
-                    for config in handle.list_indices()
-                ),
-                default=0,
-            )
+        return self._read(table, self._unindexed_count)
 
-        return self._read(table, read)
+    @staticmethod
+    def _unindexed_count(handle: Any) -> int:
+        return max(
+            (
+                int(handle.index_stats(config.name).num_unindexed_rows)
+                for config in handle.list_indices()
+            ),
+            default=0,
+        )
 
     def index_segments(self, table: TableName) -> dict[str, int]:
-        def read(handle: Any) -> dict[str, int]:
-            counts: dict[str, int] = {}
-            for config in handle.list_indices():
-                stats = handle.index_stats(config.name)
-                if stats is None:
-                    raise BackendReadError(
-                        f"index {config.name} of {table} has no statistics"
-                    )
-                counts[str(config.name)] = int(stats.num_indices)
-            return counts
+        return self._read(table, partial(self._segment_counts, table=table))
 
-        return self._read(table, read)
+    @staticmethod
+    def _segment_counts(handle: Any, *, table: TableName) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for config in handle.list_indices():
+            stats = handle.index_stats(config.name)
+            if stats is None:
+                raise BackendReadError(
+                    f"index {config.name} of {table} has no statistics"
+                )
+            counts[str(config.name)] = int(stats.num_indices)
+        return counts
 
     def fragment_count(self, table: TableName) -> int:
         # The table's own statistics: a read, allowed to readers too.
@@ -691,11 +698,7 @@ class EmbeddedBackend:
         )
 
     def find_duplicate_uids(self, table: TableName, *, limit: int) -> DuplicateReport:
-        def read(handle: Any) -> list[str]:
-            column = handle.search().select(["uid"]).limit(None).to_arrow()["uid"]
-            return [str(uid) for uid in column.to_pylist()]
-
-        uids = self._read(table, read)
+        uids = self._read(table, self._every_uid)
         counts: dict[str, int] = {}
         for uid in uids:
             counts[uid] = counts.get(uid, 0) + 1
@@ -705,6 +708,11 @@ class EmbeddedBackend:
             truncated=len(duplicated) > limit,
             scanned_rows=len(uids),
         )
+
+    @staticmethod
+    def _every_uid(handle: Any) -> list[str]:
+        column = handle.search().select(["uid"]).limit(None).to_arrow()["uid"]
+        return [str(uid) for uid in column.to_pylist()]
 
     def read_records(
         self,
@@ -740,27 +748,50 @@ class EmbeddedBackend:
                 ),
             )
 
-        def read(handle: Any) -> list[DocumentRecord]:
-            # The small columns first, to choose the uids; the text only for
-            # those. Both reads use one handle, so one version.
-            wanted = _with_dates(columns, handle)
-            live = live_newest(self._rows(handle, where, _STATE_COLUMNS))
-            chosen = selected_uids(live, after_uid=after_uid, uids=uids)[:limit]
-            if not chosen:
-                return []
-            rows = self._rows(
-                handle,
-                f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
-                wanted,
-            )
-            found = live_newest(rows)
-            return [
-                document_record(found[uid], with_body=with_body)
-                for uid in chosen
-                if uid in found
-            ]
+        return self._read(
+            table,
+            partial(
+                self._chosen_records,
+                site_id=site_id,
+                where=where,
+                columns=columns,
+                after_uid=after_uid,
+                uids=uids,
+                limit=limit,
+                with_body=with_body,
+            ),
+        )
 
-        return self._read(table, read)
+    def _chosen_records(
+        self,
+        handle: Any,
+        *,
+        site_id: str,
+        where: str,
+        columns: list[str],
+        after_uid: str | None,
+        uids: Sequence[str] | None,
+        limit: int,
+        with_body: bool,
+    ) -> list[DocumentRecord]:
+        # The small columns first, to choose the uids; the text only for
+        # those. Both reads use one handle, so one version.
+        wanted = _with_dates(columns, handle)
+        live = live_newest(self._rows(handle, where, _STATE_COLUMNS))
+        chosen = selected_uids(live, after_uid=after_uid, uids=uids)[:limit]
+        if not chosen:
+            return []
+        rows = self._rows(
+            handle,
+            f"site_id = {quote_literal(site_id)} AND {_uid_clause(chosen)}",
+            wanted,
+        )
+        found = live_newest(rows)
+        return [
+            document_record(found[uid], with_body=with_body)
+            for uid in chosen
+            if uid in found
+        ]
 
     @staticmethod
     def _newest_records(
@@ -1137,25 +1168,28 @@ class EmbeddedBackend:
         if after_uid is not None:
             where += f" AND uid > {quote_literal(after_uid)}"
 
-        def read(handle: Any) -> list[Row]:
-            from lancedb.query import ColumnOrdering
-
-            # Ordered and stopped by LanceDB: one row more than the limit
-            # says whether there are more.
-            rows: list[Row] = (
-                handle.search()
-                .where(where)
-                .select(ROW_KEY_COLUMNS)
-                .order_by([ColumnOrdering(column_name="uid")])
-                .limit(limit + 1)
-                .to_list()
-            )
-            return rows
-
-        rows = self._read(table, read)
+        rows = self._read(
+            table, partial(self._key_rows_by_uid, where=where, limit=limit)
+        )
         return KeyPage(
             rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
         )
+
+    @staticmethod
+    def _key_rows_by_uid(handle: Any, *, where: str, limit: int) -> list[Row]:
+        from lancedb.query import ColumnOrdering
+
+        # Ordered and stopped by LanceDB: one row more than the limit says
+        # whether there are more.
+        rows: list[Row] = (
+            handle.search()
+            .where(where)
+            .select(ROW_KEY_COLUMNS)
+            .order_by([ColumnOrdering(column_name="uid")])
+            .limit(limit + 1)
+            .to_list()
+        )
+        return rows
 
     def document_keys(
         self, table: TableName, site_id: str, uids: Sequence[str], *, limit: int
@@ -1166,20 +1200,21 @@ class EmbeddedBackend:
             return KeyPage(rows=(), cut=False)
         where = f"site_id = {quote_literal(site_id)} AND {_uid_clause(uids)}"
 
-        def read(handle: Any) -> list[Row]:
-            rows: list[Row] = (
-                handle.search()
-                .where(where)
-                .select(ROW_KEY_COLUMNS)
-                .limit(limit + 1)
-                .to_list()
-            )
-            return rows
-
-        rows = self._read(table, read)
+        rows = self._read(table, partial(self._key_rows, where=where, limit=limit))
         return KeyPage(
             rows=tuple(row_key(row) for row in rows[:limit]), cut=len(rows) > limit
         )
+
+    @staticmethod
+    def _key_rows(handle: Any, *, where: str, limit: int) -> list[Row]:
+        rows: list[Row] = (
+            handle.search()
+            .where(where)
+            .select(ROW_KEY_COLUMNS)
+            .limit(limit + 1)
+            .to_list()
+        )
+        return rows
 
     def count_live_rows(self, table: TableName, site_id: str) -> int:
         where = f"site_id = {quote_literal(site_id)} AND is_deleted = false"
@@ -1203,22 +1238,12 @@ class EmbeddedBackend:
     ) -> TableShape:
         require_dimension(dimension)
         with self._write_lock:
-
-            def attempt() -> None:
-                # Before each try: the wait after a conflict may have cost
-                # the writer its lease.
-                if may_continue is not None and not may_continue():
-                    raise WriteStopped(f"the column of {table} was not added")
-                # Looked at again before each try: a conflict may have been
-                # another writer adding the same column.
-                handle = self._writer(table)
-                if _chunk_table_shape(handle.schema, dimension) == "older":
-                    handle.add_columns(
-                        missing_fields(handle.schema, chunks_schema(dimension))
-                    )
-
             try:
-                _with_commit_retry(attempt)
+                _with_commit_retry(
+                    partial(
+                        self._add_chunk_columns_once, table, dimension, may_continue
+                    )
+                )
             except (BackendError, ConflictError):
                 raise
             except Exception as exc:
@@ -1227,6 +1252,22 @@ class EmbeddedBackend:
                 ) from exc
             self._swap(table)
             return _chunk_table_shape(self._writer(table).schema, dimension)
+
+    def _add_chunk_columns_once(
+        self,
+        table: TableName,
+        dimension: int,
+        may_continue: Callable[[], bool] | None,
+    ) -> None:
+        # Before each try: the wait after a conflict may have cost the writer
+        # its lease.
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the column of {table} was not added")
+        # Looked at again before each try: a conflict may have been another
+        # writer adding the same column.
+        handle = self._writer(table)
+        if _chunk_table_shape(handle.schema, dimension) == "older":
+            handle.add_columns(missing_fields(handle.schema, chunks_schema(dimension)))
 
     def document_table_shape(self, table: TableName) -> TableShape:
         try:
@@ -1243,18 +1284,10 @@ class EmbeddedBackend:
         may_continue: Callable[[], bool] | None = None,
     ) -> TableShape:
         with self._write_lock:
-
-            def attempt() -> None:
-                # Before each try: the wait after a conflict may have cost
-                # the writer its lease.
-                if may_continue is not None and not may_continue():
-                    raise WriteStopped(f"the dates of {table} were not added")
-                handle = self._writer(table)
-                if document_table_shape(handle.schema) == "older":
-                    handle.add_columns(missing_fields(handle.schema, table_schema()))
-
             try:
-                _with_commit_retry(attempt)
+                _with_commit_retry(
+                    partial(self._add_document_columns_once, table, may_continue)
+                )
             except (BackendError, ConflictError):
                 raise
             except Exception as exc:
@@ -1263,6 +1296,17 @@ class EmbeddedBackend:
                 ) from exc
             self._swap(table)
             return document_table_shape(self._writer(table).schema)
+
+    def _add_document_columns_once(
+        self, table: TableName, may_continue: Callable[[], bool] | None
+    ) -> None:
+        # Before each try: the wait after a conflict may have cost the writer
+        # its lease.
+        if may_continue is not None and not may_continue():
+            raise WriteStopped(f"the dates of {table} were not added")
+        handle = self._writer(table)
+        if document_table_shape(handle.schema) == "older":
+            handle.add_columns(missing_fields(handle.schema, table_schema()))
 
     def chunk_vectors(
         self, table: TableName, uids: Sequence[str], *, limit: int
@@ -1273,22 +1317,27 @@ class EmbeddedBackend:
         name = CHUNK_KEY_FIELD.name
         where = f"{_uid_clause(uids)} AND {name} IS NOT NULL"
 
-        def read(handle: Any) -> list[Row]:
-            if name not in handle.schema.names:
-                return []
-            rows: list[Row] = (
-                handle.search()
-                .where(where)
-                .select(["uid", name, "vector"])
-                .limit(limit)
-                .to_list()
-            )
-            return rows
-
         found: dict[str, dict[str, list[float]]] = {}
-        for row in self._read(table, read):
+        rows = self._read(
+            table, partial(self._keyed_vector_rows, where=where, limit=limit)
+        )
+        for row in rows:
             found.setdefault(str(row["uid"]), {})[str(row[name])] = list(row["vector"])
         return found
+
+    @staticmethod
+    def _keyed_vector_rows(handle: Any, *, where: str, limit: int) -> list[Row]:
+        name = CHUNK_KEY_FIELD.name
+        if name not in handle.schema.names:
+            return []
+        rows: list[Row] = (
+            handle.search()
+            .where(where)
+            .select(["uid", name, "vector"])
+            .limit(limit)
+            .to_list()
+        )
+        return rows
 
     def chunk_keys(
         self, table: TableName, uids: Sequence[str], *, limit: int
@@ -1299,28 +1348,31 @@ class EmbeddedBackend:
             return ChunkKeyPage(rows=(), cut=False)
         where = _uid_clause(uids)
 
-        def read(handle: Any) -> list[Row]:
-            from lancedb.query import ColumnOrdering
-
-            rows: list[Row] = (
-                handle.search()
-                .where(where)
-                .select(CHUNK_KEY_COLUMNS)
-                .order_by(
-                    [
-                        ColumnOrdering(column_name="uid"),
-                        ColumnOrdering(column_name="chunk_index"),
-                    ]
-                )
-                .limit(limit + 1)
-                .to_list()
-            )
-            return rows
-
-        rows = self._read(table, read)
+        rows = self._read(
+            table, partial(self._chunk_key_rows, where=where, limit=limit)
+        )
         return ChunkKeyPage(
             rows=tuple(chunk_key(row) for row in rows[:limit]), cut=len(rows) > limit
         )
+
+    @staticmethod
+    def _chunk_key_rows(handle: Any, *, where: str, limit: int) -> list[Row]:
+        from lancedb.query import ColumnOrdering
+
+        rows: list[Row] = (
+            handle.search()
+            .where(where)
+            .select(CHUNK_KEY_COLUMNS)
+            .order_by(
+                [
+                    ColumnOrdering(column_name="uid"),
+                    ColumnOrdering(column_name="chunk_index"),
+                ]
+            )
+            .limit(limit + 1)
+            .to_list()
+        )
+        return rows
 
     def chunk_generations(
         self, table: TableName, uids: Sequence[str]
@@ -1352,13 +1404,15 @@ class EmbeddedBackend:
             clauses.append(f"NOT ({_uid_clause(without)})")
         where = " AND ".join(clauses)
 
-        def read(handle: Any) -> list[Row]:
-            rows: list[Row] = (
-                handle.search().where(where).select(["uid"]).limit(limit).to_list()
-            )
-            return rows
+        rows = self._read(table, partial(self._uid_rows, where=where, limit=limit))
+        return sorted({str(row["uid"]) for row in rows})
 
-        return sorted({str(row["uid"]) for row in self._read(table, read)})
+    @staticmethod
+    def _uid_rows(handle: Any, *, where: str, limit: int) -> list[Row]:
+        rows: list[Row] = (
+            handle.search().where(where).select(["uid"]).limit(limit).to_list()
+        )
+        return rows
 
     def vector_index_state(
         self, table: TableName
@@ -1390,49 +1444,66 @@ class EmbeddedBackend:
         dimension = self._dimension(self._handle(table), table)
         require_search_arguments(query, dimension, limit, offset)
         vector = [float(value) for value in query]
-
-        def read(handle: Any) -> tuple[vector_index.Route, list[tuple[float, Row]]]:
-            # The ranges are chosen by the columns of the handle the rows
-            # come from: a table made before the dates drops their ranges.
-            where = compile_chunk_predicate(predicate, columns=handle.schema.names)
-            # The route is read from the handle the rows come from: a handle
-            # taken again after its files vanished decides it again.
-            route = vector_index.vector_route(handle, table)
-            # One more than the page, to say whether there is more. The rows
-            # are ordered here: lance orders by distance alone, and rows at
-            # the same distance must come in the same order every time.
-            wanted = vector_index.wanted_rows(route, limit=limit, offset=offset)
-            builder = (
-                handle.search(vector)
-                .distance_type(DISTANCE)
-                .where(where, prefilter=True)
-            )
-            rows: list[Row] = (
-                vector_index.apply_route(builder, route)
-                .select([*CHUNK_HIT_COLUMNS, "_distance"])
-                .limit(wanted)
-                .to_list()
-            )
-            scored = []
-            for row in rows:
-                distance = row.get("_distance")
-                if distance is None:
-                    # Never answered as distance 0, the best there is.
-                    raise BackendError(f"search of {table} returned no distance")
-                scored.append((float(distance), row))
-            return route, scored
-
-        route, scored = self._read(table, read)
+        route, scored = self._read(
+            table,
+            partial(
+                self._scored_hits,
+                table=table,
+                predicate=predicate,
+                vector=vector,
+                limit=limit,
+                offset=offset,
+            ),
+        )
         if route is vector_index.Route.INDEX:
             return vector_index.index_page(scored, limit=limit, offset=offset)
         return vector_page(scored, limit=limit, offset=offset)
 
-    def first_site_id(self, table: TableName) -> str | None:
-        def read(handle: Any) -> str | None:
-            rows = handle.search().select(["site_id"]).limit(1).to_list()
-            return str(rows[0]["site_id"]) if rows else None
+    @staticmethod
+    def _scored_hits(
+        handle: Any,
+        *,
+        table: TableName,
+        predicate: Predicate,
+        vector: list[float],
+        limit: int,
+        offset: int,
+    ) -> tuple[vector_index.Route, list[tuple[float, Row]]]:
+        # The ranges are chosen by the columns of the handle the rows come
+        # from: a table made before the dates drops their ranges.
+        where = compile_chunk_predicate(predicate, columns=handle.schema.names)
+        # The route is read from the handle the rows come from: a handle
+        # taken again after its files vanished decides it again.
+        route = vector_index.vector_route(handle, table)
+        # One more than the page, to say whether there is more. The rows are
+        # ordered here: lance orders by distance alone, and rows at the same
+        # distance must come in the same order every time.
+        wanted = vector_index.wanted_rows(route, limit=limit, offset=offset)
+        builder = (
+            handle.search(vector).distance_type(DISTANCE).where(where, prefilter=True)
+        )
+        rows: list[Row] = (
+            vector_index.apply_route(builder, route)
+            .select([*CHUNK_HIT_COLUMNS, "_distance"])
+            .limit(wanted)
+            .to_list()
+        )
+        scored = []
+        for row in rows:
+            distance = row.get("_distance")
+            if distance is None:
+                # Never answered as distance 0, the best there is.
+                raise BackendError(f"search of {table} returned no distance")
+            scored.append((float(distance), row))
+        return route, scored
 
-        return self._read(table, read)
+    def first_site_id(self, table: TableName) -> str | None:
+        return self._read(table, self._site_id_of_a_row)
+
+    @staticmethod
+    def _site_id_of_a_row(handle: Any) -> str | None:
+        rows = handle.search().select(["site_id"]).limit(1).to_list()
+        return str(rows[0]["site_id"]) if rows else None
 
     # -- vector cache ---------------------------------------------------------
 
@@ -1484,21 +1555,20 @@ class EmbeddedBackend:
         self, table: TableName, keys: Sequence[str]
     ) -> dict[str, list[float]]:
         wanted = sorted(set(require_cache_keys(keys)))
-
-        def read(handle: Any) -> dict[str, list[float]]:
-            found: dict[str, list[float]] = {}
-            for start in range(0, len(wanted), LOOKUP_SLICE):
-                part = wanted[start : start + LOOKUP_SLICE]
-                clause = (
-                    f"text_sha256 IN ({', '.join(quote_literal(key) for key in part)})"
-                )
-                for row in self._rows(handle, clause, ["text_sha256", "vector"]):
-                    found.setdefault(str(row["text_sha256"]), list(row["vector"]))
-            return found
-
         if not wanted:
             return {}
-        return self._read(table, read)
+        return self._read(table, partial(self._cached_vectors, wanted=wanted))
+
+    def _cached_vectors(
+        self, handle: Any, *, wanted: list[str]
+    ) -> dict[str, list[float]]:
+        found: dict[str, list[float]] = {}
+        for start in range(0, len(wanted), LOOKUP_SLICE):
+            part = wanted[start : start + LOOKUP_SLICE]
+            clause = f"text_sha256 IN ({', '.join(quote_literal(key) for key in part)})"
+            for row in self._rows(handle, clause, ["text_sha256", "vector"]):
+                found.setdefault(str(row["text_sha256"]), list(row["vector"]))
+        return found
 
     def add_cache_rows(
         self, table: TableName, rows: Sequence[tuple[str, Sequence[float]]]

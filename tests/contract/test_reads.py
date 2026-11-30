@@ -97,7 +97,8 @@ def test_index_segments_has_every_index_of_a_new_table(harness: Any) -> None:
     segments = harness.backend.index_segments(harness.table)
     # The names shown on the status page: LanceDB's, which the fake copies.
     assert set(segments) == {f"{spec.column}_idx" for spec in INDEX_PLAN}
-    assert all(count >= 1 for count in segments.values())
+    # Each index was made once: one segment each.
+    assert all(count == 1 for count in segments.values()), segments
 
 
 #: Never merges: the segments of each round stay.
