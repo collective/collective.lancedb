@@ -175,13 +175,19 @@ def upload_state(expected: dict[str, str], found: dict[str, Any] | None) -> str:
 # --- the built files ----------------------------------------------------------
 
 
+def dist_names(dist: Path) -> list[str]:
+    """The files of dist, without hidden ones: uv build writes a .gitignore
+    there, which upload-artifact and ls leave out too."""
+    return sorted(p.name for p in dist.iterdir() if not p.name.startswith("."))
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def record(dist: Path) -> dict[str, str]:
     """The names and hashes of the sdist and the wheel, the only files."""
-    names = sorted(p.name for p in dist.iterdir())
+    names = dist_names(dist)
     sdists = [n for n in names if n.endswith(".tar.gz")]
     wheels = [n for n in names if n.endswith(".whl")]
     if len(sdists) != 1 or len(wheels) != 1 or len(names) != 2:
@@ -196,7 +202,7 @@ def record(dist: Path) -> dict[str, str]:
 
 def verify_problems(dist: Path, expected: dict[str, str]) -> list[str]:
     """Problems unless dist holds exactly the expected files and hashes."""
-    names = sorted(p.name for p in dist.iterdir())
+    names = dist_names(dist)
     if names != sorted(expected):
         return [f"{dist} holds {names}, not {sorted(expected)}"]
     return [

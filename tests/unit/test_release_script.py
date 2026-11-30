@@ -252,6 +252,22 @@ def test_record_names_both_files_and_their_hashes(tmp_path: Path) -> None:
     }
 
 
+def test_record_and_verify_leave_out_the_gitignore_of_uv_build(tmp_path: Path) -> None:
+    # uv build writes dist/.gitignore; upload-artifact leaves hidden files
+    # out, and ls (the check of the jobs without a checkout) does not show
+    # them.
+    hashes = make_dist(
+        tmp_path / "dist", {SDIST: b"s", WHEEL: b"w", ".gitignore": b"*"}
+    )
+    assert release.record(tmp_path / "dist")["wheel"] == WHEEL
+    assert (
+        release.verify_problems(
+            tmp_path / "dist", {SDIST: hashes[SDIST], WHEEL: hashes[WHEEL]}
+        )
+        == []
+    )
+
+
 def test_record_refuses_another_set_of_files(tmp_path: Path) -> None:
     make_dist(tmp_path / "dist", {SDIST: b"s", WHEEL: b"w", "notes.md": b"n"})
     with pytest.raises(SystemExit):
