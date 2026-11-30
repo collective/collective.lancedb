@@ -10,12 +10,20 @@ Replace `<version>` with the version (for example `1.0.0b1`).
 ## 1. Content that must not be published
 
 Checked on the working tree, every commit to be pushed, and **the unpacked
-sdist and wheel that will be uploaded**. The numbers follow the release
-specification.
+sdist and wheel that will be uploaded**.
 
 - [ ] 1. Word list: `make check-forbidden WORDS=<list> ALLOW=<allow list>`
-      (tree and history), and `python3 scripts/check_forbidden.py --words
-      <list> <directory>` on the unpacked sdist and wheel. 0 matches.
+      (tree and history), and the commands below on each unpacked sdist and
+      wheel. The script checks the files git lists, so the unpacked
+      directory is made a git working tree first; `add -f` lists every
+      file, also those a personal ignore file would leave out. The allow
+      list names paths as they are in the unpacked directory. 0 matches.
+
+      ```
+      git -C <directory> init -q
+      git -C <directory> add -A -f
+      python3 scripts/check_forbidden.py --words <list> --allow <allow list> --root <directory>
+      ```
 - [ ] 2. Numbers: every number in the docs, the README, comments and tests is
       listed with its source (`docs/compat/`, `docs/bench/`, or a public
       URL). None without a source.
