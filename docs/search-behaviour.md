@@ -67,9 +67,9 @@ never does.
   folder of 500 documents took about 4 seconds for keyword search and
   about 13 seconds for vector search in our measurements (synthetic data,
   one machine; the worker's poll interval not included; see
-  [compat/edit-to-search.md](compat/edit-to-search.md)). A document whose text keeps failing stays out of the
-  search until **Retry failed jobs** writes it (see
-  [operations.md](operations.md)).
+  [compat/edit-to-search.md](compat/edit-to-search.md)). A document
+  whose text keeps failing stays out of the search until **Retry failed
+  jobs** writes it (see [operations.md](operations.md)).
 - **After moving or renaming**: the document is written again, with a
   new body version. Until the worker has written it, it may be found
   neither at its old path nor at its new one; it is never found at both.

@@ -41,7 +41,8 @@ sections of [operations.md](../operations.md) come from here.
   optimizations in
   `raw/writer-optimize-cost-lancedb-0.41.0+pylance-14.0.2.jsonl`
   (`policy`: `compact_above_1` is the worker's rule, `default_20` the
-  threshold of 20).
+  threshold of 20). `shape` is always `ours`: the tables and writes as
+  this package makes them.
 
 ## Result
 
@@ -54,7 +55,7 @@ Resident memory (MiB) after a number of jobs:
 | 64 + 64 MiB | glibc | 1,158 | 1,607 | 1,472 | 1,599 |
 | 64 + 64 MiB | jemalloc | 1,220 | 1,026 | 923 | 1,087 |
 
-- With the default session the memory kept growing (about 1.15 GiB over
+- With the default session the memory kept growing (about 1.13 GiB over
   800 jobs) and the optimization did not give it back. With the package's
   capacities it stayed near 1.5 GiB (glibc) or near 1 GiB (jemalloc).
 - The first step includes loading the tables and their indexes.

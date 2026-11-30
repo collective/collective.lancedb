@@ -16,7 +16,8 @@ sdist and wheel that will be uploaded**.
       (tree and history), and the commands below on each unpacked sdist and
       wheel. The script checks the files git lists, so the unpacked
       directory is made a git working tree first; `add -f` lists every
-      file, also those a personal ignore file would leave out. The allow
+      file, also those a personal ignore file would leave out. For the
+      sdist, `<directory>` is the directory inside the archive. The allow
       list names paths as they are in the unpacked directory. 0 matches.
 
       ```

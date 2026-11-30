@@ -30,8 +30,9 @@ the CPU differ. The probe is `probes/i_embedding_providers.py`.
 - Where the numbers come from: the differences between the GPU and the
   CPU were computed from the vectors that run saved
   (`raw/i-embedding-providers-differences.json`). For the providers, the
-  warnings and the passages per second, only the table written at the
-  time of the measurement remains; their raw output was not kept.
+  warnings and the passages per second, only the result table below, as
+  it was written down at the time, remains; their raw output was not
+  kept.
 
 ## Result
 
