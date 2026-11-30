@@ -261,3 +261,24 @@ def test_ci_called_from_a_tag_has_its_own_concurrency_group() -> None:
     group = re.search(r"^  group: (.+)$", CI, re.MULTILINE)
     assert group
     assert "github.ref_type == 'tag'" in group.group(1)
+
+
+def test_the_notes_written_by_release_notes_are_ignored_and_cleaned() -> None:
+    # Otherwise a local run of make release-notes would stop the next
+    # make dist ("the tree has changes").
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--quiet", "--no-index", "notes/notes.md"],
+        cwd=ROOT,
+        check=False,
+    )
+    assert ignored.returncode == 0
+    clean = re.search(r"^clean:.*\n\t@rm -rf (.*)$", MAKEFILE, re.MULTILINE)
+    assert clean
+    assert "notes" in clean.group(1).split()
+
+
+def test_the_smoke_job_names_have_no_trailing_space() -> None:
+    name = re.search(r"^    name: (Smoke .*)$", job("smoke"), re.MULTILINE)
+    assert name
+    # extras is empty for most combinations: no space may come before it.
+    assert " ${{ matrix.extras }}" not in name.group(1)

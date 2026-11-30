@@ -339,5 +339,5 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
-	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info dev/requirements.txt dev/constraints-mxdev.txt dev/requirements-mxdev.txt
+	@rm -rf .venv .series .smoke build dist notes .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info dev/requirements.txt dev/constraints-mxdev.txt dev/requirements-mxdev.txt
 	@find src -name '*.mo' -path '*/LC_MESSAGES/*' -delete

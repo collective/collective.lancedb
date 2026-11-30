@@ -140,7 +140,9 @@ agents run.
    (CI of Plone 6.1 and 6.0). The version is on PyPI as soon as the
    publish job succeeds, even while github-release still runs or has
    failed. Write down the run URL and the sha256 of both files. If a job
-   fails, see "When the release run fails" below.
+   fails, see "When the release run fails" below. Do not start CI by hand
+   on the version tag while the run goes on: it would share the run's
+   concurrency group and one of the two would be cancelled.
 6. After publishing: download the two files that
    `https://pypi.org/pypi/collective.lancedb/<version>/json` lists under
    `urls`, compare their sha256 with the run's summary, unpack them, and

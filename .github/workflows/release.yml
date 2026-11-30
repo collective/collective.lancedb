@@ -96,7 +96,7 @@ jobs:
   smoke:
     # The checklist's install check, on the files that are published.
     needs: [build]
-    name: Smoke Plone ${{ matrix.series }} / Python ${{ matrix.python }} ${{ matrix.extras }}
+    name: Smoke Plone ${{ matrix.series }} / Python ${{ matrix.python }}${{ matrix.extras && format(' [{0}]', matrix.extras) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
