@@ -132,8 +132,8 @@ NOT_OLDER = "target.generation <= source.generation"
 #: index details and 1 GiB of metadata in 0.41), which a writer that keeps
 #: writing one row at a time grows towards, and maintenance does not give
 #: back. In a run on synthetic tables (lancedb 0.41, 800 single writes) a
-#: writer grew from about 1.2 to 2.3 GiB with the defaults, and stayed near
-#: 1.5 GiB with these values over the same run.
+#: writer grew from about 1.1 to 2.3 GiB with the defaults, and stayed near
+#: 1.5 GiB with these values over the same run (docs/compat/writer-memory.md).
 INDEX_CACHE_BYTES = 64 * 2**20
 METADATA_CACHE_BYTES = 64 * 2**20
 

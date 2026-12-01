@@ -1,4 +1,4 @@
-# Shared backend spike (C1)
+# Shared backend spike
 
 Whether one LanceDB connection and its table handles can be shared by all
 threads of a Zope process, checked before the shared backend is built. The
@@ -39,7 +39,7 @@ only that handle.
 ## Results (2026-11-17)
 
 Main run: probe at commit `3ae8a90`. B4 (a') was run again on its own at
-`6babfb3`, after its criteria were approved (the main run started before
+`6babfb3`, after its pass criteria were fixed (the main run started before
 that and its B4 (a') counts as a trial only).
 
 | Item | Criterion | Result |

@@ -216,5 +216,62 @@ class MainTests(RepoTestCase):
         self.assertEqual(cf.main([*argv, "--allow", str(self.root / "no")]), 2)
 
 
+CHECKLIST = SCRIPT.parents[1] / ".github" / "release-checklist.md"
+
+
+def unpacked_commands() -> list[str]:
+    """The commands the release checklist gives for an unpacked sdist or
+    wheel: the first fenced block of its content checks."""
+    text = CHECKLIST.read_text(encoding="utf-8")
+    section = text.split("## 1.", 1)[1].split("\n## ", 1)[0]
+    block = section.split("```", 2)[1]
+    return [line.strip() for line in block.splitlines()[1:] if line.strip()]
+
+
+class ReleaseChecklistTests(unittest.TestCase):
+    def test_the_commands_for_unpacked_files_find_a_match(self) -> None:
+        """Followed as written, the checklist's commands check every file of
+        an unpacked archive, even with a global ignore file of the user."""
+        commands = unpacked_commands()
+        self.assertTrue(any("check_forbidden.py" in c for c in commands))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            unpacked = base / "unpacked"
+            (unpacked / "pkg").mkdir(parents=True)
+            (unpacked / "pkg" / "notes.txt").write_text(f"x {SAMPLE}\n")
+            (base / "words.txt").write_text(f"{SAMPLE}\n")
+            (base / "allow.txt").write_text("")
+            (base / "ignore").write_text("*.txt\n")
+            (base / "gitconfig").write_text(
+                f"[core]\n\texcludesFile = {base / 'ignore'}\n"
+                "[user]\n\tname = t\n\temail = t@example.org\n"
+            )
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=str(base / "gitconfig"))
+            values = {
+                "<directory>": str(unpacked),
+                "<list>": str(base / "words.txt"),
+                "<allow list>": str(base / "allow.txt"),
+            }
+            results = []
+            for command in commands:
+                for name, value in values.items():
+                    command = command.replace(name, value)
+                results.append(
+                    subprocess.run(
+                        command,
+                        shell=True,
+                        cwd=SCRIPT.parents[1],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                )
+        *setup, check = results
+        for result in setup:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertIn("pkg/notes.txt", check.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

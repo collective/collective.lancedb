@@ -43,15 +43,15 @@ The pair that passes both S1 and S2 is the **adopted pair**. Later checks
 | S1d n-gram index (3-grams), one substring | first | exact row set | pass (12 of 12). Latin text and 3-grams only | 2026-11-17 |
 | S1e label-list index used by `array_has_any` | first | `LabelList` and `ScalarIndexQuery` in the plan | pass | 2026-11-17 |
 | S1f maintenance steps through pylance: incremental index, merge of index segments, compaction | first | the steps can be called; no unindexed rows; the expected rows afterwards | pass. Two writes (1,000 and 500 rows) each followed by `optimize_indices(num_indices_to_merge=0)`: 3 segments per index, 0 unindexed rows. `optimize_indices(num_indices_to_merge=2, index_names=[...])` per index: 3 to 2 segments. `compact_files(defer_index_remap=False)`: 3 to 2 fragments, still 0 unindexed rows. ICU, n-gram and ACL searches return exactly the expected rows, copies included | 2026-11-17 |
-| S1g cleanup with a retention period | first | only the older versions are removed | pass (9 older removed, 2 recent kept, latest kept) | 2026-11-17 |
+| S1g cleanup with a retention period | first | only the older versions are removed | pass (16 older removed, 2 recent kept, the latest among them) | 2026-11-17 |
 | S2 lancedb and pylance on the same table | first | same version; lancedb sees the pylance steps | pass (41 of 41). The lancedb handle is moved to the latest version with `checkout_latest()`; the table is not reopened through a new connection | 2026-11-17 |
 | S3 concurrent upserts, new uid (record) | first | record | 50 of 50 runs leave two rows, with or without `checkout_latest()` before the write; no exception | 2026-11-17 |
 | S3 concurrent upserts, existing uid (record, added) | first | record | 0 of 50 runs leave a duplicate; both commits succeed. Which of the two writes remains was not recorded | 2026-11-17 |
 | S5 local fsync through a storage option | first | record | `local_fsync` is accepted but has no effect: no fsync or fdatasync call, through lancedb or pylance (the counting is checked with a control) | 2026-11-17 |
-| S6 Python 3.14 with Plone 6.2 | adopted | `make ci` passes, then S1 and S2 pass | pass: `make ci PLONE_SERIES=6.2 PYTHON_VERSION=3.14` with the pair installed (Python 3.14.10, 39 tests), then S1a to S1g and S2 on 3.14 (14.3 s). lancedb's classifiers stop at 3.13; its abi3 wheel works on 3.14 | 2026-11-17 |
-| S7 Plone 6.0, 6.1, 6.2 with the adopted pair installed | adopted | each combination resolves, installs and passes `make ci` (smoke tests included) | pass: 6.2.2 / Python 3.13.5, 6.1.5 / 3.12.16, 6.0.15 / 3.11.18, 39 tests each, with lancedb 0.41.0 and pylance 14.0.2 as dependencies of the package. Resolved versions: `raw/s7-*.json`. To be run again with the patches released on 2026-11-10 once they are 10 days old | 2026-11-17 |
+| S6 Python 3.14 with Plone 6.2 | adopted | `make ci` passes, then S1 and S2 pass | pass: `make ci PLONE_SERIES=6.2 PYTHON_VERSION=3.14` with the pair installed (Python 3.14.10, 39 tests; the test summaries of S6 and S7 are in `raw/s6-s7-test-counts-lancedb-0.41.0+pylance-14.0.2.json`), then S1a to S1g and S2 on 3.14 (14.3 s). lancedb's classifiers stop at 3.13; its abi3 wheel works on 3.14 | 2026-11-17 |
+| S7 Plone 6.0, 6.1, 6.2 with the adopted pair installed | adopted | each combination resolves, installs and passes `make ci` (smoke tests included) | pass: 6.2.2 / Python 3.13.5, 6.1.5 / 3.12.16, 6.0.15 / 3.11.18, 39 tests each, with lancedb 0.41.0 and pylance 14.0.2 as dependencies of the package. Resolved versions: `raw/s7-*.json`. Later Plone patch releases were not tried in this spike | 2026-11-17 |
 | S8 (1) `collective` namespace next to a pkg_resources-style add-on | - | wheel + wheel imports both; editable forms recorded | pass in all four environments: Plone 6.0.15 (setuptools 75.8.2), 6.1.5 (81.0.0), 6.2.2 (81.0.0), 6.2.2 with setuptools 84.2.1 (no pkg_resources). This package editable + the add-on as a wheel: both import. The add-on editable: this package cannot be imported, in every environment | 2026-11-17 |
-| S8 (2) the same with the Plone 6.2.3 constraints as they are | - | as S8 (1) | not run yet (after 2026-11-20) | |
+| S8 (2) the same with the Plone 6.2.3 constraints as they are | - | as S8 (1) | not run | |
 
 S1 and S2 passed with the first pair, so the first pair (lancedb 0.41.0 +
 pylance 14.0.2) is the adopted pair (recorded by the maintainers on
@@ -109,6 +109,7 @@ which failed because the pair was not listed yet. The pair is listed in
 ## Not checked
 
 - The second pair's S1, S2, S3 and S5.
+- S7 and S8 with later Plone patch releases (6.2.3 and later).
 - Network or shared file systems (planned as a separate probe).
 - Other spellings of the fsync option; only `local_fsync` was tried. Only
   the `fsync` and `fdatasync` calls were counted (not files opened with

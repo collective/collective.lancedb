@@ -557,11 +557,12 @@ measured sizes. lancedb's own defaults are far larger (in lancedb 0.41,
 6 GiB for index details and 1 GiB for metadata), and a writer that keeps
 writing one document at a time grows towards them: in one run on
 synthetic tables (6,000 documents, 800 single permission changes), the
-writer grew from about 1.2 GiB to 2.3 GiB with the defaults and did not
+writer grew from about 1.1 GiB to 2.3 GiB with the defaults and did not
 shrink after the optimization; with this package's capacities it stayed
 near 1.5 GiB over the same run. These are the resident sizes of that
 process in that run, not a promise for a site with other documents,
-models or searches.
+models or searches (the measurement:
+[compat/writer-memory.md](compat/writer-memory.md)).
 
 Under a memory limit (a container or a cgroup), the writer's usage as the
 limit counts it can climb near the limit: it includes file pages, among
@@ -582,14 +583,13 @@ from about 50 ms to about 250 ms as the documents table grew to about
 optimization. Every optimization the worker runs joins the small
 fragments written since the previous one; the large fragments stay as
 they are, and so do, for a while, the small ones earlier optimizations
-made: a table keeps a few of them (about eight at most in our
-measurements), not a growing number. It optimizes a site's
-documents table and, with vector search, its chunks table, after 150
-writes, after `collective.lancedb.optimize_rows` written rows, or after
-an hour (see "Maintenance actions"), also when nothing has been written
-since. Joining a few small fragments is cheap: in the same kind of
-measurement, an optimization took well under a tenth of a second on a
-table of 100,000 documents.
+made, so a table can keep some small fragments besides the large ones.
+It optimizes a site's documents table and, with vector search, its
+chunks table, after 150 writes, after `collective.lancedb.optimize_rows`
+written rows, or after an hour (see "Maintenance actions"), also when
+nothing has been written since. Joining a few small fragments is cheap:
+in the same kind of measurement, an optimization took well under a tenth
+of a second on a table of 100,000 documents.
 
 The status page shows the fragments of each table (`fragments`) and
 warns (`fragments_high`) when they are many more than an optimization

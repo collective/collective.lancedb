@@ -1,7 +1,7 @@
 # Timing gate of the index path
 
 Whether searches through the full-text index answer in time on a site of
-50,000 documents, checked before the next phase of the work starts. The
+50,000 documents, checked before the search features were built on it. The
 budget, the data, the queries and the pass lines were fixed before the run;
 the probe is `probes/g_timing_gate.py`, the queries are in
 `probes/data/timing_queries.json`. The raw result (package versions only,

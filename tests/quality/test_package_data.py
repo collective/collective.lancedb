@@ -11,8 +11,8 @@ from pathlib import PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: Items of the release specification: the content checks (1 to 7) and the
-#: other checks (1 to 12).
+#: Items of the release checklist: the content checks (1 to 7) and the
+#: other checks (1 to 13).
 SPEC_ITEMS = {"## 1.": list(range(1, 8)), "## 2.": list(range(1, 14))}
 
 

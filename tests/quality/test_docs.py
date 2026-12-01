@@ -229,3 +229,18 @@ def test_docs_index_puts_measurements_apart() -> None:
             if "://" in target or target.startswith("#"):
                 continue
             assert (target.startswith("compat/")) == (title == "Measurements"), target
+
+
+def measurement_pages() -> list[Path]:
+    return sorted((DOCS / "compat").glob("*.md"))
+
+
+@pytest.mark.parametrize("page", measurement_pages(), ids=lambda p: p.name)
+def test_raw_results_named_by_a_page_exist(page: Path) -> None:
+    """A raw result a measurement page names (`raw/<file>`, a glob allowed)
+    is in docs/compat/raw: the numbers of the page can be traced to it."""
+    named = re.findall(r"`(raw/[^`]*)`", page.read_text(encoding="utf-8"))
+    for pattern in named:
+        if pattern == "raw/":
+            continue
+        assert list((DOCS / "compat").glob(pattern)), pattern

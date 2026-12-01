@@ -167,8 +167,10 @@ vectors again**, starts from the first document; a restart does not.
 
 A document is split into chunks of sentences that fit the model's token
 limit; at most 256 chunks of a document are embedded. With the default
-model a chunk has at most 507 tokens, so the 256 chunks of a document hold
-at most about 130,000 tokens; how many characters that is depends on the
+model a chunk has at most 507 tokens (the 512 the model takes, less its
+special tokens and the `passage: ` prefix; the model tests check the
+number), so the 256 chunks of a document hold at most about 130,000
+tokens; how many characters that is depends on the
 language and the text. The rest of such a document is not embedded.
 
 ### Documents cut at the chunk limit

@@ -34,6 +34,14 @@ behaves with writes, maintenance and older handles. The probe is
   probe itself (see below). The other parts of the probe were run again
   on small tables only, to check that they run to the end; those numbers
   are not given here.
+- The raw output of the 2026-11-22 runs (one JSON object per step,
+  milliseconds unless the key says otherwise) is in
+  `raw/j-vector-index-*-lancedb-0.41.0+pylance-14.0.2.jsonl`: `speed`
+  (the speed table and the index sizes), `quality` (the share found, the
+  repeat, the older handle, the rows added after the index, maintenance
+  and compaction), `behaviour` (ties, the L2 index, one write during the
+  making), `list` (listing the indexes) and `write-race` (the ten runs of
+  writes while the index is made).
 
 ## Result
 

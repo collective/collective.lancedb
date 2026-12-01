@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import math
 import os
+import re
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +22,7 @@ from collective.lancedb.embedding.models import DEFAULT_MODEL
 from collective.lancedb.embedding.models import MODELS
 from collective.lancedb.embedding.provider import EmbeddingInputTooLong
 from collective.lancedb.embedding.provider import FastEmbedProvider
+from collective.lancedb.vector.chunker import MAX_CHUNKS_PER_DOCUMENT
 from collective.lancedb.vector.chunker import split
 
 pytestmark = [
@@ -105,6 +108,23 @@ def test_token_budget_matches_tokenizer(provider: FastEmbedProvider) -> None:
         provider.embed_passages([text])
     offsets = provider.offsets(SENTENCES[3])
     assert offsets and offsets[-1][1] == len(SENTENCES[3])
+
+
+def test_docs_name_the_token_budget(provider: FastEmbedProvider) -> None:
+    """The chunk size in tokens and the tokens of the largest document
+    embedded, as docs/vector.md gives them, are the tokenizer's budget."""
+    docs = Path(__file__).resolve().parents[2] / "docs" / "vector.md"
+    text = docs.read_text(encoding="utf-8")
+    found = re.search(r"a\s+chunk\s+has\s+at\s+most\s+(\d+)\s+tokens", text)
+    assert found is not None
+    assert int(found.group(1)) == provider.passage_budget()
+    limit = re.search(
+        r"at\s+most\s+(\d+)\s+chunks\s+of\s+a\s+document\s+are\s+embedded", text
+    )
+    assert limit is not None
+    assert int(limit.group(1)) == MAX_CHUNKS_PER_DOCUMENT
+    total = MAX_CHUNKS_PER_DOCUMENT * provider.passage_budget()
+    assert re.search(rf"hold\s+at\s+most\s+about\s+{round(total, -4):,}\s+tokens", text)
 
 
 def test_reference_vectors(provider: FastEmbedProvider) -> None:

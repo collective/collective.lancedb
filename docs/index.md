@@ -42,3 +42,5 @@ the add-on.
 | [compat/vector-cache.md](compat/vector-cache.md) | The vector cache table |
 | [compat/embedding-providers.md](compat/embedding-providers.md) | The model on the GPU and the CPU |
 | [compat/vector-index.md](compat/vector-index.md) | The approximate index of the vectors |
+| [compat/writer-memory.md](compat/writer-memory.md) | Memory and fragments of a writer |
+| [compat/edit-to-search.md](compat/edit-to-search.md) | From an edit to the search |

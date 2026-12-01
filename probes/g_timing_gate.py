@@ -1,4 +1,4 @@
-"""Probe G: the timing gate of the index path (spec 06a section 10).
+"""Probe G: the timing gate of the index path (docs/compat/timing-gate.md).
 
 Builds a Plone site with synthetic content (English and Japanese text,
 private documents, folders three deep), lets the worker build the full-text
