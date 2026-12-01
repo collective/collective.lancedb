@@ -21,7 +21,7 @@ and the vector modes answer `501` with the reason `vector_not_installed`.
 On Plone 6.2:
 
 1. On every host that runs Zope, install the extra:
-   `pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt`
+   `pip install "collective.lancedb[vector]==1.0.0b4" -c https://dist.plone.org/release/<plone version>/constraints.txt`
    (in the same environment as Zope).
 2. Set, for every Zope process, `FASTEMBED_CACHE_PATH` (a directory that
    stays, on a volume in a container) and
@@ -55,7 +55,7 @@ Use `[vector]` on Plone 6.2 only.
 ## Installing
 
 ```
-pip install "collective.lancedb[vector]==1.0.0b3" -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install "collective.lancedb[vector]==1.0.0b4" -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 The extra adds `fastembed` (`>=0.9.1,<0.10`), which brings `onnxruntime`,

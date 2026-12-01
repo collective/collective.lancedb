@@ -20,11 +20,11 @@ This is a beta release: name the version. With pip, install it with the
 constraints of your Plone version, as other add-ons:
 
 ```
-pip install collective.lancedb==1.0.0b3 -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install collective.lancedb==1.0.0b4 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 In a project that installs with mxdev (as made by cookieplone), add
-`collective.lancedb==1.0.0b3` to the dependencies of the backend package
+`collective.lancedb==1.0.0b4` to the dependencies of the backend package
 and install as usual. The add-on's ZCML is loaded by `z3c.autoinclude`:
 no `zcml` line is needed.
 
