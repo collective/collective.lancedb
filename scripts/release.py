@@ -134,8 +134,7 @@ def pypi_files(
     url = PYPI_JSON.format(version=version)
     try:
         with opener(url, timeout=TIMEOUT) as response:
-            found: dict[str, Any] = json.load(response)
-            return found
+            found = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
@@ -143,6 +142,10 @@ def pypi_files(
     except (OSError, ValueError) as error:
         # URLError and timeouts are OSErrors.
         raise SystemExit(f"PyPI could not be asked about {version}: {error}") from None
+    if not isinstance(found, dict):
+        # A 200 that is not an object (null, a list) is not "missing".
+        raise SystemExit(f"PyPI gave an answer of an unknown shape for {version}")
+    return found
 
 
 def pypi_problems(version: str, opener: Opener = urllib.request.urlopen) -> list[str]:
@@ -156,6 +159,26 @@ def pypi_problems(version: str, opener: Opener = urllib.request.urlopen) -> list
     return []
 
 
+def uploaded_files(found: dict[str, Any]) -> dict[str, str]:
+    """The names and sha256 of the files in PyPI's JSON of a version.
+
+    An answer without its list of files, or with an entry that lacks a name
+    or a sha256, stops: it is not read as "no files".
+    """
+    urls = found.get("urls")
+    if not isinstance(urls, list):
+        raise SystemExit("PyPI's answer has no list of files")
+    have = {}
+    for entry in urls:
+        name = entry.get("filename") if isinstance(entry, dict) else None
+        digests = entry.get("digests") if isinstance(entry, dict) else None
+        digest = digests.get("sha256") if isinstance(digests, dict) else None
+        if not isinstance(name, str) or not isinstance(digest, str):
+            raise SystemExit("PyPI's answer has a file without a name or a sha256")
+        have[name] = digest
+    return have
+
+
 def upload_state(expected: dict[str, str], found: dict[str, Any] | None) -> str:
     """What PyPI has of the expected files: none, partial, all or mismatch.
 
@@ -164,7 +187,7 @@ def upload_state(expected: dict[str, str], found: dict[str, Any] | None) -> str:
     """
     if found is None:
         return "none"
-    have = {f["filename"]: f["digests"]["sha256"] for f in found.get("urls", [])}
+    have = uploaded_files(found)
     if any(expected.get(name) != digest for name, digest in have.items()):
         return "mismatch"
     if not have:
@@ -192,6 +215,10 @@ def record(dist: Path) -> dict[str, str]:
     wheels = [n for n in names if n.endswith(".whl")]
     if len(sdists) != 1 or len(wheels) != 1 or len(names) != 2:
         raise SystemExit(f"{dist} must hold one sdist and one wheel, not {names}")
+    # The names go into outputs, make and the shell of later jobs.
+    plain = [n for n in names if re.fullmatch(r"[A-Za-z0-9._+-]+", n)]
+    if plain != names:
+        raise SystemExit(f"{dist} has a file name that is not plain: {names}")
     return {
         "sdist": sdists[0],
         "sdist_sha256": sha256(dist / sdists[0]),

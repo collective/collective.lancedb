@@ -219,22 +219,25 @@ PACKAGING_VERSION := 26.3
 RELEASE_RUN = $(UV) run --quiet --isolated --no-project --with packaging==$(PACKAGING_VERSION) python scripts/release.py
 
 .PHONY: release-guard
-release-guard: tools ## (CI) Stop unless TAG=<version> may be published
-	@test -n "$(TAG)" || { echo "TAG=<version> is required" >&2; exit 2; }
-	@$(RELEASE_RUN) guard "$(TAG)"
+# The values come from the environment and are read by the shell as "$$TAG":
+# never as $(TAG), which would make them part of the recipe's shell text,
+# and never on the make command line, where make expands them.
+release-guard: tools ## (CI) Stop unless the version in TAG (environment) may be published
+	@test -n "$${TAG:-}" || { echo "TAG=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) guard "$$TAG"
 
 .PHONY: release-notes
-release-notes: tools ## (CI) Write the CHANGES.md section of TAG=<version> to notes/notes.md
-	@test -n "$(TAG)" || { echo "TAG=<version> is required" >&2; exit 2; }
-	@$(RELEASE_RUN) notes "$(TAG)" --out notes
+release-notes: tools ## (CI) Write the CHANGES.md section of TAG (environment) to notes/notes.md
+	@test -n "$${TAG:-}" || { echo "TAG=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) notes "$$TAG" --out notes
 
 .PHONY: release-record
 release-record: tools ## (CI) Record the names and sha256 of the files in dist/
 	@$(RELEASE_RUN) record dist
 
 .PHONY: release-verify
-release-verify: tools ## (CI) Stop unless dist/ holds SDIST and WHEEL with SDIST_SHA256 and WHEEL_SHA256
-	@$(RELEASE_RUN) verify dist "$(SDIST)" "$(SDIST_SHA256)" "$(WHEEL)" "$(WHEEL_SHA256)"
+release-verify: tools ## (CI) Stop unless dist/ holds SDIST and WHEEL with SDIST_SHA256 and WHEEL_SHA256 (environment)
+	@$(RELEASE_RUN) verify dist "$${SDIST:-}" "$${SDIST_SHA256:-}" "$${WHEEL:-}" "$${WHEEL_SHA256:-}"
 
 .PHONY: smoke-wheel
 smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])

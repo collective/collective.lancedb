@@ -44,7 +44,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: make ci-setup
-      - run: make release-guard TAG="$TAG"
+      - run: make release-guard
 
   test:
     needs: [guard]
@@ -81,7 +81,7 @@ jobs:
       - id: record
         run: make release-record
       - id: notes
-        run: make release-notes TAG="$TAG"
+        run: make release-notes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist
@@ -129,7 +129,7 @@ jobs:
         with:
           name: dist
           path: dist/
-      - run: make release-verify SDIST="$SDIST" SDIST_SHA256="$SDIST_SHA256" WHEEL="$WHEEL" WHEEL_SHA256="$WHEEL_SHA256"
+      - run: make release-verify
       - run: make smoke-wheel WHEEL="dist/$WHEEL" EXTRAS="$EXTRAS"
 
   publish:
@@ -194,6 +194,10 @@ jobs:
           inputs: >-
             ./dist/*.tar.gz
             ./dist/*.whl
+          # Kept as the artifact signing-artifacts-github-release, apart
+          # from dist, so that a release that lacks files can be completed
+          # by hand (see the release checklist).
+          upload-signing-artifacts: true
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

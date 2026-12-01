@@ -171,8 +171,9 @@ from a new build: the next version starts from step 1.
   was not published).
 - publish failed: look at what PyPI has, with the names and sha256 of the
   run's summary:
-  `.tools/bin/uv run --no-project --with packaging python scripts/release.py pypi-state <version> <sdist> <sdist sha256> <wheel> <wheel sha256>`
-  prints `none`, `partial`, `all` or `mismatch`.
+  `.tools/bin/uv run --no-project --with packaging==26.3 python scripts/release.py pypi-state <version> <sdist> <sdist sha256> <wheel> <wheel sha256>`
+  prints `none`, `partial`, `all` or `mismatch`; an answer of PyPI that
+  it cannot read stops it, and is never taken as `none`.
   - `none`: re-run the failed jobs.
   - `partial` or `all`: stop; a maintainer decides. The publish action
     refuses a file that PyPI has already, so a re-run does not complete it.
@@ -184,9 +185,12 @@ from a new build: the next version starts from step 1.
     and go on with the next one. A different hash is never success.
 - github-release failed: the version is on PyPI already. Before the
   release exists, re-run the failed jobs. If the release exists but lacks
-  files, a maintainer adds them from the run's artifacts (`dist`, and the
-  signatures) with `gh release upload`; re-running `gh release create`
-  does not.
+  files, a maintainer adds them with `gh release upload` from the run's
+  artifacts: `dist` (the two files) and `signing-artifacts-github-release`
+  (the same two files with their `.sigstore.json` signatures, kept by the
+  signing step before the release is created). Check the two files against
+  the run's sha256 first. Re-running `gh release create` does not add
+  them.
 
 ### When a check after publishing finds something
 

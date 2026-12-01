@@ -339,3 +339,59 @@ def test_pypi_files_reads_404_as_missing_and_stops_on_other_errors() -> None:
     assert release.pypi_files("1.0.0b4", opener(http_error(404))) is None
     with pytest.raises(SystemExit):
         release.pypi_files("1.0.0b4", opener(http_error(503)))
+
+
+# --- 22-I2: a 200 is never read as "not on PyPI", an unknown shape stops ----
+
+
+@pytest.mark.parametrize("body", [b"null", b"[]", b'"x"', b"3"])
+def test_g4_stops_a_200_whose_body_is_not_an_object(body: bytes) -> None:
+    assert release.pypi_problems("1.0.0b4", opener(body)) != []
+    with pytest.raises(SystemExit):
+        release.pypi_files("1.0.0b4", opener(body))
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {},
+        {"info": {}},
+        {"urls": None},
+        {"urls": "x"},
+        {"urls": [{"filename": SDIST}]},
+        {"urls": [{"filename": SDIST, "digests": {}}]},
+        {"urls": [{"digests": {"sha256": "a" * 64}}]},
+        {"urls": ["x"]},
+    ],
+    ids=[
+        "no-urls",
+        "only-info",
+        "urls-null",
+        "urls-text",
+        "no-digests",
+        "no-sha256",
+        "no-filename",
+        "entry-text",
+    ],
+)
+def test_upload_state_stops_on_an_unknown_answer(found: dict[str, Any]) -> None:
+    # Not "none": that would let the publish job be run again.
+    with pytest.raises(SystemExit):
+        release.upload_state(EXPECTED, found)
+
+
+def test_upload_state_none_for_a_known_empty_list() -> None:
+    assert release.upload_state(EXPECTED, {"urls": []}) == "none"
+
+
+# --- 22-I1: file names that reach make or a shell are plain -----------------
+
+
+@pytest.mark.parametrize("name", ["a$(id).whl", "a`id`.tar.gz", 'a".whl', "a b.whl"])
+def test_record_refuses_a_file_name_that_is_not_plain(
+    tmp_path: Path, name: str
+) -> None:
+    other = WHEEL if name.endswith(".tar.gz") else SDIST
+    make_dist(tmp_path / "dist", {name: b"x", other: b"y"})
+    with pytest.raises(SystemExit):
+        release.record(tmp_path / "dist")

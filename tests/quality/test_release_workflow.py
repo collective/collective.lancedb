@@ -7,6 +7,7 @@ The workflow is read as text, the way test_ci_config.py reads ci.yml.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -282,3 +283,60 @@ def test_the_smoke_job_names_have_no_trailing_space() -> None:
     assert name
     # extras is empty for most combinations: no space may come before it.
     assert " ${{ matrix.extras }}" not in name.group(1)
+
+
+# --- 22-I1: the tag and the file names reach make as environment values ----
+
+RELEASE_TARGETS = ["release-guard", "release-notes", "release-verify"]
+VALUES = ("TAG", "SDIST", "SDIST_SHA256", "WHEEL", "WHEEL_SHA256")
+
+
+def recipe(target: str) -> str:
+    match = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", MAKEFILE, re.MULTILINE)
+    assert match, target
+    return match.group(1)
+
+
+@pytest.mark.parametrize("target", RELEASE_TARGETS)
+def test_release_targets_read_values_from_the_environment(target: str) -> None:
+    # $(TAG) would put the value into the shell text of the recipe, and a
+    # value given on the make command line is expanded by make itself.
+    body = recipe(target)
+    for name in VALUES:
+        assert f"$({name})" not in body, (target, name)
+    assert "$$" in body
+
+
+@pytest.mark.parametrize("target", RELEASE_TARGETS)
+def test_the_workflow_calls_release_targets_without_values(target: str) -> None:
+    calls = re.findall(rf"run: (make {target}.*)$", RELEASE, re.MULTILINE)
+    assert calls
+    for call in calls:
+        assert call == f"make {target}", call
+
+
+def test_a_tag_with_shell_and_make_syntax_stays_a_value(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    tag = f'1`touch {marker}`$(shell touch {marker})$$(touch {marker})"x'
+    shown = tmp_path / "argv"
+    show = f'python3 -c \'import sys; open("{shown}", "w").write(sys.argv[-1])\''
+    done = subprocess.run(
+        ["make", "--no-print-directory", "release-guard", f"RELEASE_RUN={show}"],
+        cwd=ROOT,
+        env={**os.environ, "TAG": tag},
+        check=False,
+        capture_output=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert not marker.exists()
+    assert shown.read_text() == tag
+
+
+# --- 22-I3: the signatures are kept for a manual recovery ------------------
+
+
+def test_the_signatures_are_kept_as_their_own_artifact() -> None:
+    [sign] = [s for s in steps(job("github-release")) if "sigstore/gh-action" in s]
+    assert re.search(r"^ {10}upload-signing-artifacts: true$", sign, re.MULTILINE)
+    checklist = (ROOT / ".github" / "release-checklist.md").read_text(encoding="utf-8")
+    assert "signing-artifacts-github-release" in checklist
