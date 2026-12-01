@@ -343,3 +343,17 @@ def test_the_signatures_are_kept_as_their_own_artifact() -> None:
     assert re.search(r"^ {10}upload-signing-artifacts: true$", sign, re.MULTILINE)
     checklist = (ROOT / ".github" / "release-checklist.md").read_text(encoding="utf-8")
     assert "signing-artifacts-github-release" in checklist
+
+
+# --- set-version: one step sets the version and the docs that name it ------
+
+
+def test_set_version_reads_the_version_from_the_environment() -> None:
+    body = recipe("set-version")
+    assert "$(VERSION)" not in body
+    assert "$$" in body
+
+
+def test_the_checklist_sets_the_version_with_make() -> None:
+    checklist = (ROOT / ".github" / "release-checklist.md").read_text(encoding="utf-8")
+    assert "VERSION=<version> make set-version" in checklist

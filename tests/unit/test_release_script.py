@@ -395,3 +395,95 @@ def test_record_refuses_a_file_name_that_is_not_plain(
     make_dist(tmp_path / "dist", {name: b"x", other: b"y"})
     with pytest.raises(SystemExit):
         release.record(tmp_path / "dist")
+
+
+# --- set-version: the version in pyproject.toml and the docs -----------------
+
+PYPROJECT = """[build-system]
+requires = ["setuptools>=77"]
+
+[project]
+name = "collective.lancedb"
+version = "1.0.0b3"
+description = "x"
+
+[tool.other]
+version = "9.9"
+"""
+
+README = """Install:
+
+    pip install collective.lancedb==1.0.0b3 -c constraints.txt
+
+The extra (`collective.lancedb[vector]==1.0.0b3`). Plone 6.2.2 and
+otherpackage==1.0.0b3 stay as they are.
+"""
+
+
+def test_set_project_version_changes_only_that_line() -> None:
+    changed = release.set_project_version(PYPROJECT, "1.0.0b4")
+    assert changed == PYPROJECT.replace('version = "1.0.0b3"', 'version = "1.0.0b4"')
+    assert 'version = "9.9"' in changed
+
+
+def test_set_project_version_without_a_project_version() -> None:
+    with pytest.raises(SystemExit):
+        release.set_project_version("[project]\nname = 'x'\n", "1.0.0b4")
+
+
+def test_repin_changes_the_package_pins_only() -> None:
+    changed = release.repin(README, "1.0.0b3", "1.0.0b4")
+    assert "collective.lancedb==1.0.0b4 -c" in changed
+    assert "`collective.lancedb[vector]==1.0.0b4`" in changed
+    assert "otherpackage==1.0.0b3" in changed
+    assert "1.0.0b3" not in changed.replace("otherpackage==1.0.0b3", "")
+
+
+def test_repin_does_not_take_a_longer_version() -> None:
+    text = "collective.lancedb==1.0.0b30\n"
+    assert release.repin(text, "1.0.0b3", "1.0.0b4") == text
+
+
+def make_tree(root: Path) -> None:
+    (root / "docs" / "compat").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(PYPROJECT)
+    (root / "README.md").write_text(README)
+    (root / "docs" / "install.md").write_text(
+        "pip install collective.lancedb==1.0.0b3\n"
+    )
+    (root / "docs" / "compat" / "old.md").write_text("collective.lancedb==1.0.0b3\n")
+    (root / "CHANGES.md").write_text("## 1.0.0b3 (2026-11-27)\n")
+
+
+@pytest.mark.parametrize(
+    ("version", "pinned"),
+    [("1.0.0b4", "1.0.0b4"), ("1.0.0", "1.0.0"), ("1.0.0b5.dev0", "1.0.0b5")],
+)
+def test_set_version_command(
+    tmp_path: Path, monkeypatch, version: str, pinned: str
+) -> None:
+    # A development version names the release it comes before, as the docs
+    # tests ask.
+    make_tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert release.main(["set-version", version]) == 0
+    assert f'version = "{version}"' in (tmp_path / "pyproject.toml").read_text()
+    assert f"collective.lancedb=={pinned} -c" in (tmp_path / "README.md").read_text()
+    install = (tmp_path / "docs" / "install.md").read_text()
+    assert install == f"pip install collective.lancedb=={pinned}\n"
+    # The measurement records and the changelog keep the versions they name.
+    assert (tmp_path / "docs" / "compat" / "old.md").read_text().endswith("==1.0.0b3\n")
+    assert (tmp_path / "CHANGES.md").read_text() == "## 1.0.0b3 (2026-11-27)\n"
+
+
+@pytest.mark.parametrize(
+    "version", ["", "1.x", "v1.0.0b4", "1.0.0-b4", "1.0.0b4+local"]
+)
+def test_set_version_refuses_a_version_that_is_not_for_pypi(
+    tmp_path: Path, monkeypatch, version: str
+) -> None:
+    make_tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        release.main(["set-version", version])
+    assert 'version = "1.0.0b3"' in (tmp_path / "pyproject.toml").read_text()

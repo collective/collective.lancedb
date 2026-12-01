@@ -18,9 +18,14 @@ need code.
     release.py pypi-state TAG SDIST SDIST_SHA256 WHEEL WHEEL_SHA256
         After a failed publish: print none, partial, all or mismatch for
         what PyPI already has of the two files (see the release checklist).
+    release.py set-version VERSION
+        Set VERSION in pyproject.toml, and the release it names (VERSION
+        without a .devN suffix) in the pins of collective.lancedb in the
+        README and the docs read by a site's people (not the measurement
+        records in docs/compat/, not CHANGES.md).
 
 Run through make (release-guard, release-notes, release-record,
-release-verify), with the packaging of dev/uv.lock. The functions take the
+release-verify, set-version), with the packaging of dev/uv.lock. The functions take the
 text, git and HTTP as arguments, so that the tests can call them.
 """
 
@@ -246,6 +251,67 @@ def append(variable: str, text: str) -> None:
             stream.write(text)
 
 
+# --- the version --------------------------------------------------------------
+
+_PROJECT_TABLE = re.compile(r"^\[project\][ \t]*$", re.MULTILINE)
+_NEXT_TABLE = re.compile(r"^\[", re.MULTILINE)
+_VERSION_LINE = re.compile(r'^(version[ \t]*=[ \t]*)"[^"\n]*"', re.MULTILINE)
+
+
+def set_project_version(text: str, version: str) -> str:
+    """pyproject.toml with version in [project]; nothing else changes."""
+    table = _PROJECT_TABLE.search(text)
+    if table is None:
+        raise SystemExit("pyproject.toml has no [project] table")
+    end = _NEXT_TABLE.search(text, table.end())
+    line = _VERSION_LINE.search(
+        text, table.end(), len(text) if end is None else end.start()
+    )
+    if line is None:
+        raise SystemExit("pyproject.toml has no version in [project]")
+    return f'{text[: line.start()]}{line.group(1)}"{version}"{text[line.end() :]}'
+
+
+def repin(text: str, old: str, new: str) -> str:
+    """The pins collective.lancedb==old (with or without an extra) as new."""
+    pin = re.compile(rf"(collective\.lancedb(?:\[\w+\])?==){re.escape(old)}(?![\w.])")
+    return pin.sub(rf"\g<1>{new}", text)
+
+
+def release_of(version: str) -> str:
+    """The release a version names: a development version the one it
+    comes before."""
+    return re.sub(r"\.dev\d+$", "", version)
+
+
+def pinned_pages(root: Path) -> list[Path]:
+    """The README and the docs a site's people read."""
+    docs = sorted(p for p in (root / "docs").rglob("*.md") if "compat" not in p.parts)
+    return [root / "README.md", *docs]
+
+
+def set_version(version: str, root: Path = Path(".")) -> int:
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        raise SystemExit(f"{version!r} is not a version") from None
+    if str(parsed) != version or parsed.local is not None:
+        raise SystemExit(
+            f"{version!r} is not a normalized version without a local part"
+        )
+    pyproject = root / "pyproject.toml"
+    text = pyproject.read_text(encoding="utf-8")
+    old = release_of(str(tomllib.loads(text)["project"]["version"]))
+    new = release_of(version)
+    pyproject.write_text(set_project_version(text, version), encoding="utf-8")
+    for page in pinned_pages(root):
+        page.write_text(
+            repin(page.read_text(encoding="utf-8"), old, new), encoding="utf-8"
+        )
+    print(f"version {version}; the README and the docs install {new}")
+    return 0
+
+
 # --- commands -----------------------------------------------------------------
 
 
@@ -311,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     notes_parser.add_argument("tag")
     notes_parser.add_argument("--out", type=Path, required=True)
     commands.add_parser("record").add_argument("dist", type=Path)
+    commands.add_parser("set-version").add_argument("version")
     for name, first in (("verify", "dist"), ("pypi-state", "tag")):
         command = commands.add_parser(name)
         command.add_argument(first)
@@ -323,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
         return notes(args.tag, args.out)
     if args.command == "record":
         return record_command(args.dist)
+    if args.command == "set-version":
+        return set_version(args.version)
     expected = {args.sdist: args.sdist_sha256, args.wheel: args.wheel_sha256}
     if args.command == "verify":
         problems = verify_problems(Path(args.dist), expected)

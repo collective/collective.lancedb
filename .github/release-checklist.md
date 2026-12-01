@@ -123,8 +123,10 @@ a tag, pushing a branch, re-running a job of the release run, approving the
 `pypi` environment, uploading to TestPyPI. No credentials are kept where
 agents run.
 
-1. On a branch `release/<version>`: set the version in `pyproject.toml`
-   and run `make lock` (`dev/uv.lock` records it), run
+1. On a branch `release/<version>`: run
+   `VERSION=<version> make set-version` (the version in `pyproject.toml`,
+   and the version that the README and the docs install) and `make lock`
+   (`dev/uv.lock` records it), run
    `towncrier build --yes --version <version>`, adjust README and docs,
    commit. towncrier runs from the development project, at the repository
    root (`make sync` afterwards takes the release tools out again):
@@ -152,7 +154,8 @@ agents run.
    with constraints, run `make smoke-wheel` on the downloaded wheel, and
    look at the PyPI page. These checks do not wait for github-release.
 7. The next development version goes in through its own branch and pull
-   request.
+   request (`VERSION=<next version>.dev0 make set-version`, then
+   `make lock`).
 
 Watch the repository's Actions and releases. A release run or an upload
 that no maintainer started is yanked at once (see below).

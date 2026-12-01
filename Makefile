@@ -239,6 +239,11 @@ release-record: tools ## (CI) Record the names and sha256 of the files in dist/
 release-verify: tools ## (CI) Stop unless dist/ holds SDIST and WHEEL with SDIST_SHA256 and WHEEL_SHA256 (environment)
 	@$(RELEASE_RUN) verify dist "$${SDIST:-}" "$${SDIST_SHA256:-}" "$${WHEEL:-}" "$${WHEEL_SHA256:-}"
 
+.PHONY: set-version
+set-version: tools ## Set VERSION (environment) in pyproject.toml and the README and docs that install it; then make lock
+	@test -n "$${VERSION:-}" || { echo "VERSION=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) set-version "$$VERSION"
+
 .PHONY: smoke-wheel
 smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])
 	@test -n "$(WHEEL)" || { echo "WHEEL=<file> is required" >&2; exit 2; }
