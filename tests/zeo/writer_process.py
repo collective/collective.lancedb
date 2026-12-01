@@ -6,7 +6,8 @@ the worker against a real LanceDB directory until SIGTERM.
 By default the worker ticks in its own thread, as in Zope; with ``main``
 the loop runs on the main thread, as in a script; ``slow-scan`` is the
 thread mode with a duplicate scan that takes three times the lease's
-lifetime (it logs when the scan starts and ends); ``stall`` is the thread
+lifetime (it logs when the scan starts and ends), after a binding of the
+store that outlasts the lease (see ``slow-bind``); ``stall`` is the thread
 mode with the worker's thread stopped once for twice the lease's lifetime
 after its first tick holding the lease, as a process starved of CPU would
 be (it logs when the stall starts and ends); ``slow-bind`` is the thread
@@ -236,6 +237,8 @@ def main() -> int:
     stall = StallOnce(2 * float(ttl), write) if mode == "stall" else None
     if mode == "slow-bind":
         slow_binding(float(ttl) / 2, write)
+    elif mode == "slow-scan":
+        slow_binding(1.2 * float(ttl), write)
     worker = IndexWorker(
         db,
         Sites(stall),
