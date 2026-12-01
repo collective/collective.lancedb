@@ -35,7 +35,7 @@ working through the index.
 ## Quick start
 
 ```
-pip install collective.lancedb==1.0.0b3 -c https://dist.plone.org/release/<plone version>/constraints.txt
+pip install collective.lancedb==1.0.0b4 -c https://dist.plone.org/release/<plone version>/constraints.txt
 ```
 
 1. Restart Zope and activate **collective.lancedb** in Site Setup, Add-ons.
@@ -51,7 +51,7 @@ and [docs/zeo.md](https://github.com/collective/collective.lancedb/blob/main/doc
 
 ## Trying vector and hybrid search
 
-On Plone 6.2, install the extra (`collective.lancedb[vector]==1.0.0b3`),
+On Plone 6.2, install the extra (`collective.lancedb[vector]==1.0.0b4`),
 download the model, turn on **Vector and hybrid search** in Site Setup,
 LanceDB search, and wait until every document is embedded. Keyword search keeps
 working meanwhile. By default only `@lancedb-search` uses the new
