@@ -9,7 +9,10 @@ thread mode with a duplicate scan that takes three times the lease's
 lifetime (it logs when the scan starts and ends); ``stall`` is the thread
 mode with the worker's thread stopped once for twice the lease's lifetime
 after its first tick holding the lease, as a process starved of CPU would
-be (it logs when the stall starts and ends). Every 0.1 s a reporter thread
+be (it logs when the stall starts and ends); ``slow-bind`` is the thread
+mode with the binding of the store waiting half the lease's lifetime
+between writing the marker and committing the record, as on a slow disk (it
+logs when the wait starts and ends). Every 0.1 s a reporter thread
 appends one JSON line: the time, whether the worker holds the lease, the
 lease it took last (when it took it and until when), and how many rows it
 wrote so far. The SIGTERM handler is the one the product installs.
@@ -196,6 +199,22 @@ def slow_commits() -> None:
     ClientStorage.tpc_finish = tpc_finish  # type: ignore[method-assign]
 
 
+def slow_binding(seconds: float, write: Any) -> None:
+    """Wait ``seconds`` after the marker is written, before the binding's
+    record is committed: a process killed then leaves the marker alone."""
+    from collective.lancedb import store
+
+    original = store.write_marker
+
+    def write_marker(directory: Path, store_id: str) -> None:
+        original(directory, store_id)
+        write({"event": "bind_wait_start"})
+        time.sleep(seconds)
+        write({"event": "bind_wait_end"})
+
+    store.write_marker = write_marker  # type: ignore[assignment]
+
+
 def main() -> int:
     address, directory, ttl, log = sys.argv[1:5]
     mode = sys.argv[5] if len(sys.argv) > 5 else "thread"
@@ -215,6 +234,8 @@ def main() -> int:
     settings = Settings(role=Role.WRITER, uri=Path(directory), client_home=Path("/"))
     margin = float(ttl) / 3
     stall = StallOnce(2 * float(ttl), write) if mode == "stall" else None
+    if mode == "slow-bind":
+        slow_binding(float(ttl) / 2, write)
     worker = IndexWorker(
         db,
         Sites(stall),
