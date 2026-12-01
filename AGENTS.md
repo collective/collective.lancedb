@@ -57,9 +57,9 @@ Python version of the combination.
 | 6.0 | 3.11 | Resolved afresh in `.series/<version>/`; test tools pinned in `series/pins-6.0.txt` |
 
 Only combinations that run in CI are claimed as supported (classifiers,
-README). Pushes and pull requests run Plone 6.2; Plone 6.1 and 6.0 run when
-CI is started by hand (Actions, CI, "Run workflow"). `make ci-container`
-runs all four. The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch
+README). Every CI run (pushes, pull requests, a run started by hand, the
+release run) runs all four; the Plone 6.1 and 6.0 jobs take much longer
+than the 6.2 ones. `make ci-container` runs all four. The combinations (`SUPPORTED_COMBINATIONS`), the Plone patch
 and the default Python of each series are named in the `Makefile`; a test
 checks that the CI jobs list the same combinations.
 
@@ -76,8 +76,8 @@ checks that the CI jobs list the same combinations.
   without `--project dev` resolves without the Plone constraints.
 - Locked versions change with `make lock` only. Dependabot updates the
   GitHub Actions, not the Python dependencies: most of them are pinned by
-  the Plone constraints. The 6.0 and 6.1 series have no lock; a CI run
-  started by hand resolves them afresh (compare resolved locks with
+  the Plone constraints. The 6.0 and 6.1 series have no lock; every CI
+  run resolves them afresh (compare resolved locks with
   `make series-diff`).
 - `lancedb` and `pylance` are upgraded together, by hand, from the list of
   verified pairs.
@@ -96,6 +96,15 @@ checks that the CI jobs list the same combinations.
 - The maintainer pushes and opens pull requests. Keep at most three stacked
   branches waiting for review.
 - Run `make check-forbidden` (it also checks the history) before each commit.
+- Releases: pushing a version tag runs `.github/workflows/release.yml`: it
+  checks the tag, runs the CI of all four combinations, builds once,
+  smoke-tests the files, publishes them to PyPI with Trusted Publishing and
+  creates the signed GitHub release. Until the `pypi` environment has a
+  required reviewer, pushing the tag publishes. Run every check that
+  `.github/release-checklist.md` puts before the tag, and the checks after
+  publishing on the uploaded files. Only the maintainer pushes version
+  tags; agents never push tags, approve the `pypi` environment or start or
+  re-run the release workflow.
 
 ## Language
 

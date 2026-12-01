@@ -84,8 +84,7 @@ with a few differences
 | 6.0 | 3.11 |
 
 Only these combinations are supported, on Linux. The tests run on all of
-them: Plone 6.2 on every push and pull request, Plone 6.1 and 6.0 when CI
-is started by hand. The package depends on a pair of lancedb and pylance
+them on every push and pull request. The package depends on a pair of lancedb and pylance
 versions checked together (see
 [docs/compat/version-spike.md](https://github.com/collective/collective.lancedb/blob/main/docs/compat/version-spike.md)).
 

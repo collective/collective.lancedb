@@ -21,7 +21,7 @@ PYTHON_6.1 := 3.12
 PYTHON_6.0 := 3.11
 LOCKED_SERIES := 6.2
 # Every combination that CI runs and that is claimed as supported, as
-# <series>/<python> (6.1 and 6.0 when CI is started by hand). The first
+# <series>/<python>; every CI run runs all of them. The first
 # Python of a series is its default above; Python 3.14 is supported with
 # Plone 6.2 only. A test checks that the CI jobs list exactly these.
 SUPPORTED_COMBINATIONS := 6.2/3.13 6.2/3.14 6.1/3.12 6.0/3.11
@@ -213,6 +213,37 @@ dist: tools ## Build the sdist and wheel of a clean checkout into dist/ and chec
 	@$(GETTEXT_RUN) scripts/check_dist.py dist/*.tar.gz dist/*.whl
 	@$(UV) tool run --quiet --from twine==$(TWINE_VERSION) twine check --strict dist/*
 
+# --- Release (the jobs of .github/workflows/release.yml) ---------------------
+# scripts/release.py with the packaging of dev/uv.lock.
+PACKAGING_VERSION := 26.3
+RELEASE_RUN = $(UV) run --quiet --isolated --no-project --with packaging==$(PACKAGING_VERSION) python scripts/release.py
+
+.PHONY: release-guard
+# The values come from the environment and are read by the shell as "$$TAG":
+# never as $(TAG), which would make them part of the recipe's shell text,
+# and never on the make command line, where make expands them.
+release-guard: tools ## (CI) Stop unless the version in TAG (environment) may be published
+	@test -n "$${TAG:-}" || { echo "TAG=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) guard "$$TAG"
+
+.PHONY: release-notes
+release-notes: tools ## (CI) Write the CHANGES.md section of TAG (environment) to notes/notes.md
+	@test -n "$${TAG:-}" || { echo "TAG=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) notes "$$TAG" --out notes
+
+.PHONY: release-record
+release-record: tools ## (CI) Record the names and sha256 of the files in dist/
+	@$(RELEASE_RUN) record dist
+
+.PHONY: release-verify
+release-verify: tools ## (CI) Stop unless dist/ holds SDIST and WHEEL with SDIST_SHA256 and WHEEL_SHA256 (environment)
+	@$(RELEASE_RUN) verify dist "$${SDIST:-}" "$${SDIST_SHA256:-}" "$${WHEEL:-}" "$${WHEEL_SHA256:-}"
+
+.PHONY: set-version
+set-version: tools ## Set VERSION (environment) in pyproject.toml and the README and docs that install it; then make lock
+	@test -n "$${VERSION:-}" || { echo "VERSION=<version> is required in the environment" >&2; exit 2; }
+	@$(RELEASE_RUN) set-version "$$VERSION"
+
 .PHONY: smoke-wheel
 smoke-wheel: tools ## Install WHEEL=<file> into an empty venv and run a site on it ([EXTRAS=vector])
 	@test -n "$(WHEEL)" || { echo "WHEEL=<file> is required" >&2; exit 2; }
@@ -316,5 +347,5 @@ probe-container: ## Run a version probe in the CI image (PROBE=s4 PAIR=0.41); re
 
 .PHONY: clean
 clean: ## Remove environments, build output and caches
-	@rm -rf .venv .series .smoke build dist .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info dev/requirements.txt dev/constraints-mxdev.txt dev/requirements-mxdev.txt
+	@rm -rf .venv .series .smoke build dist notes .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov src/*.egg-info dev/requirements.txt dev/constraints-mxdev.txt dev/requirements-mxdev.txt
 	@find src -name '*.mo' -path '*/LC_MESSAGES/*' -delete

@@ -63,3 +63,6 @@ requirements.txt
 .mxdev_cache/
 constraints.txt
 *.mo
+
+# make release-notes (the notes of a GitHub release)
+notes/

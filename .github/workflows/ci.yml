@@ -1,10 +1,10 @@
 name: CI
 
-# Every step calls a Makefile target; nothing else is run from here. Pushes
-# and pull requests run Plone 6.2 only. Plone 6.1 and 6.0 run when the
-# workflow is started by hand (Actions, CI, "Run workflow"), with the 6.2
-# jobs. `make ci-container` runs all four combinations locally: green there
-# means the same checks pass here.
+# Every step calls a Makefile target; nothing else is run from here. Every
+# run (a push, a pull request, a run started by hand, the release's call)
+# runs all four combinations: Plone 6.2 in the first job, 6.1 and 6.0 in the
+# second. `make ci-container` runs the same four locally: green there means
+# the same checks pass here.
 
 on:
   # Branches are pushed without a pull request, so CI runs on every push.
@@ -12,15 +12,19 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+  # The release workflow runs these checks on the tagged commit.
+  workflow_call:
 
 permissions:
   contents: read
 
 # One run per commit: a push and its pull request share the group and the
 # older run is cancelled. The group covers the whole run, so the jobs of one
-# run never cancel each other.
+# run never cancel each other. The run of a release (called from a tag push)
+# has a group of its own: it must not cancel, or be cancelled by, main's run
+# of the same commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.head.sha || github.sha }}
+  group: ci-${{ github.ref_type == 'tag' && 'release-' || '' }}${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -76,10 +80,9 @@ jobs:
           if-no-files-found: error
 
   older-series:
-    # Started by hand only: before a release, and to see whether the series
-    # without a lock file still resolve (they can turn red without a code
-    # change).
-    if: github.event_name == 'workflow_dispatch'
+    # The series without a lock file are resolved afresh in every run, so
+    # they can turn red without a code change; start a run by hand to see
+    # whether they still resolve.
     name: Plone ${{ matrix.series }} / Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     # Plone 6.0 and 6.1 run the tests about four times slower (their
