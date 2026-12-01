@@ -51,8 +51,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
-    with:
-      all-series: true
 
   build:
     needs: [test]

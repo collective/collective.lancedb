@@ -106,10 +106,11 @@ def test_each_job_has_the_least_permissions(
     assert permissions(job(name)) == expected
 
 
-def test_the_test_job_is_the_ci_workflow_with_every_series() -> None:
+def test_the_test_job_is_the_ci_workflow_as_it_is() -> None:
+    # ci.yml runs every series on every event: the call passes nothing.
     block = job("test")
     assert re.search(r"^    uses: \./\.github/workflows/ci\.yml$", block, re.MULTILINE)
-    assert re.search(r"^      all-series: true$", block, re.MULTILINE)
+    assert not re.search(r"^    with:", block, re.MULTILINE)
 
 
 def test_publish_runs_in_the_pypi_environment_without_a_checkout() -> None:
@@ -239,21 +240,23 @@ def test_the_check_stops_other_files(
 # --- ci.yml as the release's test job ----------------------------------------
 
 
-def test_ci_can_be_called_with_every_series() -> None:
-    assert re.search(
-        r"^  workflow_call:\n    inputs:\n      all-series:\n"
-        r"(?:        .*\n)*?        type: boolean\n"
-        r"(?:        .*\n)*?        default: false\n",
-        CI,
-        re.MULTILINE,
-    )
-    older = re.search(r"^  older-series:\n(.*?)(?=^  \S|\Z)", CI, re.M | re.S)
-    assert older
-    assert re.search(
-        r"^    if: github\.event_name == 'workflow_dispatch' \|\| inputs\.all-series$",
-        older.group(1),
-        re.MULTILINE,
-    )
+def ci_jobs() -> dict[str, str]:
+    body = CI.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)[1:]
+    return dict(zip(parts[::2], parts[1::2], strict=True))
+
+
+def test_ci_runs_every_series_on_every_event() -> None:
+    """Pushes, pull requests, a run started by hand and the release's call
+    all run the four combinations: no job is limited to some events."""
+    jobs = ci_jobs()
+    assert set(jobs) == {"ci", "older-series"}
+    for name, block in jobs.items():
+        assert not re.search(r"^    if:", block, re.MULTILINE), name
+    assert "inputs." not in CI
+    events = CI.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+    assert re.search(r"^  workflow_call:$", events, re.MULTILINE)
+    assert not re.search(r"^    inputs:", events, re.MULTILINE)
 
 
 def test_ci_called_from_a_tag_has_its_own_concurrency_group() -> None:
