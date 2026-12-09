@@ -43,4 +43,5 @@ the add-on.
 | [compat/embedding-providers.md](compat/embedding-providers.md) | The model on the GPU and the CPU |
 | [compat/vector-index.md](compat/vector-index.md) | The approximate index of the vectors |
 | [compat/writer-memory.md](compat/writer-memory.md) | Memory and fragments of a writer |
+| [compat/search-cache.md](compat/search-cache.md) | Search times and the capacities of the caches |
 | [compat/edit-to-search.md](compat/edit-to-search.md) | From an edit to the search |
