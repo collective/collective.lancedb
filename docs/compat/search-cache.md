@@ -142,9 +142,8 @@ Memory of the process (MiB, median of the three runs):
   with the same warm phase).
 - Which of the two caches holds what: the session reports one size for
   both.
-- The writer's memory with 256 MiB for index details (see
-  [writer-memory.md](writer-memory.md), measured with 64+64 and the
-  defaults only).
+- The writer's memory with 256 MiB for index details: measured apart, in
+  [writer-cache.md](writer-cache.md).
 - Real text and the real model, the catalog's searches, searches from
   several threads at once, searches while a writer writes, jemalloc, a
   cold disk, other machines.
