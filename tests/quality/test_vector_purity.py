@@ -60,7 +60,7 @@ def test_pure_modules_import_no_framework(name: str) -> None:
 #: Modules of this package that import Zope themselves: a pure module that
 #: imported one would import Zope through it, which the check of the first
 #: name above cannot see.
-NOT_PURE = ("collective.lancedb.interfaces",)
+NOT_PURE = ("collective.lancedb.interfaces", "collective.lancedb.search.rerank")
 
 
 def imported_names(path: Path) -> set[str]:

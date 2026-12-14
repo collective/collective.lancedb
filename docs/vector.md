@@ -515,8 +515,9 @@ Import these names from `collective.lancedb.interfaces` only. Until the
   reaches the hook in Plone's form, not as typed). It is not the text
   that was embedded (the vector side leaves out quotes and operators).
   `candidates` are every fused result, in the fused order, before the
-  ranking is cut to the 101 a page may reach: up to 202 documents, so the
-  hook may raise one from below. Each has `uid`, `brain` (the catalog
+  ranking is cut to 101 (the 100 results a page may reach, and one more
+  to tell whether there is a next page): up to 202 documents, so the hook
+  may raise one from below. Each has `uid`, `brain` (the catalog
   brain), `fused_rank` (from 1) and `keyword_rank` and `vector_rank` (from
   1, or `None` when that side did not find it). They are the documents
   the user may find, after the final permission check; the hook cannot

@@ -79,21 +79,22 @@ def _run(site: Any, text: str, fused: Sequence[FusedHit[Any]]) -> RerankAnswer:
     request = getRequest()
     if request is None:
         return RerankAnswer(NOT_REGISTERED)
-    candidates = tuple(
-        RerankCandidate(
-            uid=item.hit.uid,
-            brain=item.hit.brain,
-            fused_rank=rank,
-            keyword_rank=item.keyword_rank,
-            vector_rank=item.vector_rank,
-        )
-        for rank, item in enumerate(fused, start=1)
-    )
     try:
         # The factory runs here: its errors are the hook's.
         hook = queryMultiAdapter((site, request), IHybridReranker)
         if hook is None:
             return RerankAnswer(NOT_REGISTERED)
+        # Made only for a hook: a site without one has no work here.
+        candidates = tuple(
+            RerankCandidate(
+                uid=item.hit.uid,
+                brain=item.hit.brain,
+                fused_rank=rank,
+                keyword_rank=item.keyword_rank,
+                vector_rank=item.vector_rank,
+            )
+            for rank, item in enumerate(fused, start=1)
+        )
         answer = hook.rerank(RerankQuery(text), candidates)
         order = checked_order(answer, {candidate.uid for candidate in candidates})
     except ConflictError:

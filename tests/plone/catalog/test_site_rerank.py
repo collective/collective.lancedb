@@ -262,6 +262,21 @@ def test_the_mark_is_down_after_a_failure(
     assert len(hook.calls) == 1
 
 
+def test_a_search_within_the_hook_stops_an_explanation(
+    world: World, hook: type[Hook]
+) -> None:
+    # One call explains one search: the hook's own search would be a
+    # second answer of the index, so the explanation stops as before.
+    def answer(world: World, candidates: Any) -> Any:
+        world.search()
+        return []
+
+    hook.answer = staticmethod(answer)
+    with pytest.raises(RuntimeError, match="answered twice"):
+        explain_site_search(world.portal, {"SearchableText": MARKED})
+    assert not runner.running()
+
+
 # -- 18: explain -------------------------------------------------------------------
 
 
