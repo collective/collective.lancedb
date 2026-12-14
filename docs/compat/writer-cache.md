@@ -87,6 +87,9 @@ Means of the two runs, and the difference:
   (412 and 401 MiB); it did in both runs of `64+64` with glibc as well
   (328 and 373 MiB). With jemalloc it was 103 to 133 MiB in every run.
   By the rule fixed before the run, the decision is to keep 64 MiB.
+  That rule took the growth of each run by itself, not its difference
+  from `64+64`, which grew as much; the package raised the capacity to
+  256 MiB anyway, on the reading below.
 - The growth from 400 to 800 jobs comes with the fragments of the
   documents table (about 400 at 400 jobs, about 770 at 800), not with the
   session, which grew by 3.6 to 4.8 MB in that time in every run. The

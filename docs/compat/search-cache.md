@@ -1,8 +1,8 @@
 # Search times and the capacities of the caches
 
-Whether the capacities this package gives its LanceDB connection (64 MiB
-for index details, 64 MiB for metadata; see the "Memory" section of
-[operations.md](../operations.md)) make searches slower than larger
+Whether the capacities this package gave its LanceDB connection up to
+1.0.0b4 (64 MiB for index details, 64 MiB for metadata; see the "Memory"
+section of [operations.md](../operations.md)) make searches slower than larger
 capacities, and what they change in the memory of a process that searches.
 
 ## What was measured
@@ -28,7 +28,7 @@ capacities, and what they change in the memory of a process that searches.
   embedding nor a catalog search.
 - Three conditions, everything else equal:
   - `64+64`: 64 MiB for index details and 64 MiB for metadata (the
-    package's capacities);
+    package's capacities at the time);
   - `256+64`: 256 MiB for index details, 64 MiB for metadata;
   - `default`: no capacity passed (lancedb's defaults).
 - Each run is one process for one condition. Three runs per condition, in
@@ -123,7 +123,9 @@ Memory of the process (MiB, median of the three runs):
   is 8% (7.6 ms) slower at p95: more than 2 ms and the spread, less than
   10%. Keyword search and the searches after a reopen show no difference.
 - `256+64` is slower in no mode and phase. The decision of the criteria
-  is to raise the index capacity.
+  is to raise the index capacity. After this measurement and the
+  writer's ([writer-cache.md](writer-cache.md)), the package gives
+  256 MiB for index details.
 - The smaller capacity did not make the process smaller: after the warm
   phase, its anonymous memory was 75 MiB larger than with the larger
   capacities, in each of the three runs (467 to 505 MiB against 382 to

@@ -19,7 +19,7 @@ sections of [operations.md](../operations.md) come from here.
   table. The chunks table was optimized once on the way.
 - Four runs: lancedb's default session (no cache limits) or a session
   with 64 MiB of index details and 64 MiB of metadata (the capacities the
-  package uses), each with glibc's allocator and with jemalloc preloaded.
+  package used at the time), each with glibc's allocator and with jemalloc preloaded.
 - The cost of one optimization of a 100,000-row documents table (one
   large fragment) after 3, 10 and 30 small fragments were added by single
   writes: with the worker's rule (compact when there is more than one

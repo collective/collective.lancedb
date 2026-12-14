@@ -1,13 +1,13 @@
 """Probe K: search times and memory with three capacities of the
 connection's caches.
 
-The package gives its LanceDB connection 64 MiB for index details and
-64 MiB for metadata (``INDEX_CACHE_BYTES``, ``METADATA_CACHE_BYTES`` in
-``backend/embedded.py``). This probe asks whether these capacities make
-searches slower than larger ones, on a synthetic site of 100,000
-documents. Three conditions, everything else equal:
+When this probe was written, the package gave its LanceDB connection
+64 MiB for index details and 64 MiB for metadata (``INDEX_CACHE_BYTES``,
+``METADATA_CACHE_BYTES`` in ``backend/embedded.py``). This probe asks
+whether these capacities make searches slower than larger ones, on a
+synthetic site of 100,000 documents. Three conditions, everything else equal:
 
-- ``64+64``: the package's capacities;
+- ``64+64``: the package's capacities at the time;
 - ``256+64``: 256 MiB for index details, 64 MiB for metadata;
 - ``default``: lancedb's own defaults (no capacity passed).
 
