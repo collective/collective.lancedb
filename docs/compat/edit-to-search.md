@@ -24,9 +24,11 @@ text" in [search-behaviour.md](../search-behaviour.md) come from here.
     change, and the document must stay found.
 - Vector search, with the real model (`intfloat/multilingual-e5-small`,
   on the CPU, 8 threads): a document counts as found when all its chunks
-  carry its current body version. 500 documents of about 416 characters
-  in a folder; the first embedding of them was timed too. (a) one edit of
-  the text, ten times; (c) the folder renamed, once.
+  carry its current body version. 500 documents in a folder, each with
+  a synthetic body of about 416 characters: a condition of the input,
+  chosen before the run, which the raw output below does not record. The
+  first embedding of them was timed too. (a) one edit of the text, ten
+  times; (c) the folder renamed, once.
 
 ## Environment
 

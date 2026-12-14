@@ -138,8 +138,10 @@ agents run.
    the merge changed nothing it looked at). The checklist is reviewed.
 4. A maintainer tags that commit `<version>` and pushes the tag. **This
    publishes**: no one approves the run.
-5. Follow the release run (Actions, Release). It takes about two hours
-   (CI of Plone 6.1 and 6.0). The version is on PyPI as soon as the
+5. Follow the release run (Actions, Release). The run of 1.0.0b4 took
+   about 23 minutes from the tag to the GitHub release (run
+   46664226686); the time depends on the run and on the queue of
+   GitHub's runners. The version is on PyPI as soon as the
    publish job succeeds, even while github-release still runs or has
    failed. Write down the run URL and the sha256 of both files. If a job
    fails, see "When the release run fails" below. Do not start CI by hand
