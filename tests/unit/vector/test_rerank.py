@@ -313,10 +313,13 @@ def test_the_hook_gets_the_text_and_the_fused_candidates(
     answer = run('"open source" OR plone')
     ((query, candidates),) = recording.calls
     assert query == RerankQuery('"open source" OR plone')
-    assert candidates == (
-        RerankCandidate("a", "brain-a", 1, 1, 2),
-        RerankCandidate("c", "brain-c", 2, None, 1),
-        RerankCandidate("b", "brain-b", 3, 2, None),
+    assert candidates == tuple(
+        RerankCandidate(uid, f"brain-{uid}", rank, item.score, keyword, vector)
+        for uid, rank, item, keyword, vector in (
+            ("a", 1, FUSED[0], 1, 2),
+            ("c", 2, FUSED[1], None, 1),
+            ("b", 3, FUSED[2], 2, None),
+        )
     )
     assert answer == RerankAnswer(APPLIED, ("b", "c", "a"))
     assert rerank_counts() == (1, {})
@@ -474,3 +477,25 @@ def test_disabled_does_not_look_up(recording: type[Recording]) -> None:
     assert run(enabled=False) == RerankAnswer(DISABLED)
     assert recording.calls == []
     assert rerank_counts() == (0, {})
+
+
+# -- 24: the fused score ------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("request_", "counts")
+@pytest.mark.parametrize("cut", [True, False])
+def test_each_candidate_carries_the_fused_score_of_the_ranking(
+    recording: type[Recording], cut: bool
+) -> None:
+    # The hook reverses the order: the scores stay those of the fusion.
+    ranking = rank_hybrid(
+        KEYWORD, VECTOR, cut=cut, rerank=runner.reranker_for(SITE, "words")
+    )
+    ((_, candidates),) = recording.calls
+    assert ranking.rerank == APPLIED
+    kept = [c for c in candidates if c.uid in ranking.scores]
+    assert len(kept) == len(ranking.hits)
+    for candidate in kept:
+        assert type(candidate.fused_score) is float
+        # Bit for bit, not only equal.
+        assert candidate.fused_score.hex() == ranking.scores[candidate.uid].hex()

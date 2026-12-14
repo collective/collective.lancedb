@@ -294,6 +294,16 @@ def test_explain_tells_the_hook_and_the_fused_ranks(
     assert scores == sorted(scores)
 
 
+def test_the_hook_is_given_the_fused_scores_of_explain(
+    world: World, hook: type[Hook]
+) -> None:
+    result = explain_site_search(world.portal, {"SearchableText": MARKED})
+    ((_, candidates),) = hook.calls
+    explained = {item.uid: item.fused_score for item in result.items}
+    assert {c.uid: c.fused_score for c in candidates} == explained
+    assert all(type(score) is float for score in explained.values())
+
+
 def test_explain_without_the_hook(world: World, hook: type[Hook]) -> None:
     result = explain_site_search(world.portal, {"SearchableText": MARKED}, rerank=False)
     assert result.rerank == "disabled"

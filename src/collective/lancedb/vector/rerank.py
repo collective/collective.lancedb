@@ -55,6 +55,11 @@ class RerankCandidate:
     brain: Any
     #: Its place in the fused ranking, from 1.
     fused_rank: int
+    #: Its score in the fused ranking, before the hook: the ``fused_score``
+    #: that explain shows. A hook that weighs the fusion against its own
+    #: scores needs the value, as ranks alone lose how far apart two hits
+    #: were (one found by both sides, one by a single side).
+    fused_score: float
     #: Its place on each side, from 1; None when that side did not find it.
     keyword_rank: int | None
     vector_rank: int | None

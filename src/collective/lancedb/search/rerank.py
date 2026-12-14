@@ -90,6 +90,7 @@ def _run(site: Any, text: str, fused: Sequence[FusedHit[Any]]) -> RerankAnswer:
                 uid=item.hit.uid,
                 brain=item.hit.brain,
                 fused_rank=rank,
+                fused_score=item.score,
                 keyword_rank=item.keyword_rank,
                 vector_rank=item.vector_rank,
             )

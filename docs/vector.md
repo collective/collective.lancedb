@@ -518,11 +518,14 @@ Import these names from `collective.lancedb.interfaces` only. Until the
   ranking is cut to 101 (the 100 results a page may reach, and one more
   to tell whether there is a next page): up to 202 documents, so the hook
   may raise one from below. Each has `uid`, `brain` (the catalog
-  brain), `fused_rank` (from 1) and `keyword_rank` and `vector_rank` (from
-  1, or `None` when that side did not find it). They are the documents
-  the user may find, after the final permission check; the hook cannot
-  add others. No text of the documents is given: read the brain's
-  metadata, or the object as the user.
+  brain), `fused_rank` (from 1), `fused_score` (the fusion's score, the
+  same value explain shows: a hook that combines its own scores with the
+  fusion's can tell a result both sides found from one found by a single
+  side, which the ranks alone do not show) and `keyword_rank` and
+  `vector_rank` (from 1, or `None` when that side did not find it). They
+  are the documents the user may find, after the final permission check;
+  the hook cannot add others. No text of the documents is given: read the
+  brain's metadata, or the object as the user.
 - **What it answers:** an iterable of uids (a list, a tuple, a
   generator; not a string). The candidates it leaves out follow in the
   fused order, so an empty answer keeps the fused order. It reorders and
