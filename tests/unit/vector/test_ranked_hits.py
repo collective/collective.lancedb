@@ -126,6 +126,13 @@ class World:
     def rank(self, mode: str, node: Any, **filters: Any) -> RankedHits:
         """A hybrid search for the query ``node``; a vector search for the
         sentence ``node`` (a query's words, when a query is given)."""
+        return self.rank_with(mode, node, filters=filters)
+
+    def rank_with(
+        self, mode: str, node: Any, *, filters: Any = None, **options: Any
+    ) -> RankedHits:
+        """``rank`` with the options of ``rank_candidates`` (``cut``,
+        ``rerank``)."""
         text = None
         if mode == "vector":
             text = node if isinstance(node, str) else vector_text(node)
@@ -140,9 +147,10 @@ class World:
             tokens=TOKENS,
             mode=mode,
             node=node,
-            filters=filters,
+            filters=filters or {},
             provider=self.model,
             text=text,
+            **options,
         )
 
 

@@ -19,6 +19,7 @@ PURE = [
     "vector/cache.py",
     "vector/chunker.py",
     "vector/hybrid.py",
+    "vector/rerank.py",
     "vector/search.py",
     "vector/service.py",
 ]
@@ -54,6 +55,57 @@ def test_pure_modules_import_no_framework(name: str) -> None:
     assert modules, name
     for module in modules:
         assert module.split(".")[0] not in FORBIDDEN, (name, module)
+
+
+#: Modules of this package that import Zope themselves: a pure module that
+#: imported one would import Zope through it, which the check of the first
+#: name above cannot see.
+NOT_PURE = ("collective.lancedb.interfaces",)
+
+
+def imported_names(path: Path) -> set[str]:
+    """The full names imported, ``from a import b`` giving both ``a`` and
+    ``a.b`` (``b`` may be a module)."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            names.add(module)
+            names.update(f"{module}.{alias.name}" for alias in node.names)
+    return names
+
+
+@pytest.mark.parametrize("name", PURE)
+def test_pure_modules_import_no_module_that_imports_zope(name: str) -> None:
+    for module in imported_names(PACKAGE / name):
+        assert module not in NOT_PURE, (name, module)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import collective.lancedb.interfaces",
+        "from collective.lancedb.interfaces import IHybridReranker",
+        "from collective.lancedb import interfaces",
+    ],
+)
+def test_every_form_of_importing_interfaces_is_seen(
+    source: str, tmp_path: Path
+) -> None:
+    path = tmp_path / "module.py"
+    path.write_text(source + "\n", encoding="utf-8")
+    assert imported_names(path) & set(NOT_PURE)
+
+
+def test_the_hook_is_public_from_interfaces() -> None:
+    from collective.lancedb import interfaces
+    from collective.lancedb.vector import rerank
+
+    assert interfaces.RerankQuery is rerank.RerankQuery
+    assert interfaces.RerankCandidate is rerank.RerankCandidate
+    assert interfaces.IHybridReranker.__module__ == "collective.lancedb.interfaces"
 
 
 def test_provider_imports_no_embedding_library_at_module_level() -> None:

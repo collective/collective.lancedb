@@ -1,5 +1,7 @@
 """Interfaces of collective.lancedb."""
 
+from collections.abc import Iterable
+
 from zope import schema
 from zope.interface import Interface
 from zope.interface import Invalid
@@ -7,6 +9,8 @@ from zope.publisher.interfaces.browser import IDefaultBrowserLayer
 
 from collective.lancedb.backend.freshness import FreshnessSettings
 from collective.lancedb.embedding.models import DEFAULT_MODEL
+from collective.lancedb.vector.rerank import RerankCandidate as RerankCandidate
+from collective.lancedb.vector.rerank import RerankQuery as RerankQuery
 
 #: The lowest retention an administrator may set, in seconds.
 RETENTION_FLOOR = 300
@@ -46,6 +50,32 @@ def valid_vector_model(value: str) -> bool:
 
 class ICollectiveLancedbLayer(IDefaultBrowserLayer):
     """Marker interface for the browser layer of this add-on."""
+
+
+class IHybridReranker(Interface):
+    """Reorders the hybrid ranking of a search (the search page set to
+    hybrid, ``@lancedb-search`` with ``mode=hybrid``).
+
+    Looked up as a multi-adapter of the site and the current request;
+    register it for your add-on's browser layer so that it runs on the
+    sites that installed it. It runs in the request's thread: keep its own
+    time (time out a call to another service and raise). An exception, or
+    an answer that is not a reordering of the candidates, leaves the fused
+    order. Until the 1.0 release this interface may still change.
+    """
+
+    def rerank(  # type: ignore[empty-body]
+        query: RerankQuery, candidates: tuple[RerankCandidate, ...]
+    ) -> Iterable[str]:
+        """The uids of ``candidates`` in the new order, best first.
+
+        ``query`` is a ``RerankQuery``; ``candidates`` a tuple of
+        ``RerankCandidate`` in the fused order: every hit the user may
+        find, before the ranking is cut to a page's depth. Answer with an
+        iterable of uids (not a string). The candidates left out follow in
+        the fused order; a uid that is not a candidate, or is there twice,
+        makes the whole answer ignored.
+        """
 
 
 class ILanceDBSettings(Interface):

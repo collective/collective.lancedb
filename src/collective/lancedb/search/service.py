@@ -226,8 +226,16 @@ class SearchService:
             # Never searched without the user's tokens.
             declare(reasons.ACL_UNREADABLE)
             raise SearchUnavailable(reasons.ACL_UNREADABLE) from exc
+        from collective.lancedb.search.rerank import reranker_for
+
         ranked = vector_service.ranked_hits(
-            gate.handle, self.catalog, request, parsed, tokens
+            gate.handle,
+            self.catalog,
+            request,
+            parsed,
+            tokens,
+            # The text as it was asked.
+            rerank=reranker_for(self.site, request.text),
         )
         end = request.offset + request.limit
         hits = list(ranked.hits[request.offset : end])

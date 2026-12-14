@@ -6,7 +6,9 @@ calling user, and tells for each document it returned its keyword rank
 and score, its vector rank and distance, and its fused score. Only the
 documents the restricted catalog returned get values: nothing is told
 about a document the user may not see, not even that it exists. The
-values come from that one search; nothing is searched again.
+values come from that one search; nothing is searched again. With
+``rerank=False`` the post-ranking hook (``IHybridReranker``) is left out,
+to compare the answer with and without it.
 
 The values are for comparing; they are not stable across versions of the
 model, the tokenizer or LanceDB. Nothing here is offered over REST or
@@ -48,7 +50,12 @@ class SearchExplanation:
     vector_rank: int | None
     #: The distance of its nearest chunk of the current body.
     vector_distance: float | None
+    #: Its score in the fused ranking. It stays the fusion's after the
+    #: post-ranking hook: the answer's order then need not follow it.
     fused_score: float | None
+    #: Its place in the fused ranking, from 1, before the post-ranking
+    #: hook ("fused" only).
+    fused_rank: int | None = None
 
 
 @dataclass(frozen=True)
@@ -61,13 +68,19 @@ class SearchExplanationResult:
     refused_reason: str | None
     #: In the order of the answer.
     items: tuple[SearchExplanation, ...]
+    #: What became of the post-ranking hook: "applied", "not_registered"
+    #: (none, or no request), "disabled", "error" or "invalid"; None for a
+    #: keyword answer.
+    rerank: str | None = None
 
 
 class _Collector:
     """What the full-text index tells about the one search of a call."""
 
-    def __init__(self, site_path: tuple[str, ...]) -> None:
+    def __init__(self, site_path: tuple[str, ...], *, rerank: bool = True) -> None:
         self.site_path = site_path
+        #: Whether the index runs the post-ranking hook.
+        self.rerank = rerank
         self.written = False
         self.keyword: FullTextResult | None = None
         self.ranked: Any = None
@@ -110,16 +123,19 @@ def collector_for(site: Any) -> _Collector | None:
     return found
 
 
-def explain_site_search(site: Any, query: Mapping[str, Any]) -> SearchExplanationResult:
+def explain_site_search(
+    site: Any, query: Mapping[str, Any], rerank: bool = True
+) -> SearchExplanationResult:
     """Run the catalog ``query`` of the search page (as ``@@search`` makes
     it) for the current user, and explain its whole answer.
 
     The page and the limit are left out, so every result is explained: a
-    word found in many documents makes many brains.
+    word found in many documents makes many brains. ``rerank=False``
+    leaves the post-ranking hook out.
     """
     catalog = site.portal_catalog
     conditions = {key: value for key, value in query.items() if key not in DROPPED}
-    collector = _Collector(tuple(site.getPhysicalPath()))
+    collector = _Collector(tuple(site.getPhysicalPath()), rerank=rerank)
     token = _collecting.set(collector)
     try:
         brains = list(catalog.searchResults(**conditions))
@@ -178,6 +194,7 @@ def _explained(collector: _Collector, uids: list[str]) -> SearchExplanationResul
                 vector_rank=detail.vector_rank if detail else None,
                 vector_distance=detail.vector_distance if detail else None,
                 fused_score=detail.fused_score if detail else None,
+                fused_rank=detail.fused_rank if detail else None,
             )
         )
     return SearchExplanationResult(
@@ -185,4 +202,5 @@ def _explained(collector: _Collector, uids: list[str]) -> SearchExplanationResul
         collector.fallback_reason,
         None,
         tuple(items),
+        ranked.rerank if ranked is not None else None,
     )
