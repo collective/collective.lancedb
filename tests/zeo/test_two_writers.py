@@ -282,15 +282,53 @@ def test_sigterm_hands_over_without_waiting_ttl(long_lease: Cluster) -> None:
     taken_before_expiry(cluster, "a", "b")
 
 
-def test_sigkill_hands_over_after_expiry(short_lease: Cluster) -> None:
+def bound(address: tuple[str, int]) -> bool:
+    """Whether the store's binding is committed in the ZODB."""
+    import transaction
+
+    from collective.lancedb.store import read_binding
+
+    db = connect(address)
+    manager = transaction.TransactionManager()
+    connection = db.open(transaction_manager=manager)
+    try:
+        return read_binding(connection.root()) is not None
+    finally:
+        manager.abort()
+        connection.close()
+        db.close()
+
+
+def holds_unexpired(cluster: Cluster, name: str) -> bool:
+    """Whether the lease the process took or extended last has not expired."""
+    leases = cluster.leases(name)
+    return bool(leases) and leases[-1][1] > time.time()
+
+
+@pytest.mark.parametrize("mode", ["thread", "slow-bind"])
+def test_sigkill_hands_over_after_expiry(short_lease: Cluster, mode: str) -> None:
     from collective.lancedb.indexing import lease
 
     cluster = short_lease
-    cluster.start("a")
+    cluster.start("a", mode=mode)
     assert cluster.wait_until(lambda: cluster.holding("a"), 30)
+    # a holds the lease before it binds the store (the marker, then the
+    # record). Killed in between, it leaves a marker without a record, and
+    # no writer takes over until an administrator binds the store again:
+    # not the handover this test is about. So a is killed once bound.
+    assert cluster.wait_until(lambda: bound(cluster.address), 30)
     cluster.start("b")
     time.sleep(1)
     os.kill(cluster.processes["a"].pid, signal.SIGKILL)
+    if mode == "slow-bind":
+        # The binding waited longer than the second before the kill (so a
+        # kill timed from holding the lease would land inside it), and the
+        # kill came after the wait.
+        events = {
+            line["event"]: line["t"] for line in cluster.lines("a") if "event" in line
+        }
+        assert "bind_wait_end" in events, events
+        assert events["bind_wait_end"] - events["bind_wait_start"] > 1.2, events
     cluster.processes["a"].wait(15)
     # a cannot extend its lease any more: the record says until when it
     # held it. (When a had stopped for a while before the kill, b may hold
@@ -479,6 +517,13 @@ def test_long_scan_does_not_cause_a_takeover(short_lease: Cluster) -> None:
     add_jobs(cluster.address, ["u1", "u2"])  # the scanned table exists
     cluster.start("a", mode="slow-scan")
     assert cluster.wait_until(lambda: cluster.holding("a"), 30)
+    # a binds the store after taking the lease, and does not extend it
+    # meanwhile: a binding longer than the lease lets it expire, and b,
+    # started then, takes it over before a's scan begins. So b starts once
+    # a holds a lease that has not expired, after the binding.
+    assert cluster.wait_until(
+        lambda: bound(cluster.address) and holds_unexpired(cluster, "a"), 30
+    ), report_scan(cluster)
     cluster.start("b")
 
     def scan_ended() -> bool:
@@ -488,6 +533,8 @@ def test_long_scan_does_not_cause_a_takeover(short_lease: Cluster) -> None:
     events = {
         line["event"]: line["t"] for line in cluster.lines("a") if "event" in line
     }
+    # The binding outlasted the lease, as the wait above is for.
+    assert events["bind_wait_end"] - events["bind_wait_start"] > cluster.ttl, events
     started, ended = events["scan_start"], events["scan_end"]
     assert ended - started >= 3 * cluster.ttl - 0.5
     # The keepalive extended the lease all along: b never held it during

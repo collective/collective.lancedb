@@ -132,6 +132,15 @@ def test_every_status_warning_is_documented() -> None:
     assert table_names(DOCS / "operations.md") >= WARNINGS
 
 
+def test_every_store_reason_is_documented() -> None:
+    """Each reason that only binding the store again mends is named where
+    the two actions that bind it are described."""
+    from collective.lancedb.indexing.plone import STORE_REASONS
+
+    text = (DOCS / "zeo.md").read_text(encoding="utf-8")
+    assert {reason for reason in STORE_REASONS if f"`{reason}`" not in text} == set()
+
+
 def makefile_combinations() -> set[tuple[str, str]]:
     text = (ROOT / "Makefile").read_text(encoding="utf-8")
     found = re.search(r"^SUPPORTED_COMBINATIONS := (.+)$", text, flags=re.MULTILINE)

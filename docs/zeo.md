@@ -130,8 +130,12 @@ The same checks apply on both:
     beginning, in the same commit.
   - **Adopt the directory** (`store_adopt`): the directory's tables are the
     right ones (`store_id_mismatch` after restoring a copy, or a directory
-    with tables but nothing recorded). Its id is recorded and the tables
-    are kept; no build starts.
+    with tables but nothing recorded, `store_unbound_nonempty`). Its id is
+    recorded and the tables are kept; no build starts. This is also the
+    action when the first writer stopped while binding the store: it
+    wrote the marker, but the record was never committed
+    (`store_marker_without_binding`). Check first that the directory is
+    this site's and not another ZODB's.
   - The action takes the writer lease for this process's worker first.
     While another process holds a valid lease it is refused
     (`lease_held`): if that process writes normally, act there instead;
