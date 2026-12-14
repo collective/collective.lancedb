@@ -32,8 +32,10 @@ ACL = FilterColumns(("a",), None, None)
 TABLE = documents_table_name("/a")
 
 
-def test_the_limits_are_64_mib_each() -> None:
-    assert embedded.INDEX_CACHE_BYTES == 64 * 2**20
+def test_the_limits_are_256_mib_of_index_details_and_64_mib_of_metadata() -> None:
+    # 64 MiB of index details made vector search slower on a site of
+    # 100,000 documents; 256 MiB did not (docs/compat/search-cache.md).
+    assert embedded.INDEX_CACHE_BYTES == 256 * 2**20
     assert embedded.METADATA_CACHE_BYTES == 64 * 2**20
 
 

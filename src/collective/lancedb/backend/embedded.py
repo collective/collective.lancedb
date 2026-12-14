@@ -133,8 +133,15 @@ NOT_OLDER = "target.generation <= source.generation"
 #: writing one row at a time grows towards, and maintenance does not give
 #: back. In a run on synthetic tables (lancedb 0.41, 800 single writes) a
 #: writer grew from about 1.1 to 2.3 GiB with the defaults, and stayed near
-#: 1.5 GiB with these values over the same run (docs/compat/writer-memory.md).
-INDEX_CACHE_BYTES = 64 * 2**20
+#: 1.5 GiB with 64 MiB each over the same run (docs/compat/writer-memory.md).
+#: On a synthetic site of 100,000 documents, 64 MiB of index details was
+#: full and made warm vector search about 12% slower at p95 than the
+#: defaults; with 256 MiB the session held what the defaults held (80 MB)
+#: and no search was slower (docs/compat/search-cache.md). A writer of
+#: 6,000 documents used the same with 64 and 256 MiB
+#: (docs/compat/writer-cache.md); a writer that fills more than 64 MiB was
+#: not measured; by the capacity, it can hold at most 192 MiB more.
+INDEX_CACHE_BYTES = 256 * 2**20
 METADATA_CACHE_BYTES = 64 * 2**20
 
 #: Commit conflicts that lance reports as retryable (several processes
