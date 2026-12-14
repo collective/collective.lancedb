@@ -79,8 +79,9 @@ Means of the two runs, and the difference:
 
 - The session held at most 76.7 MB (76,723,269 bytes) with `64+64` and
   76.7 MB (76,734,907 bytes) with `256+64`; at each reading, the two
-  capacities held the same within 0.4 MB. The index details this writer used
-  fit in 64 MiB, so the larger capacity was not used.
+  capacities held the same within 0.4 MB. As the equal sizes suggest, the
+  index details this writer used fit in 64 MiB, so the larger capacity was
+  not used (the session reports one size for both caches).
 - The checks: the difference stays within 192 MiB with both allocators,
   and the session never held more than its capacities. The growth from
   400 to 800 jobs exceeded 192 MiB in both runs of `256+64` with glibc
@@ -94,7 +95,8 @@ Means of the two runs, and the difference:
   documents table (about 400 at 400 jobs, about 770 at 800), not with the
   session, which grew by 3.6 to 4.8 MB in that time in every run. The
   optimization brought the fragments to 52 and the median time of a job
-  from 0.24 s to 0.09 s.
+  from 0.24 s to 0.09 s with glibc and from 0.15 s to 0.09 s with
+  jemalloc.
 - The median time of a job at 800 jobs: 0.235 to 0.237 s with glibc,
   0.150 to 0.154 s with jemalloc, the same for both capacities.
 
@@ -103,5 +105,7 @@ Means of the two runs, and the difference:
 - A writer whose index details need more than 64 MiB (larger tables, the
   vector index, many searches in the writer's process): this workload
   never filled 64 MiB, so it does not show what the writer holds when the
-  larger capacity is used. By its capacity, that is at most 192 MiB more.
+  larger capacity is used. The capacity limits the cache to at most
+  192 MiB more in each process; that is what the cache counts, not a limit
+  on the process's memory.
 - Other sizes of tables, real text and models, more runs, other machines.

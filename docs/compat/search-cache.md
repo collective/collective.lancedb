@@ -80,7 +80,9 @@ What the connection's session held after the warm phase (three runs):
 | 256+64 | 80,481,343 | 192 |
 | default | 80,481,343 | 192 |
 
-With 64+64, the session was at its capacity: 64 MiB is 67,108,864 bytes.
+With 64+64, the session was most likely at its capacity: 64 MiB is
+67,108,864 bytes, it held fewer entries (149 to 152 against 192), and the
+session reports one size for both caches, so this is inferred, not read.
 With 256 MiB for index details, it held the same as with lancedb's
 defaults: on this site, `256+64` and `default` kept the same entries.
 
@@ -127,9 +129,9 @@ Memory of the process (MiB, median of the three runs):
   writer's ([writer-cache.md](writer-cache.md)), the package gives
   256 MiB for index details.
 - The smaller capacity did not make the process smaller: after the warm
-  phase, its anonymous memory was 75 MiB larger than with the larger
-  capacities, in each of the three runs (467 to 505 MiB against 382 to
-  413 MiB).
+  phase, the median of its anonymous memory was 75 MiB larger than with
+  the larger capacities, and each of its three runs (467 to 505 MiB) was
+  larger than every run of the other two (382 to 413 MiB).
 - Every condition returned the same results for every query, in every
   run and every pass.
 - Closing a backend did not give its memory back: anonymous memory grew

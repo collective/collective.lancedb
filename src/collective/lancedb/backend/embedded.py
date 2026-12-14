@@ -138,9 +138,11 @@ NOT_OLDER = "target.generation <= source.generation"
 #: full and made warm vector search about 12% slower at p95 than the
 #: defaults; with 256 MiB the session held what the defaults held (80 MB)
 #: and no search was slower (docs/compat/search-cache.md). A writer of
-#: 6,000 documents used the same with 64 and 256 MiB
-#: (docs/compat/writer-cache.md); a writer that fills more than 64 MiB was
-#: not measured; by the capacity, it can hold at most 192 MiB more.
+#: 6,000 documents never filled 64 MiB and held the same with 64 and
+#: 256 MiB; by the rule set before that run the decision was to keep
+#: 64 MiB (docs/compat/writer-cache.md). In each process, the cache may
+#: hold at most 192 MiB more: a limit on what the cache counts, not on the
+#: process's memory, which was not measured with a full cache.
 INDEX_CACHE_BYTES = 256 * 2**20
 METADATA_CACHE_BYTES = 64 * 2**20
 

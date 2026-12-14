@@ -552,8 +552,9 @@ the Zope processes and restart them from time to time; restarting a
 process loses nothing.
 
 The connection is given explicit capacities for its caches: 256 MiB for
-index details and 64 MiB for table metadata. These are settings, not
-measured sizes. lancedb's own defaults are far larger (in lancedb 0.41,
+index details and 64 MiB for table metadata. These are fixed values
+chosen by the package, not measured sizes, and cannot be changed in the
+settings. lancedb's own defaults are far larger (in lancedb 0.41,
 6 GiB for index details and 1 GiB for metadata), and a writer that keeps
 writing one document at a time grows towards them: in one run on
 synthetic tables (6,000 documents, 800 single permission changes), the
@@ -569,10 +570,14 @@ site of 100,000 documents, 64 MiB was full and warm vector searches were
 about 12% (5 ms) slower at the 95th percentile than with lancedb's
 defaults; with 256 MiB, the connection held what it held with the defaults
 (80 MB) and no search was slower
-([compat/search-cache.md](compat/search-cache.md)). A writer of 6,000
-documents held the same with either capacity
-([compat/writer-cache.md](compat/writer-cache.md)); a process that needs
-more index details than 64 MiB can now hold up to 192 MiB more.
+([compat/search-cache.md](compat/search-cache.md)). The writer's
+measurement ([compat/writer-cache.md](compat/writer-cache.md)) came out
+as "keep 64 MiB" by the rule set before it, though its writer of 6,000
+documents never filled 64 MiB and held the same with either capacity, so
+it does not show a writer that uses the larger capacity. In each process,
+the cache of index details may now hold up to 192 MiB more; that limit is
+on what the cache counts, not on the process's memory, and the resident
+memory of a process that fills the cache was not measured.
 
 Under a memory limit (a container or a cgroup), the writer's usage as the
 limit counts it can climb near the limit: it includes file pages, among

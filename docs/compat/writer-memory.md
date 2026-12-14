@@ -2,7 +2,7 @@
 
 How the memory of a process that keeps writing one document at a time
 grows, with lancedb's default caches and with the capacities this package
-gives its connection, with the C library's allocator and with jemalloc;
+gave its connection at the time (64 MiB each), with the C library's allocator and with jemalloc;
 how the fragments and the time of a write grow; and what an optimization
 of a large table costs. The numbers of the "Memory" and "Fragments"
 sections of [operations.md](../operations.md) come from here.
