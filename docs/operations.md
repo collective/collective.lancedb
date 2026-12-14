@@ -565,11 +565,11 @@ process in that run, not a promise for a site with other documents,
 models or searches (the measurement:
 [compat/writer-memory.md](compat/writer-memory.md)).
 
-The capacity for index details was 64 MiB up to 1.0.0b4. On a synthetic
-site of 100,000 documents, 64 MiB was full and warm vector searches were
-about 12% (5 ms) slower at the 95th percentile than with lancedb's
-defaults; with 256 MiB, the connection held what it held with the defaults
-(80 MB) and no search was slower
+In earlier versions, the capacity for index details was 64 MiB. On a
+synthetic site of 100,000 documents, 64 MiB was full and warm vector
+searches were about 12% (5 ms) slower at the 95th percentile than with
+lancedb's defaults; with 256 MiB, the connection held what it held with
+the defaults (80 MB) and no search was slower
 ([compat/search-cache.md](compat/search-cache.md)). The writer's
 measurement ([compat/writer-cache.md](compat/writer-cache.md)) came out
 as "keep 64 MiB" by the rule set before it, though its writer of 6,000
