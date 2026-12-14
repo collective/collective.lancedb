@@ -1,5 +1,6 @@
-"""What placed the results of the site's search page: an internal Python
-API for people who can run code on the site (tests, scripts, debugging).
+"""What placed the results of the site's search page: a public Python API
+(beta; its form may still change before 1.0), for a screen for managers
+or a script. ``docs/vector.md`` lists the fields.
 
 ``explain_site_search`` runs the page's catalog query once, as the
 calling user, and tells for each document it returned its keyword rank
@@ -10,9 +11,11 @@ values come from that one search; nothing is searched again. With
 ``rerank=False`` the post-ranking hook (``IHybridReranker``) is left out,
 to compare the answer with and without it.
 
-The values are for comparing; they are not stable across versions of the
-model, the tokenizer or LanceDB. Nothing here is offered over REST or
-shown on a page.
+A call explains the whole answer, so it is heavy: not for every
+visitor's search. The values are for comparing; they are not stable
+across versions of the model, the tokenizer or LanceDB. This package
+offers them neither over REST nor on a page of its own; an add-on that
+shows them decides who may see them.
 """
 
 from __future__ import annotations

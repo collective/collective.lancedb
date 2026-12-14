@@ -442,30 +442,66 @@ The form is not validated or repaired: a value that is counted goes to
 Plone as it is. A `created` Plone cannot read next to a `Subject` is
 counted for the `Subject`, and Plone's error about the `created` stays.
 
-### Explaining the ranking (Python only)
+### Explaining a search (Python API)
 
-For people who can run code on the site (tests, scripts, debugging),
-`collective.lancedb.search.explain.explain_site_search(site, query)` runs
-the search page's catalog query once, as the current user, and returns
-for each result its keyword rank and score, its vector rank and distance
-and its fused score, with the reason when the page fell back to the
-keyword ranking or was refused. The page and the limit of the query are
-left out, so every result is explained. Only the results the user was
-given have values: nothing is told about documents the user may not see.
-The values are for comparing and change with the model, the tokenizer
-and the LanceDB version. They are not offered over REST nor shown on a
-page.
+`collective.lancedb.search.explain.explain_site_search(site, query, rerank=True)`
+tells what placed each result of the search page. It runs the catalog
+query of the page once (`query` as `@@search` makes it, for example
+`{"SearchableText": "plums"}`), as the current user, and returns for each
+result its keyword rank and score, its vector rank and distance and its
+fused score, with the reason when the page fell back to the keyword
+ranking or was refused. Only the results the user was given have values:
+nothing is told about documents the user may not see, not even that they
+exist.
 
-With a [post-ranking hook](#reordering-the-hybrid-ranking), the result
-tells what became of it (`rerank`: `applied`, `not_registered`,
-`disabled`, `error` or `invalid`; `None` for a keyword answer), and each
-fused result its place in the fused ranking before the hook
-(`fused_rank`); `final_rank` is its place in the answer. `fused_score`
-stays the fusion's score, so after the hook the answer's order need not
-follow it. `explain_site_search(site, query, rerank=False)` leaves the
-hook out, to compare the two answers. Run from a script, without a
-request, the hook is not looked up (`not_registered`): the order can
-differ from the one users see on the page.
+- **It is heavy.** The page and the limit of the query are left out, so
+  the whole answer is explained: a word found in many documents makes many
+  brains. It is meant for a screen for managers or for a script, not for
+  every visitor's search.
+- **The values are for comparing.** They change with the model, the
+  tokenizer and the LanceDB version.
+- **No screen and no REST.** This package has no page that shows them and
+  does not offer them over REST. An add-on may show them on a screen for
+  managers; it decides who may open that screen (check a permission such
+  as "Manage portal" in its view).
+- **Beta.** The function and its fields may still change before 1.0.
+
+The result (`SearchExplanationResult`) has:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `"hybrid"`, or `"keyword"` (fallen back, or not asked for hybrid) |
+| `fallback_reason` | Why a search asked for hybrid was answered by keywords (a reason of [reasons.md](reasons.md)); else `None` |
+| `refused_reason` | Why the search was refused (a reason of [reasons.md](reasons.md)); then `items` is empty |
+| `items` | One `SearchExplanation` for each result, in the order of the answer |
+| `rerank` | What became of the [post-ranking hook](#reordering-the-hybrid-ranking): `applied`, `not_registered`, `disabled`, `error` or `invalid`; `None` for a keyword answer |
+
+Each item (`SearchExplanation`) has:
+
+| Field | Meaning |
+|---|---|
+| `uid` | The document's UID |
+| `final_rank` | Its place in the answer, from 1 |
+| `part` | `"fused"` (in the fused ranking), `"keyword_rest"` (a keyword match after it) or `"keyword"` (a keyword answer) |
+| `keyword_rank` | Its rank among the keyword matches the user was given, from 1 |
+| `rrf_keyword_rank` | Its rank among the keyword hits the fusion used, from 1 |
+| `keyword_score` | (ICU words matched, best BM25 score, ngram words matched, best ngram score); BM25 is computed over the whole table, and the two scores are on different scales |
+| `vector_rank` | Its rank among the vector hits the fusion used, from 1 |
+| `vector_distance` | The distance of its nearest chunk of the current body |
+| `fused_score` | Its score in the fused ranking |
+| `fused_rank` | Its place in the fused ranking before the hook, from 1 (`"fused"` only) |
+
+A value is `None` when it does not apply. When the answer did not come
+from this add-on's index (another index answered, or there was no
+full-text search) and has results, the call raises `NotExplained` (a
+`ValueError`), as nothing tells how they were placed.
+
+With a post-ranking hook, `final_rank` is the place in the hook's answer
+and `fused_rank` the place before it. `fused_score` stays the fusion's
+score, so after the hook the answer's order need not follow it.
+`rerank=False` leaves the hook out, to compare the two answers. Run from a
+script, without a request, the hook is not looked up (`not_registered`):
+the order can differ from the one users see on the page.
 
 ## Reordering the hybrid ranking
 
