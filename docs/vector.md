@@ -234,7 +234,9 @@ GET /plone/@lancedb-search?q=opening+hours+of+the+harbor&mode=hybrid
   still searches the whole query.
 - `mode=hybrid` merges the keyword and the vector rankings by reciprocal
   rank fusion (`k = 60`, no weights); equal scores are ordered by uid. A
-  document found by one side only keeps its rank from that side.
+  document found by one side only keeps its rank from that side. An
+  add-on may reorder the fused ranking (see
+  [Reordering the hybrid ranking](#reordering-the-hybrid-ranking)).
 - `items_total` is `null`: only the best results are ranked, not all.
   `truncated` is `true` when fewer results than asked for could be ranked
   after authorization.
@@ -318,6 +320,9 @@ were applied to their candidates, and merged by reciprocal rank fusion.
   the number of documents with the words.
 - Only results sorted by relevance are ranked this way. Sorting the page
   by date or title gives the keyword results (and their count).
+- An add-on may reorder the fused results (see
+  [Reordering the hybrid ranking](#reordering-the-hybrid-ranking)); the
+  keyword matches that are not among them still follow.
 - Live search (the results shown while typing), collections,
   plone.restapi's `@search` and `@querystring-search`, and other add-ons
   that ask the catalog keep the keyword ranking (`@lancedb-search` keeps
@@ -451,6 +456,111 @@ The values are for comparing and change with the model, the tokenizer
 and the LanceDB version. They are not offered over REST nor shown on a
 page.
 
+With a [post-ranking hook](#reordering-the-hybrid-ranking), the result
+tells what became of it (`rerank`: `applied`, `not_registered`,
+`disabled`, `error` or `invalid`; `None` for a keyword answer), and each
+fused result its place in the fused ranking before the hook
+(`fused_rank`); `final_rank` is its place in the answer. `fused_score`
+stays the fusion's score, so after the hook the answer's order need not
+follow it. `explain_site_search(site, query, rerank=False)` leaves the
+hook out, to compare the two answers. Run from a script, without a
+request, the hook is not looked up (`not_registered`): the order can
+differ from the one users see on the page.
+
+## Reordering the hybrid ranking
+
+Another add-on can reorder the fused ranking of a hybrid search, for
+example by the scores of a reranking model that it calls. It registers an
+adapter of the site and the request to
+`collective.lancedb.interfaces.IHybridReranker`, best for its own browser
+layer, so that it runs only on the sites that installed it:
+
+```xml
+<adapter
+    for="* my.addon.interfaces.IMyAddonLayer"
+    provides="collective.lancedb.interfaces.IHybridReranker"
+    factory=".rerank.Reranker"
+    />
+```
+
+```python
+from collective.lancedb.interfaces import RerankCandidate
+from collective.lancedb.interfaces import RerankQuery
+
+
+class Reranker:
+    def __init__(self, site, request):
+        self.site = site
+        self.request = request
+
+    def rerank(
+        self, query: RerankQuery, candidates: tuple[RerankCandidate, ...]
+    ) -> list[str]:
+        # The uids in the new order, best first; score() is your own.
+        ranked = sorted(candidates, key=lambda c: -score(query.text, c.brain))
+        return [c.uid for c in ranked]
+```
+
+Import these names from `collective.lancedb.interfaces` only. Until the
+1.0 release the interface may still change; fields may be added.
+
+- **Where it runs:** `@lancedb-search` with `mode=hybrid`, the search page
+  set to `hybrid` and `explain_site_search`. Not in `mode=vector`, and not
+  in keyword searches (live search, collections, plone.restapi's `@search`
+  and the rest).
+- **What it is given:** `query.text` is the words as the search was
+  asked: the `text` of `@lancedb-search` as received, or, on the search
+  page, the searchable text the page gave the catalog, after Plone
+  prepared it (`munge_search_term`: for example `"open source" OR plone`
+  reaches the hook in Plone's form, not as typed). It is not the text
+  that was embedded (the vector side leaves out quotes and operators).
+  `candidates` are every fused result, in the fused order, before the
+  ranking is cut to the 101 a page may reach: up to 202 documents, so the
+  hook may raise one from below. Each has `uid`, `brain` (the catalog
+  brain), `fused_rank` (from 1) and `keyword_rank` and `vector_rank` (from
+  1, or `None` when that side did not find it). They are the documents
+  the user may find, after the final permission check; the hook cannot
+  add others. No text of the documents is given: read the brain's
+  metadata, or the object as the user.
+- **What it answers:** an iterable of uids (a list, a tuple, a
+  generator; not a string). The candidates it leaves out follow in the
+  fused order, so an empty answer keeps the fused order. It reorders and
+  never removes: on the search page the keyword matches outside the
+  fusion still follow, and the count does not change.
+- **When it fails:** an exception (also from its factory, or from a
+  generator it returns), a missing `rerank` method, or an answer with a
+  uid that is not a candidate, a uid twice, an item that is not a string
+  or a value that is not an iterable: the whole answer is ignored and the
+  fused order is used. The log says
+  `hybrid rerank ignored (error; <type>)` or
+  `hybrid rerank ignored (invalid; <type>)`, with the type only, and the
+  status page counts it (`vector.rerank_ignored`). A `ConflictError` is
+  raised, so the request is retried. Nothing is shown to the user.
+- **Time:** it runs in the request's thread, and this package does not
+  time it out: a Zope thread is busy while it runs. Time out your own
+  calls (to another service, for example) and raise when they take too
+  long; the fused order is used then.
+- **How often:** once for each hybrid ranking: once for each page of
+  `@lancedb-search` (each page is ranked from all its candidates again),
+  and once for each view of the search page, the next pages and the
+  update the page asks for by script included. Words that no document
+  contains still run it when the vector side has candidates and the
+  fusion is made.
+- **Pages:** going from page to page keeps the order only when the hook
+  answers the same input with the same order every time and does not
+  fail: if it fails on the second page, that page is in the fused order,
+  and a document can show twice or not at all. Nothing is cached here;
+  keep what your hook needs to remember yourself.
+- **Inside the hook:** a catalog search that ranks by hybrid search, made
+  by the hook (in its factory, in `rerank` or in a generator it returns),
+  is ranked without the hook. Reads and writes in the ZODB, and their
+  transaction, are the hook's own.
+- **Turning it off:** remove the add-on, or give it a switch of its own.
+  This package has no setting for it.
+- **What leaves the site:** the hook is given the words and the documents
+  the user may find, nothing else. Whether it sends any of it to another
+  service, and what, is up to the hook.
+
 ## When it cannot answer
 
 The REST vector modes answer with a reason, never with keyword results instead.
@@ -569,6 +679,7 @@ is never loaded by the page):
 | `missed`, `backlog_stalled` | A pass over every document is to start with the next round; documents wait while this process cannot embed. |
 | `after_apply_failures`, `last_error` | How often the step that follows a keyword write to keep the vectors in line failed (a deletion or a permission update of vectors, or the step itself), and the type of the last error. See [When keeping the vectors in line fails](#when-keeping-the-vectors-in-line-fails). |
 | `site_search_answered`, `site_search_fallbacks` | This process, since it started, for all its sites: how many times the full-text index ranked a search of the search page by hybrid search, and how many times it fell back to keywords, by reason. They count the index's work, not pages served or users: a request retried after a conflict can count twice, and calls of `explain_site_search` count too; a search refused before the ranking (an error of the full-text search) or by it (a conflict, a body version that cannot be read) counts in neither; an unexpected exception that escapes the ranking (one it has no reason of its own for) counts under `lance_error`. Without `[vector]`, a site set to hybrid counts its searches under `vector_not_installed`. Behind a load balancer each opening of the page can come from another process: add the counts only of processes you can tell apart, not the values of repeated openings. |
+| `rerank_applied`, `rerank_ignored` | This process, since it started, for all its sites: how many times the answer of a [post-ranking hook](#reordering-the-hybrid-ranking) was used, and how many times it was ignored, by reason (`error`, `invalid`). An empty answer counts as used. Searches with no hook, without a request, with the hook left out by `explain_site_search(..., rerank=False)`, and searches made inside the hook count in neither. Calls of `explain_site_search` count too. |
 | `truncated_docs` | The documents whose chunks are cut at 256 chunks now, or `null` until the vectors are built again on a site built before the count was kept. See [Documents cut at the chunk limit](#documents-cut-at-the-chunk-limit). |
 | `engine_state`, `engine_failure`, `model_revision`, `model_cache_set` | Whether the model is loaded in this process (`not_loaded`, `loading`, `loaded`, `failed`), why loading failed, its revision, whether `FASTEMBED_CACHE_PATH` is set. |
 | `cache` | The [vector cache](#the-vector-cache) as this process uses it: `state` (`null` until the worker first looked for the table, then `absent`, `checking`, `active` or `refused`; `ignored` in a process that does not embed), `reason` when it is refused, `rows` of the table when the worker found it (a table changes only while the writer is stopped), the `fingerprint` hash of the model, `used` (hits whose vector was handed to the worker's round; a document the round had no time left for is counted too), `checked` (hits embedded again while the sample was checked), `missed`, `rejected` (rows that were not vectors), all since the process started, and `other_tables`: the cache tables of other fingerprints in the directory. |
