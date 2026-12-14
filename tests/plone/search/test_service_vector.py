@@ -55,7 +55,14 @@ class Ranking:
         self.refusal: str | None = None
 
     def __call__(
-        self, handle: Any, catalog: Any, request: Any, parsed: Any, tokens: Any
+        self,
+        handle: Any,
+        catalog: Any,
+        request: Any,
+        parsed: Any,
+        tokens: Any,
+        *,
+        rerank: Any = None,
     ) -> RankedHits:
         self.calls.append(
             {"handle": handle, "request": request, "parsed": parsed, "tokens": tokens}

@@ -57,6 +57,8 @@ from collective.lancedb.text.ast import positive_leaves
 from collective.lancedb.text.fulltext import FullTextResult
 from collective.lancedb.vector.hybrid import H
 from collective.lancedb.vector.hybrid import fuse
+from collective.lancedb.vector.rerank import NOT_REGISTERED
+from collective.lancedb.vector.rerank import Reranker
 from collective.lancedb.vector.search import collect_vector
 
 logger = logging.getLogger(__name__)
@@ -117,6 +119,11 @@ class Ranking(Generic[H]):
     truncated: bool
     #: uid -> its fused score, for the hits of a hybrid ranking.
     scores: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
+    #: uid -> its place in the fused ranking, from 1, for the same hits.
+    fused_ranks: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
+    #: What became of the post-ranking hook (``vector.rerank``); None in
+    #: vector mode.
+    rerank: str | None = None
 
 
 def fetch_depth(
@@ -141,7 +148,13 @@ def rank_vector(vector: Side[H]) -> Ranking[H]:
     return Ranking(tuple(vector.hits[:DEPTH]), vector.truncated)
 
 
-def rank_hybrid(keyword: Side[H], vector: Side[H], *, cut: bool = True) -> Ranking[H]:
+def rank_hybrid(
+    keyword: Side[H],
+    vector: Side[H],
+    *,
+    cut: bool = True,
+    rerank: Reranker | None = None,
+) -> Ranking[H]:
     """The order of hybrid mode.
 
     A side that ran short is fused with the hits it has, and the result is
@@ -149,13 +162,31 @@ def rank_hybrid(keyword: Side[H], vector: Side[H], *, cut: bool = True) -> Ranki
     ranking ends at ``DEPTH``, as a page of results may go no deeper;
     without it every hit of both sides is kept, for a caller that lists
     all of them.
+
+    ``rerank`` is given every fused hit before the cut, so that it may
+    raise a hit from below it. The hits it puts first come first; the
+    others follow in the fused order. Their scores and fused ranks stay
+    those of the fusion.
     """
     fused = fuse(keyword.hits, vector.hits)
+    fused_ranks = {item.hit.uid: rank for rank, item in enumerate(fused, start=1)}
+    status = NOT_REGISTERED
+    if rerank is not None:
+        answer = rerank(tuple(fused))
+        status = answer.status
+        if answer.order:
+            first = set(answer.order)
+            by_uid = {item.hit.uid: item for item in fused}
+            fused = [by_uid[uid] for uid in answer.order] + [
+                item for item in fused if item.hit.uid not in first
+            ]
     kept = fused[:DEPTH] if cut else fused
     return Ranking(
         tuple(item.hit for item in kept),
         keyword.truncated or vector.truncated,
         MappingProxyType({item.hit.uid: item.score for item in kept}),
+        MappingProxyType({item.hit.uid: fused_ranks[item.hit.uid] for item in kept}),
+        status,
     )
 
 
@@ -290,6 +321,9 @@ class HitDetail:
     vector_distance: float | None
     #: Its score in the fused ranking (hybrid only).
     fused_score: float | None
+    #: Its place in the fused ranking, from 1, before the post-ranking hook
+    #: (hybrid only).
+    fused_rank: int | None = None
 
 
 @dataclass(frozen=True)
@@ -307,6 +341,9 @@ class RankedHits:
     details: Mapping[str, HitDetail] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    #: What became of the post-ranking hook (``vector.rerank``); None in
+    #: vector mode.
+    rerank: str | None = None
 
 
 def rank_candidates(
@@ -326,6 +363,7 @@ def rank_candidates(
     keyword_result: FullTextResult | None = None,
     cut: bool = True,
     ranges: tuple[DateRange, ...] = (),
+    rerank: Reranker | None = None,
 ) -> RankedHits:
     """The ranked hits of a vector or hybrid search.
 
@@ -343,6 +381,8 @@ def rank_candidates(
     final authorization applies the dates again. ``keyword_result`` is the
     full-text answer to ``node`` when the caller has read it already.
     ``cut=False`` keeps both sides whole (see ``rank_hybrid``).
+    ``rerank`` is the post-ranking hook of a hybrid search (see
+    ``rank_hybrid``); spans and details are made for the hits it leaves.
 
     Only the backend's own errors and the embedding become a refusal. The
     errors of the final authorization and ``VersionsUnreadable`` are
@@ -400,7 +440,7 @@ def rank_candidates(
                 current,
                 keyword_result,
             )
-            ranking = rank_hybrid(keyword, vector, cut=cut)
+            ranking = rank_hybrid(keyword, vector, cut=cut, rerank=rerank)
             keyword_hits = keyword.hits
             keyword_uids = frozenset(hit.uid for hit in keyword.hits)
     except ConflictError:
@@ -420,6 +460,7 @@ def rank_candidates(
         ),
         truncated=ranking.truncated,
         details=_details(ranking, keyword_hits, found),
+        rerank=ranking.rerank,
     )
 
 
@@ -437,6 +478,7 @@ def _details(
                 vector_rank=vector_ranks.get(hit.uid),
                 vector_distance=vector.distances.get(hit.uid),
                 fused_score=ranking.scores.get(hit.uid),
+                fused_rank=ranking.fused_ranks.get(hit.uid),
             )
             for hit in ranking.hits
         }
@@ -478,7 +520,13 @@ def _keyword_side(
 
 
 def ranked_hits(
-    handle: Any, catalog: Any, request: Any, parsed: Any, tokens: Tokens
+    handle: Any,
+    catalog: Any,
+    request: Any,
+    parsed: Any,
+    tokens: Tokens,
+    *,
+    rerank: Reranker | None = None,
 ) -> RankedHits:
     """The ranked hits for a search request in mode vector or hybrid.
 
@@ -486,7 +534,8 @@ def ranked_hits(
     request and ``parsed`` its parsed text (None for mode vector, whose
     text is embedded as it is and not parsed). When the search cannot be
     answered the reason is declared and ``SearchUnavailable`` is raised;
-    it is never answered as a keyword search instead.
+    it is never answered as a keyword search instead. ``rerank`` is the
+    post-ranking hook of a hybrid search.
     """
     from Acquisition import aq_inner
     from Acquisition import aq_parent
@@ -537,6 +586,7 @@ def ranked_hits(
             current=current,
             text=request.text if plain else None,
             ranges=ranges_for(conditions_in(request.filters), catalog),
+            rerank=None if plain else rerank,
         )
     except RankingRefused as exc:
         raise refuse(exc.reason) from exc
@@ -559,6 +609,8 @@ def site_ranked_hits(
     tokens: Tokens,
     keyword: FullTextResult,
     current: CurrentVersions,
+    *,
+    rerank: Reranker | None = None,
 ) -> tuple[RankedHits | None, str | None]:
     """The hybrid ranking of a search of the site's search page:
     ``(ranked, None)``, or ``(None, reason)`` when it is to be answered
@@ -568,7 +620,8 @@ def site_ranked_hits(
     ``query`` the query it asked with and ``keyword`` the complete
     full-text answer already read. Every hit went through the conditions
     of ``query`` before it was ranked (``QueryAuthorizer``), and both sides
-    are kept whole: the catalog lists all of them.
+    are kept whole: the catalog lists all of them. ``rerank`` is the
+    post-ranking hook.
 
     Only an unavailable vector search falls back here, and nothing is
     declared for it: the keyword answer is a whole answer. An error of the
@@ -614,6 +667,7 @@ def site_ranked_hits(
             # The dates the page's query asks for, read as its catalog
             # reads them.
             ranges=ranges_for(query_conditions(query, catalog), catalog),
+            rerank=rerank,
         )
     except RankingRefused as exc:
         if reasons.kind(exc.reason) == "availability":

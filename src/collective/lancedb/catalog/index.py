@@ -180,6 +180,7 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
         ranked: Any = None
         fallback: str | None = None
         if mode == HYBRID and _may_rank_hybrid(request, acl, portal_of(catalog)):
+            from collective.lancedb.search.rerank import reranker_for
             from collective.lancedb.vector.service import count_site_search
             from collective.lancedb.vector.service import site_ranked_hits
 
@@ -193,6 +194,13 @@ class LanceTextIndex(Persistent, Implicit, SimpleItem):
                     acl,  # type: ignore[arg-type]
                     result,
                     current,
+                    # The words as the catalog was given them; an
+                    # explanation may leave the hook out.
+                    rerank=reranker_for(
+                        portal_of(catalog),
+                        " ".join(keys),
+                        enabled=collector is None or collector.rerank,
+                    ),
                 )
             except (ConflictError, VersionsUnreadable):
                 # A retry, or a body that cannot be checked: never answered.

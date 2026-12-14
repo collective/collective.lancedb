@@ -508,6 +508,7 @@ def _vector_items(c: _Collector) -> None:
     from collective.lancedb.embedding.models import UnknownModel
     from collective.lancedb.vector import service as vector_service
     from collective.lancedb.vector import vectorize
+    from collective.lancedb.vector.rerank import rerank_counts
     from collective.lancedb.vector.state import state_of
 
     enabled, model_id = vectorize.vector_settings(c.site)
@@ -553,6 +554,9 @@ def _vector_items(c: _Collector) -> None:
     answered, fallbacks = vector_service.site_search_counts()
     shown["site_search_answered"] = answered
     shown["site_search_fallbacks"] = fallbacks
+    applied, ignored = rerank_counts()
+    shown["rerank_applied"] = applied
+    shown["rerank_ignored"] = ignored
     try:
         # What a vector search would answer, without loading the model.
         shown["search_reason"] = vector_service.search_unavailable_reason(c.site)

@@ -379,7 +379,7 @@ def stub_ranking(
     from collective.lancedb.vector import service as vector_service
     from collective.lancedb.vector.service import RankedHits
 
-    def ranked_hits(handle: Any, catalog: Any, *args: Any) -> RankedHits:
+    def ranked_hits(handle: Any, catalog: Any, *args: Any, **kw: Any) -> RankedHits:
         if refusal is not None:
             raise SearchUnavailable(refusal)
         hits = []
