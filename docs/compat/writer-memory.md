@@ -2,7 +2,7 @@
 
 How the memory of a process that keeps writing one document at a time
 grows, with lancedb's default caches and with the capacities this package
-gives its connection, with the C library's allocator and with jemalloc;
+gave its connection at the time (64 MiB each), with the C library's allocator and with jemalloc;
 how the fragments and the time of a write grow; and what an optimization
 of a large table costs. The numbers of the "Memory" and "Fragments"
 sections of [operations.md](../operations.md) come from here.
@@ -19,7 +19,7 @@ sections of [operations.md](../operations.md) come from here.
   table. The chunks table was optimized once on the way.
 - Four runs: lancedb's default session (no cache limits) or a session
   with 64 MiB of index details and 64 MiB of metadata (the capacities the
-  package uses), each with glibc's allocator and with jemalloc preloaded.
+  package used at the time), each with glibc's allocator and with jemalloc preloaded.
 - The cost of one optimization of a 100,000-row documents table (one
   large fragment) after 3, 10 and 30 small fragments were added by single
   writes: with the worker's rule (compact when there is more than one

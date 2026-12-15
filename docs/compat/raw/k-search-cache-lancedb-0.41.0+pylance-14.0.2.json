@@ -1,0 +1,397 @@
+{
+  "conditions": {
+    "256+64": {
+      "index_cache_bytes": 268435456,
+      "metadata_cache_bytes": 67108864
+    },
+    "64+64": {
+      "index_cache_bytes": 67108864,
+      "metadata_cache_bytes": 67108864
+    },
+    "default": {
+      "index_cache_bytes": null,
+      "metadata_cache_bytes": null
+    }
+  },
+  "criteria": {
+    "configurable": "both 64+64 and 256+64 are slower in some mode or phase: make the capacities settings, keep the bounded default for the writer",
+    "keep": "64+64 is slower than default in no mode and no phase",
+    "metric": "for each mode and phase (warm, reopen-first), the median over the three runs of each run's p50 and p95",
+    "raise": "64+64 is slower in some mode or phase, and 256+64 is slower in none: raise the index capacity, weighed against the memory it adds",
+    "results": "every condition returns the same results for every query",
+    "slower": "a condition is slower than default in a mode and phase when its median p95 exceeds default's by more than 10% and by more than 2 ms, and by more than the spread (largest minus smallest) of default's three run p95s"
+  },
+  "data": {
+    "build_seconds": 65.9,
+    "bytes_on_disk": 522698416,
+    "chunks": 200074,
+    "documents": 100000,
+    "fragments": {
+      "chunks": 2,
+      "documents": 1
+    },
+    "unindexed_chunks": 0,
+    "unindexed_documents": 0,
+    "vector_index": "created"
+  },
+  "decision": "raise",
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.18"
+  },
+  "order": [
+    "64+64#1",
+    "256+64#1",
+    "default#1",
+    "256+64#2",
+    "default#2",
+    "64+64#2",
+    "default#3",
+    "64+64#3",
+    "256+64#3"
+  ],
+  "probe": "k-search-cache",
+  "same_results_in_every_run": true,
+  "slower_than_default": {
+    "256+64": [],
+    "64+64": [
+      "warm.vector"
+    ]
+  },
+  "summary": {
+    "256+64": {
+      "memory_after_warm": {
+        "RssAnon": 414020,
+        "VmHWM": 541172,
+        "VmRSS": 541172
+      },
+      "memory_before_search": {
+        "RssAnon": 43824,
+        "VmHWM": 87712,
+        "VmRSS": 87712
+      },
+      "memory_end": {
+        "RssAnon": 545356,
+        "VmHWM": 701696,
+        "VmRSS": 672544
+      },
+      "reopen_first.hybrid": {
+        "p50_ms": 89.18,
+        "p95_ms": 95.26,
+        "run_p95_ms": [
+          98.79,
+          92.95,
+          95.26
+        ]
+      },
+      "reopen_first.keyword": {
+        "p50_ms": 25.77,
+        "p95_ms": 27.53,
+        "run_p95_ms": [
+          27.53,
+          29.37,
+          26.3
+        ]
+      },
+      "reopen_first.vector": {
+        "p50_ms": 61.47,
+        "p95_ms": 67.27,
+        "run_p95_ms": [
+          67.31,
+          65.71,
+          67.27
+        ]
+      },
+      "reopen_second.hybrid": {
+        "p50_ms": 69.52,
+        "p95_ms": 74.78,
+        "run_p95_ms": [
+          74.0,
+          74.78,
+          80.53
+        ]
+      },
+      "reopen_second.keyword": {
+        "p50_ms": 21.47,
+        "p95_ms": 25.24,
+        "run_p95_ms": [
+          22.81,
+          25.24,
+          26.54
+        ]
+      },
+      "reopen_second.vector": {
+        "p50_ms": 44.23,
+        "p95_ms": 48.35,
+        "run_p95_ms": [
+          48.35,
+          52.43,
+          46.1
+        ]
+      },
+      "runs": 3,
+      "session_items": [
+        192,
+        192,
+        192
+      ],
+      "session_size_bytes": [
+        80481343,
+        80481343,
+        80481343
+      ],
+      "warm.hybrid": {
+        "p50_ms": 65.65,
+        "p95_ms": 96.41,
+        "run_p95_ms": [
+          96.41,
+          95.65,
+          98.23
+        ]
+      },
+      "warm.keyword": {
+        "p50_ms": 23.3,
+        "p95_ms": 52.02,
+        "run_p95_ms": [
+          53.33,
+          51.77,
+          52.02
+        ]
+      },
+      "warm.vector": {
+        "p50_ms": 40.15,
+        "p95_ms": 44.53,
+        "run_p95_ms": [
+          43.68,
+          44.53,
+          45.1
+        ]
+      }
+    },
+    "64+64": {
+      "memory_after_warm": {
+        "RssAnon": 490992,
+        "VmHWM": 649824,
+        "VmRSS": 617992
+      },
+      "memory_before_search": {
+        "RssAnon": 43828,
+        "VmHWM": 87668,
+        "VmRSS": 87668
+      },
+      "memory_end": {
+        "RssAnon": 593876,
+        "VmHWM": 739732,
+        "VmRSS": 721028
+      },
+      "reopen_first.hybrid": {
+        "p50_ms": 84.88,
+        "p95_ms": 92.22,
+        "run_p95_ms": [
+          87.79,
+          96.37,
+          92.22
+        ]
+      },
+      "reopen_first.keyword": {
+        "p50_ms": 27.54,
+        "p95_ms": 31.46,
+        "run_p95_ms": [
+          38.54,
+          29.38,
+          31.46
+        ]
+      },
+      "reopen_first.vector": {
+        "p50_ms": 56.82,
+        "p95_ms": 60.45,
+        "run_p95_ms": [
+          60.21,
+          63.85,
+          60.45
+        ]
+      },
+      "reopen_second.hybrid": {
+        "p50_ms": 68.86,
+        "p95_ms": 75.33,
+        "run_p95_ms": [
+          75.33,
+          80.0,
+          74.59
+        ]
+      },
+      "reopen_second.keyword": {
+        "p50_ms": 22.27,
+        "p95_ms": 25.94,
+        "run_p95_ms": [
+          27.14,
+          25.94,
+          25.77
+        ]
+      },
+      "reopen_second.vector": {
+        "p50_ms": 44.0,
+        "p95_ms": 52.64,
+        "run_p95_ms": [
+          52.64,
+          54.32,
+          45.96
+        ]
+      },
+      "runs": 3,
+      "session_items": [
+        149,
+        149,
+        152
+      ],
+      "session_size_bytes": [
+        66815039,
+        66973015,
+        67764216
+      ],
+      "warm.hybrid": {
+        "p50_ms": 70.96,
+        "p95_ms": 103.46,
+        "run_p95_ms": [
+          100.4,
+          105.47,
+          103.46
+        ]
+      },
+      "warm.keyword": {
+        "p50_ms": 23.83,
+        "p95_ms": 51.27,
+        "run_p95_ms": [
+          50.97,
+          51.27,
+          52.02
+        ]
+      },
+      "warm.vector": {
+        "p50_ms": 44.85,
+        "p95_ms": 50.48,
+        "run_p95_ms": [
+          50.2,
+          52.66,
+          50.48
+        ]
+      }
+    },
+    "default": {
+      "memory_after_warm": {
+        "RssAnon": 413440,
+        "VmHWM": 540420,
+        "VmRSS": 540420
+      },
+      "memory_before_search": {
+        "RssAnon": 43828,
+        "VmHWM": 87632,
+        "VmRSS": 87632
+      },
+      "memory_end": {
+        "RssAnon": 523740,
+        "VmHWM": 678968,
+        "VmRSS": 650840
+      },
+      "reopen_first.hybrid": {
+        "p50_ms": 88.66,
+        "p95_ms": 93.16,
+        "run_p95_ms": [
+          91.2,
+          94.0,
+          93.16
+        ]
+      },
+      "reopen_first.keyword": {
+        "p50_ms": 26.76,
+        "p95_ms": 29.36,
+        "run_p95_ms": [
+          31.07,
+          29.36,
+          26.35
+        ]
+      },
+      "reopen_first.vector": {
+        "p50_ms": 61.11,
+        "p95_ms": 67.43,
+        "run_p95_ms": [
+          67.43,
+          69.43,
+          66.31
+        ]
+      },
+      "reopen_second.hybrid": {
+        "p50_ms": 68.42,
+        "p95_ms": 74.27,
+        "run_p95_ms": [
+          76.01,
+          74.27,
+          71.37
+        ]
+      },
+      "reopen_second.keyword": {
+        "p50_ms": 23.49,
+        "p95_ms": 24.72,
+        "run_p95_ms": [
+          24.72,
+          28.2,
+          22.16
+        ]
+      },
+      "reopen_second.vector": {
+        "p50_ms": 44.34,
+        "p95_ms": 51.92,
+        "run_p95_ms": [
+          48.29,
+          51.92,
+          54.37
+        ]
+      },
+      "runs": 3,
+      "session_items": [
+        192,
+        192,
+        192
+      ],
+      "session_size_bytes": [
+        80481343,
+        80481343,
+        80481343
+      ],
+      "warm.hybrid": {
+        "p50_ms": 66.95,
+        "p95_ms": 95.82,
+        "run_p95_ms": [
+          94.59,
+          95.82,
+          96.33
+        ]
+      },
+      "warm.keyword": {
+        "p50_ms": 23.7,
+        "p95_ms": 53.6,
+        "run_p95_ms": [
+          53.66,
+          53.6,
+          52.91
+        ]
+      },
+      "warm.vector": {
+        "p50_ms": 40.0,
+        "p95_ms": 45.07,
+        "run_p95_ms": [
+          45.66,
+          45.07,
+          44.94
+        ]
+      }
+    }
+  }
+}

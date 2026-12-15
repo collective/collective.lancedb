@@ -1,0 +1,120 @@
+{
+  "checks": {
+    "bounded_difference/glibc/rss_800_mib": true,
+    "bounded_difference/glibc/rss_after_optimization_mib": true,
+    "bounded_difference/jemalloc/rss_800_mib": true,
+    "bounded_difference/jemalloc/rss_after_optimization_mib": true,
+    "no_growth/glibc": false,
+    "no_growth/jemalloc": true,
+    "session/256+64/glibc": true,
+    "session/256+64/jemalloc": true,
+    "session/64+64/glibc": true,
+    "session/64+64/jemalloc": true
+  },
+  "criteria": {
+    "bounded_difference": "256+64 stays within 192 MiB (the capacity it adds) above 64+64, at 800 jobs and after the optimization, with both allocators",
+    "decision": "all three hold: raising the index capacity to 256 MiB does not make the writer grow; otherwise it does, and the writer keeps 64 MiB",
+    "metric": "for each allocator, the resident memory at 800 jobs and after the optimization, as the mean of the two runs of each capacity",
+    "no_growth": "in every run of 256+64, the resident memory grows by at most 192 MiB from 400 to 800 jobs (with lancedb's defaults it grew by 597 MiB with glibc in writer-memory.md)",
+    "session": "the session never holds more than its two capacities"
+  },
+  "data": {
+    "build_seconds": 5.1,
+    "chunks": 12000,
+    "documents": 6000,
+    "fragments": {
+      "chunks": 12,
+      "documents": 12
+    },
+    "unindexed_documents": 0
+  },
+  "decision": "keep",
+  "environment": {
+    "machine": "x86_64",
+    "packages": {
+      "lance-namespace": "0.13.0",
+      "lancedb": "0.41.0",
+      "numpy": "2.5.4",
+      "pyarrow": "26.0.1",
+      "pylance": "14.0.2"
+    },
+    "python": "3.13.18"
+  },
+  "order": [
+    "64+64/glibc#1",
+    "256+64/glibc#1",
+    "64+64/jemalloc#1",
+    "256+64/jemalloc#1",
+    "256+64/jemalloc#2",
+    "64+64/jemalloc#2",
+    "256+64/glibc#2",
+    "64+64/glibc#2"
+  ],
+  "probe": "l-writer-cache",
+  "summary": {
+    "256+64/glibc": {
+      "growth_400_to_800_mib": [
+        412,
+        401
+      ],
+      "largest_session_bytes": 76674142,
+      "rss_800_mib": [
+        1116,
+        1017
+      ],
+      "rss_after_optimization_mib": [
+        1202,
+        1074
+      ],
+      "runs": 2
+    },
+    "256+64/jemalloc": {
+      "growth_400_to_800_mib": [
+        103,
+        133
+      ],
+      "largest_session_bytes": 76734907,
+      "rss_800_mib": [
+        774,
+        777
+      ],
+      "rss_after_optimization_mib": [
+        914,
+        933
+      ],
+      "runs": 2
+    },
+    "64+64/glibc": {
+      "growth_400_to_800_mib": [
+        328,
+        373
+      ],
+      "largest_session_bytes": 76723269,
+      "rss_800_mib": [
+        1025,
+        1093
+      ],
+      "rss_after_optimization_mib": [
+        1105,
+        1148
+      ],
+      "runs": 2
+    },
+    "64+64/jemalloc": {
+      "growth_400_to_800_mib": [
+        118,
+        115
+      ],
+      "largest_session_bytes": 76723269,
+      "rss_800_mib": [
+        761,
+        782
+      ],
+      "rss_after_optimization_mib": [
+        954,
+        947
+      ],
+      "runs": 2
+    }
+  }
+}

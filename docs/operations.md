@@ -551,18 +551,33 @@ synthetic rows and 8,000 searches, the increase reached 864 MiB (see
 the Zope processes and restart them from time to time; restarting a
 process loses nothing.
 
-The connection is given explicit capacities for its caches of table
-metadata and index details: 64 MiB each. These are settings, not
-measured sizes. lancedb's own defaults are far larger (in lancedb 0.41,
+The connection is given explicit capacities for its caches: 256 MiB for
+index details and 64 MiB for table metadata. These are fixed values
+chosen by the package, not measured sizes, and cannot be changed in the
+settings. lancedb's own defaults are far larger (in lancedb 0.41,
 6 GiB for index details and 1 GiB for metadata), and a writer that keeps
 writing one document at a time grows towards them: in one run on
 synthetic tables (6,000 documents, 800 single permission changes), the
 writer grew from about 1.1 GiB to 2.3 GiB with the defaults and did not
-shrink after the optimization; with this package's capacities it stayed
+shrink after the optimization; with 64 MiB for each cache it stayed
 near 1.5 GiB over the same run. These are the resident sizes of that
 process in that run, not a promise for a site with other documents,
 models or searches (the measurement:
 [compat/writer-memory.md](compat/writer-memory.md)).
+
+In earlier versions, the capacity for index details was 64 MiB. On a
+synthetic site of 100,000 documents, 64 MiB was full and warm vector
+searches were about 12% (5 ms) slower at the 95th percentile than with
+lancedb's defaults; with 256 MiB, the connection held what it held with
+the defaults (80 MB) and no search was slower
+([compat/search-cache.md](compat/search-cache.md)). The writer's
+measurement ([compat/writer-cache.md](compat/writer-cache.md)) came out
+as "keep 64 MiB" by the rule set before it, though its writer of 6,000
+documents never filled 64 MiB and held the same with either capacity, so
+it does not show a writer that uses the larger capacity. In each process,
+the cache of index details may now hold up to 192 MiB more; that limit is
+on what the cache counts, not on the process's memory, and the resident
+memory of a process that fills the cache was not measured.
 
 Under a memory limit (a container or a cgroup), the writer's usage as the
 limit counts it can climb near the limit: it includes file pages, among
@@ -608,8 +623,8 @@ optimizations sooner.
 Memory a process took for a while (a large write, an optimization) is
 not always given back to the system by the C library's default
 allocator. Running the writer process with jemalloc keeps it lower: in
-the run above, about 1 GiB instead of about 1.5 GiB with this package's
-cache capacities. It is optional. On Debian and Ubuntu, install the package
+the run above, about 1 GiB instead of about 1.5 GiB with 64 MiB for each
+cache. It is optional. On Debian and Ubuntu, install the package
 `libjemalloc2` and start the writer with the library preloaded, for
 example in the environment of its service:
 
